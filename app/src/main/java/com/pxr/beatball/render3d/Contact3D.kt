@@ -11,16 +11,17 @@ internal object Contact3D {
     data class Key(val sx:Float,val sy:Float,val sz:Float,val upper:Float,val lower:Float) {
         fun center(recoil:Float)=SURFACE-upper-recoil
         fun base(recoil:Float)=center(recoil)-lower
+        fun withMeshBounds(minZ:Float,maxZ:Float)=copy(upper=maxZ*sz,lower=-minZ*sz)
     }
-    private val bar=Key(1.05f,1f,.95f,.38f*.95f,.38f*.95f)
+    private val bar=Key(1.05f,1f,1f,InstrumentGeometry.BAR_HALF_THICKNESS,InstrumentGeometry.BAR_HALF_THICKNESS)
     // Leave room beneath the cylinder for its mount even at full recoil.
-    private val cylinder=Key(.27f,.27f,.64f,.32f,.32f)
+    private val cylinder=Key(.30f,.30f,.30f,.15f,.15f)
     // Tube mesh uses 26 angular segments. Its highest vertex is at 6/26 of a turn.
     private val tubeTop=.22f*sin(2.0*PI*6/26).toFloat()*1.05f
     private val tube=Key(1.08f,1.05f,1.05f,tubeTop,tubeTop)
     private val disc=Key(.34f,.34f,.24f,.12f,.12f)
     private val mechanical=Key(1.05f,1.05f,1.05f,.13f*1.05f,.07f*1.05f)
-    private val compactBar=Key(.42f,.42f,.26f,.38f*.26f,.38f*.26f)
+    private val compactBar=Key(.65f,.95f,1f,InstrumentGeometry.BAR_HALF_THICKNESS,InstrumentGeometry.BAR_HALF_THICKNESS)
     private val petal=Key(.42f,.42f,.26f,.13f*.26f,.07f*.26f)
     private val hex=Key(.42f,.42f,.26f,.13f,.13f)
     fun key(shape:PadShape)=when(shape){

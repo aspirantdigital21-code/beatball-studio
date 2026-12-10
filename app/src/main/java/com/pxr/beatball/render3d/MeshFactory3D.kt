@@ -12,7 +12,9 @@ internal data class Mesh3D(
     val vb: VertexBuffer,
     val ib: IndexBuffer,
     val indexCount: Int,
-    val bounds: Box
+    val bounds: Box,
+    val minZ: Float,
+    val maxZ: Float
 ) {
     fun destroy(engine: Engine) {
         engine.destroyVertexBuffer(vb)
@@ -97,7 +99,7 @@ internal object MeshFactory3D {
             val hx = ((maxX - minX) * 0.5f).coerceAtLeast(0.05f)
             val hy = ((maxY - minY) * 0.5f).coerceAtLeast(0.05f)
             val hz = ((maxZ - minZ) * 0.5f).coerceAtLeast(0.05f)
-            return Mesh3D(vb, ib, iCount, Box(cx, cy, cz, hx, hy, hz))
+            return Mesh3D(vb, ib, iCount, Box(cx, cy, cz, hx, hy, hz), minZ, maxZ)
         }
     }
 
@@ -227,16 +229,9 @@ internal object MeshFactory3D {
     }
 
     /** Beveled 3D gold/piano bar slab with strict CCW outward winding (clean edges, zero artifacts). */
-    fun createBeveledBar(engine: Engine, halfW: Float = 0.58f, halfH: Float = 0.11f, halfD: Float = 0.38f, bev: Float = 0.025f): Mesh3D {
+    fun createBeveledBar(engine: Engine, halfW: Float = InstrumentGeometry.BAR_HALF_LENGTH, halfH: Float = InstrumentGeometry.BAR_HALF_WIDTH, halfD: Float = InstrumentGeometry.BAR_HALF_THICKNESS, bev: Float = InstrumentGeometry.BAR_BEVEL): Mesh3D {
         val b = Builder()
-        val iw = halfW - bev; val ih = halfH - bev
-        // Strict CCW ring in XY so every side normal & cap faces outward
-        val ring = arrayOf(
-            floatArrayOf(-iw, -halfH), floatArrayOf(iw, -halfH),
-            floatArrayOf(halfW, -ih), floatArrayOf(halfW, ih),
-            floatArrayOf(iw, halfH), floatArrayOf(-iw, halfH),
-            floatArrayOf(-halfW, ih), floatArrayOf(-halfW, -ih)
-        )
+        val ring = InstrumentGeometry.barRing(halfW, halfH, bev)
         val n = ring.size
         for (i in 0 until n) {
             val p0 = ring[i]; val p1 = ring[(i + 1) % n]
@@ -307,6 +302,14 @@ internal object MeshFactory3D {
             val v0 = r.toFloat() / rows; val v1 = (r + 1f) / rows
             wallStrip(1f, v0, 1f, v1, 1f, 0f)
             wallStrip(0f, v1, 0f, v0, -1f, 0f)
+        }
+        val bottomCenter=b.addVertex(0f,0f,zBot,0f,0f,-1f,.5f,.5f)
+        val corners=arrayOf(floatArrayOf(-hw,-hh),floatArrayOf(hw,-hh),floatArrayOf(hw,hh),floatArrayOf(-hw,hh))
+        for(i in corners.indices){
+            val a=corners[i];val d=corners[(i+1)%4]
+            val v0=b.addVertex(a[0],a[1],zBot,0f,0f,-1f,0f,0f)
+            val v1=b.addVertex(d[0],d[1],zBot,0f,0f,-1f,1f,0f)
+            b.tri(bottomCenter,v1,v0)
         }
         return b.build(engine)
     }

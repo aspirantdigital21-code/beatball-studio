@@ -21,6 +21,28 @@ class Contact3DTest {
             }
         }
     }
+    @Test fun pianoKeyHasBroadPlayableTopNotVerticalBlock(){
+        val ring=InstrumentGeometry.barRing()
+        val key=Contact3D.key(PadShape.PIANO_BAR)
+        val w=(ring.maxOf{it[0]}-ring.minOf{it[0]})*key.sx
+        val depth=(ring.maxOf{it[1]}-ring.minOf{it[1]})*key.sy
+        val thickness=2*InstrumentGeometry.BAR_HALF_THICKNESS*key.sz
+        assertTrue(w>1.1f)
+        assertTrue(depth>.40f)
+        assertTrue(depth/thickness>3f)
+        // The actual top cap is centered on the beat anchor.
+        val real=key.withMeshBounds(-InstrumentGeometry.BAR_HALF_THICKNESS,InstrumentGeometry.BAR_HALF_THICKNESS)
+        assertEquals(Contact3D.SURFACE,real.center(0f)+InstrumentGeometry.BAR_HALF_THICKNESS*key.sz,1e-6f)
+    }
+    @Test fun actualMeshBoundsOverrideAssumedContactDimensions(){
+        val key=Contact3D.key(PadShape.MECHANICAL).withMeshBounds(-.08f,.17f)
+        assertEquals(Contact3D.SURFACE,key.center(0f)+.17f*key.sz,1e-6f)
+        assertEquals(.88f-(.17f+.08f)*key.sz,key.base(0f),1e-6f)
+    }
+    @Test fun cameraRevealsVerticalMotionAtAnyZoom(){
+        val tilt=atan2(hypot(InstrumentGeometry.CAMERA_X,InstrumentGeometry.CAMERA_Y),InstrumentGeometry.CAMERA_Z)*180/PI
+        assertTrue(tilt in 35.0..48.0)
+    }
     @Test fun bounceIsRealHeightAndContactsEveryBeat() {
         val beats=doubleArrayOf(.5,1.0,1.5,2.0)
         val t=Timeline(beats)

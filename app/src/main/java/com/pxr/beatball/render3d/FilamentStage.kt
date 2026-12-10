@@ -206,7 +206,7 @@ class FilamentStage(
         val shadowOpts = LightManager.ShadowOptions().apply {
             mapSize = 2048
             constantBias = 0.0012f
-            normalBias = 0.65f
+            normalBias = 0.25f
             shadowFar = 45f
             shadowBulbRadius = 0.10f
             screenSpaceContactShadows = true
@@ -216,7 +216,7 @@ class FilamentStage(
         LightManager.Builder(LightManager.Type.DIRECTIONAL)
             .color(1.0f, 0.97f, 0.94f)
             .intensity(92_000f)
-            .direction(-0.36f, -0.44f, -0.82f)
+            .direction(-0.24f, -0.30f, -0.92f)
             .castShadows(true)
             .shadowOptions(shadowOpts)
             .build(engine, keyLightEntity)
@@ -495,12 +495,12 @@ class FilamentStage(
         val dist = (12.5f / (zoom * framing * (1f + (camStyle.zoomPunch * pulse).toFloat()))).coerceIn(5.2f, 22f)
         val shake = if (started) (sin(t * 137.0) * camStyle.shake * pulse * 0.015).toFloat() else 0f
 
-        val eyeX = cx + shake + 1.35f
-        val eyeY = cy - 5.4f
-        val eyeZ = dist
+        val eyeX = cx + shake + dist*InstrumentGeometry.CAMERA_X
+        val eyeY = cy + dist*InstrumentGeometry.CAMERA_Y
+        val eyeZ = Contact3D.SURFACE + dist*InstrumentGeometry.CAMERA_Z
         camera.lookAt(
             eyeX.toDouble(), eyeY.toDouble(), eyeZ.toDouble(),
-            (cx + shake).toDouble(), cy.toDouble(), 0.65,
+            (cx + shake).toDouble(), cy.toDouble(), Contact3D.SURFACE.toDouble(),
             0.0, 1.0, 0.0
         )
 
@@ -579,7 +579,7 @@ class FilamentStage(
                 else -> 0xffeef6ff.toInt()
             }
             val trans = when (ballMatType) {
-                BallMaterial.RUBY -> 0.68f
+                BallMaterial.RUBY -> 0.08f
                 BallMaterial.EMBER_GLASS -> 0.58f
                 else -> 0.90f
             }
@@ -639,7 +639,8 @@ class FilamentStage(
             val palette = theme.pad.colors
             val padCol = palette[Math.floorMod(pad.colorIndex, palette.size)]
             val recoil = padRecoil(i, age)
-            val dimensions = Contact3D.key(shape)
+            val mesh = padMesh(shape)
+            val dimensions = Contact3D.key(shape).withMeshBounds(mesh.minZ,mesh.maxZ)
             val mpx = px
             val mpy = py
             val centerZ = dimensions.center(recoil)
@@ -736,7 +737,10 @@ class FilamentStage(
     private fun ensurePadMesh(slot: PadSlot, shape: PadShape) {
         if (slot.meshKey == shape) return
         slot.meshKey = shape
-        val mesh = when (shape) {
+        swapEntityMesh(slot.padEntity, padMesh(shape), slot.padMat)
+    }
+
+    private fun padMesh(shape:PadShape):Mesh3D = when (shape) {
             PadShape.PIANO_BAR, PadShape.ROUNDED, PadShape.PILL -> meshBar
             PadShape.NEON_CYLINDER, PadShape.DRUM_DISC, PadShape.PLATE -> meshCyl
             PadShape.BOOMWHACKER, PadShape.TUBE -> meshTube
@@ -744,8 +748,6 @@ class FilamentStage(
             PadShape.HEXAGON, PadShape.ROCK -> meshHex
             PadShape.PETAL -> meshKey
         }
-        swapEntityMesh(slot.padEntity, mesh, slot.padMat)
-    }
 
     private fun placeMountingPair(slot: PadSlot, px: Float, py: Float, rotDeg: Float, spread: Float, rodLen: Float, twin: Boolean) {
         val rad = Math.toRadians(rotDeg.toDouble())
