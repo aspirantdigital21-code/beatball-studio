@@ -6,10 +6,7 @@ class Timeline(input: DoubleArray, val pathStyle: PathStyle = PathStyle.CLASSIC,
     val beats = input.copyOf()
     data class Pad(val x: Double, val y: Double, val rotation: Double, val colorIndex: Int)
     class Position(var x: Double = 0.0, var y: Double = 0.0, var z: Double = 0.0)
-
-    val beats = input.copyOf()
     val pads: Array<Pad>
-    val segments: Array<SegmentKind>
 
     init {
         require(beats.all { it.isFinite() })
@@ -56,24 +53,9 @@ class Timeline(input: DoubleArray, val pathStyle: PathStyle = PathStyle.CLASSIC,
     private val impacts = DoubleArray(beats.size) { i -> strengths?.getOrNull(i)?.coerceIn(.25, 1.0) ?: 1.0 }
     fun impactAt(index: Int): Double = if (index in impacts.indices) impacts[index] else 0.0
 
-    fun railControl(i: Int, out: Position): Position {
-        val a = pads[i]
-        val b = pads[i + 1]
-        val dx = b.x - a.x
-        val dy = b.y - a.y
-        val len = hypot(dx, dy).coerceAtLeast(1.0)
-        val side = if (i % 2 == 0) 1.0 else -1.0
-        val bow = (len * 0.28).coerceIn(30.0, 95.0) * side
-        out.x = (a.x + b.x) * 0.5 - (dy / len) * bow
-        out.y = (a.y + b.y) * 0.5 + (dx / len) * bow
-        out.z = 0.0
-        return out
-    }
-
     fun beatIndex(time: Double): Int {
         if (beats.isEmpty() || time < beats[0]) return -1
-        var lo = 0
-        var hi = beats.lastIndex
+        var lo = 0; var hi = beats.lastIndex
         while (lo < hi) {
             val mid = (lo + hi + 1) ushr 1
             if (beats[mid] <= time) lo = mid else hi = mid - 1
@@ -81,13 +63,9 @@ class Timeline(input: DoubleArray, val pathStyle: PathStyle = PathStyle.CLASSIC,
         return lo
     }
 
-    private val railCtrl = Position()
-
+    /** Pass a reusable Position from the renderer to avoid frame allocations. */
     fun ballAt(time: Double, out: Position = Position()): Position {
-        if (beats.isEmpty()) {
-            out.x = 0.0; out.y = 0.0; out.z = 0.0
-            return out
-        }
+        if (beats.isEmpty()) { out.x = 0.0; out.y = 0.0; out.z = 0.0; return out }
         val i = beatIndex(time)
         if (i < 0) {
             val u = max(0.0, (time - (beats[0] - 0.9)) / 0.9)

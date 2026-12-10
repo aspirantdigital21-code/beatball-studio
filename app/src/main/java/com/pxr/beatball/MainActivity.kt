@@ -1,12 +1,9 @@
 package com.pxr.beatball
 
-import android.content.res.ColorStateList
+import android.os.Bundle
+import android.content.Intent
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
-import android.net.Uri
-import android.os.Bundle
-import android.text.Editable
-import android.text.TextWatcher
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
@@ -17,8 +14,8 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.lifecycleScope
-import com.google.android.material.button.MaterialButton
 import com.pxr.beatball.audio.*
+import com.pxr.beatball.engine.Timeline
 import com.pxr.beatball.engine.PathStyle
 import com.pxr.beatball.engine.GeneratedScore
 import com.pxr.beatball.engine.RunPlan
@@ -52,21 +49,14 @@ import com.pxr.beatball.render.OverlayConfig
 import com.pxr.beatball.render.SceneFilter
 import com.pxr.beatball.render.ShotMode
 import kotlinx.coroutines.*
-import kotlin.math.roundToInt
 
 class MainActivity : AppCompatActivity() {
     private lateinit var player: PlayerController
     private lateinit var beatView: BeatView
     private lateinit var play: Button
     private lateinit var restart: Button
-    private lateinit var exportBtn: Button
     private lateinit var info: TextView
     private var analysis: BeatDetector.Analysis? = null
-    private var midiData: MidiParser.TrackData? = null
-    private var currentUri: Uri? = null
-    private var currentPcm: AudioDecoder.Pcm? = null
-    private var currentTimeline: Timeline = Timeline(doubleArrayOf())
-    private var currentDurationSec = 0.0
     private var job: Job? = null
     private var layoutJob: Job? = null
     private var score: GeneratedScore? = null
@@ -123,8 +113,6 @@ class MainActivity : AppCompatActivity() {
     private var sensitivity = 1.1
     private var result: BeatDetector.Result? = null
     private var ready = false
-    private var exporting = false
-
     private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             clearSource()
@@ -170,7 +158,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
     }
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window,false)

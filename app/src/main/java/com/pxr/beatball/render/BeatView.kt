@@ -5,15 +5,8 @@ import android.graphics.Canvas
 import android.graphics.Bitmap
 import android.view.View
 import com.pxr.beatball.engine.Timeline
-import com.pxr.beatball.theme.BackgroundId
-import com.pxr.beatball.theme.Theme
 
-class BeatView(
-    context: Context,
-    private val time: () -> Double,
-    private val playing: () -> Boolean,
-    private val started: () -> Boolean
-) : View(context) {
+class BeatView(context: Context, private val time: () -> Double, private val playing: () -> Boolean, private val started: () -> Boolean) : View(context) {
     private val renderer = Renderer()
     private var intro = 0.0
     var offset = 0.0; set(value) { field=value; invalidate() }
@@ -36,7 +29,7 @@ class BeatView(
     }
 
     override fun onDraw(canvas: Canvas) {
-        renderer.draw(canvas, width, height, if (started()) time() + offset else intro, started())
-        if (playing()) postInvalidateOnAnimation()
+        renderer.draw(canvas,width,height,if(started())time()+offset else intro,started())
+        if(playing()) postInvalidateOnAnimation()
     }
 }

@@ -119,36 +119,19 @@ class Renderer {
                 backgrounds[index].draw(c,i0,i1,j0,j1);c.restoreToCount(layer)
             }else backgrounds[index].draw(c,i0,i1,j0,j1)
         }
-        val phase = if (bi >= 0 && bi < timeline.beats.lastIndex) {
-            ((t - timeline.beats[bi]) / (timeline.beats[bi + 1] - timeline.beats[bi])).coerceIn(0.0, 1.0)
-        } else 0.0
-        val cursor = max(0, bi) + phase
-        val first = max(0, max(bi, 0) - 3)
-        val last = min(timeline.beats.lastIndex, max(bi, 0) + 8)
-        var n = 0
-        for (i in first..last) {
-            val pad = timeline.pads[i]
-            if (abs(pad.x - center.x) > hw + 80 || abs(pad.y - center.y) > hh + 80) continue
-            val rel = i - cursor
-            val fade = min(((rel + 3) / 1.6).coerceIn(0.0, 1.0), ((8 - rel) / 2.4).coerceIn(0.0, 1.0)).toFloat()
-            if (fade <= .01f) continue
-            var j = n
-            while (j > 0 && timeline.pads[drawOrder[j - 1]].y > pad.y) {
-                drawOrder[j] = drawOrder[j - 1]
-                opacity[j] = opacity[j - 1]
-                j--
-            }
-            drawOrder[j] = i
-            opacity[j] = fade
-            n++
-        }
-        for (j in 0 until n) {
-            val i = drawOrder[j]
-            rails.draw(c, timeline, i, theme.accent, opacity[j], active = (i == bi))
-        }
-        for (j in 0 until n) {
-            val i = drawOrder[j]
-            pads.draw(c, timeline.pads[i], t - timeline.beats[i], timeline.impactAt(i), opacity[j])
+        val phase=if(bi>=0&&bi<timeline.beats.lastIndex)((t-timeline.beats[bi])/(timeline.beats[bi+1]-timeline.beats[bi])).coerceIn(0.0,1.0) else 0.0
+        val cursor=max(0,bi)+phase
+        val first=max(0,max(bi,0)-3);val last=min(timeline.beats.lastIndex,max(bi,0)+8)
+        var n=0
+        for(i in first..last){
+            val pad=timeline.pads[i]
+            if(abs(pad.x-center.x)>hw+80||abs(pad.y-center.y)>hh+80)continue
+            val rel=i-cursor
+            val fade=min(((rel+3)/1.6).coerceIn(0.0,1.0),((8-rel)/2.4).coerceIn(0.0,1.0)).toFloat()
+            if(fade<=.01f)continue
+            var j=n
+            while(j>0&&timeline.pads[drawOrder[j-1]].y>pad.y){drawOrder[j]=drawOrder[j-1];opacity[j]=opacity[j-1];j--}
+            drawOrder[j]=i;opacity[j]=fade;n++
         }
         for (i in first until last) {
             if (timeline.motionAfter(i) != Motion.BOUNCE) rails.draw(c, timeline, i)
