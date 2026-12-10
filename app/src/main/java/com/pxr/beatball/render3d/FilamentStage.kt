@@ -527,10 +527,24 @@ class FilamentStage(
                 }
             }
 
-            val nx = (x + dx).coerceIn(-1.40f, 1.40f)
+            // CRITICAL COLLISION FIX: Never clamp to the same X (which stacks pads vertically so the ball falls through the upper pad!).
+            // Instead, bounce inward from the wall edge and enforce strict horizontal clearance |dx| >= 0.92f!
+            val minDx = 0.92f
+            var nx = x + dx
+            if (nx > 1.42f || nx < -1.42f) {
+                val dirIn = if (x >= 0f) -1f else 1f
+                nx = (x + dirIn * abs(dx).coerceIn(minDx, 1.38f)).coerceIn(-1.42f, 1.42f)
+            }
+            if (abs(nx - x) < minDx) {
+                val dirIn = if (x >= 0f) -1f else 1f
+                nx = (x + dirIn * minDx).coerceIn(-1.42f, 1.42f)
+                if (abs(nx - x) < minDx) {
+                    nx = (x - dirIn * minDx).coerceIn(-1.42f, 1.42f)
+                }
+            }
             val realDx = nx - x
-            if (hypot(realDx, dy) < 1.24f) {
-                dy = -sqrt((1.24f * 1.24f - realDx * realDx).coerceAtLeast(0.46f))
+            if (hypot(realDx, dy) < 1.30f) {
+                dy = -sqrt((1.30f * 1.30f - realDx * realDx).coerceAtLeast(0.50f))
             }
             x = nx
             y += dy
@@ -708,13 +722,16 @@ class FilamentStage(
                 val x0 = wallPadsX[bi]; val y0 = wallPadsY[bi]
                 val x1 = wallPadsX[bi + 1]; val y1 = wallPadsY[bi + 1]
                 if (timeline.hasRailAfter(bi)) {
+                    val motion = timeline.motionAfter(bi)
                     val dx = x1 - x0; val dy = y1 - y0
                     val dist = hypot(dx, dy).coerceAtLeast(0.01f)
-                    val bend = if (bi % 2 == 0) 0.28f else -0.28f
+                    // Ladder is straight (bend = 0) with gentle step hops ON TOP of the rungs; sliders/chutes use shared downward sag!
+                    val bend = if (motion == Motion.LADDER) 0f else (if (dx >= 0f) -0.18f else 0.18f)
                     val curve = 4f * bend * u * (1f - u) / dist
                     bx = x0 + dx * u - dy * curve
                     baseBallY = y0 + dy * u + dx * curve
-                    by = baseBallY
+                    val stepHop = if (motion == Motion.LADDER) (abs(sin(u * 5.0 * PI)) * 0.055).toFloat() else 0f
+                    by = baseBallY + stepHop
                 } else {
                     // Crisp, gravity-accurate parabolic drop with clear apex above pad[bi] so ball NEVER clips corners!
                     val dy = y1 - y0
@@ -1094,7 +1111,11 @@ class FilamentStage(
             val dx = bx - ax; val dy = by - ay
             val dist = hypot(dx, dy).coerceAtLeast(0.01f)
             val nx = -dy / dist; val ny = dx / dist
-            val bend = if (motion == Motion.LADDER) 0f else (timeline.railBend(i) * WORLD_SCALE).toFloat()
+            val bend = when {
+                motion == Motion.LADDER -> 0f
+                wallBounce -> if (dx >= 0f) -0.18f else 0.18f
+                else -> (timeline.railBend(i) * WORLD_SCALE).toFloat()
+            }
 
             val steps = 6
             for (s in 0 until steps) {
@@ -1129,22 +1150,20 @@ class FilamentStage(
                     pinIdx++
                 }
             }
-            // Mix 3 distinct premium 3D Ladder styles across sections:
-            // Style 0: Wide Xylophone Stepped Rungs | Style 1: Glowing Neon Accent Rungs | Style 2: Cantilevered Floating Steps
+            // Mix 3 distinct premium 3D Ladder styles with PROPER Z-aligned rungs UNDER the marble (zero pass-through!):
             if (motion == Motion.LADDER) {
                 val ladderVariant = (i / 8) % 3
                 val rungCount = if (ladderVariant == 2) 4 else 5
                 val rungRadius = when (ladderVariant) {
-                    0 -> 0.052f
-                    1 -> 0.042f
-                    else -> 0.062f
+                    0 -> 0.044f
+                    1 -> 0.038f
+                    else -> 0.052f
                 }
-                val rungHalfW = if (ladderVariant == 0) 0.28f else 0.23f
+                val rungHalfSpan = 0.23f
                 for (r in 1..rungCount) {
                     if (segIdx >= RAIL_SEG_POOL) break
                     val u = r.toFloat() / (rungCount + 1)
                     val rx = ax + dx * u; val ry = ay + dy * u
-                    val rz = if (ladderVariant == 2) Z_PAD_FRONT + 0.06f * (r % 2) else Z_PAD_FRONT
                     val matOverride = if (ladderVariant == 1) {
                         val m = railSegMats[segIdx]
                         m?.setLit(
@@ -1154,7 +1173,12 @@ class FilamentStage(
                         )
                         m
                     } else null
-                    placeTubeSegment(segIdx++, rx - nx * rungHalfW, ry - ny * rungHalfW, rz, rx + nx * rungHalfW, ry + ny * rungHalfW, rz, rungRadius, isPipe = false, customMat = matOverride)
+                    if (wallBounce) {
+                        // Connect the front & back side rails along Z (Z_PAD_FRONT - span .. Z_PAD_FRONT + span) directly UNDER the marble!
+                        placeTubeSegment(segIdx++, rx, ry, Z_PAD_FRONT - rungHalfSpan, rx, ry, Z_PAD_FRONT + rungHalfSpan, rungRadius, isPipe = false, customMat = matOverride)
+                    } else {
+                        placeTubeSegment(segIdx++, rx - nx * rungHalfSpan, ry - ny * rungHalfSpan, Z_PAD_FRONT, rx + nx * rungHalfSpan, ry + ny * rungHalfSpan, Z_PAD_FRONT, rungRadius, isPipe = false, customMat = matOverride)
+                    }
                 }
             }
         }
@@ -1182,12 +1206,15 @@ class FilamentStage(
         val mx = (x0 + x1) * 0.5f; val my = (y0 + y1) * 0.5f; val mz = (z0 + z1) * 0.5f
         val dx = x1 - x0; val dy = y1 - y0; val dz = z1 - z0
         val len = sqrt(dx * dx + dy * dy + dz * dz).coerceAtLeast(0.01f)
-        val angZ = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
-        // Cylinder is along Z; rotate 90° around Y to align with X, then rotate around Z by angZ
         Matrix.setIdentityM(tmpMat, 0)
         Matrix.translateM(tmpMat, 0, mx, my, mz)
-        Matrix.rotateM(tmpMat, 0, angZ, 0f, 0f, 1f)
-        Matrix.rotateM(tmpMat, 0, 90f, 0f, 1f, 0f)
+        val xyLen = hypot(dx, dy)
+        if (xyLen > 1e-4f) {
+            val angZ = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
+            val pitchFromZ = Math.toDegrees(atan2(xyLen.toDouble(), dz.toDouble())).toFloat()
+            Matrix.rotateM(tmpMat, 0, angZ, 0f, 0f, 1f)
+            Matrix.rotateM(tmpMat, 0, pitchFromZ, 0f, 1f, 0f)
+        }
         Matrix.scaleM(tmpMat, 0, radius, radius, len * 1.04f)
         val tm = engine.transformManager
         tm.setTransform(tm.getInstance(e), tmpMat)
