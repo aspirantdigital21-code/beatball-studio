@@ -337,17 +337,48 @@ class MainActivity : AppCompatActivity() {
         val field = EditText(this).apply {
             setHint(R.string.ai_prompt_hint)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            gravity = Gravity.TOP or Gravity.START
             minLines = 3
+            maxLines = 7
+            isVerticalScrollBarEnabled = true
             filters = arrayOf(android.text.InputFilter.LengthFilter(2000))
+        }
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(8), dp(24), dp(4))
+            addView(TextView(this@MainActivity).apply {
+                setText(R.string.ai_prompt_privacy)
+                textSize = 13f
+            }, LinearLayout.LayoutParams(-1, -2))
+            addView(field, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        }
+        // The footer belongs to the dialog; only the editor and its help text scroll.
+        val content = ScrollView(this).apply {
+            isFillViewport = false
+            addView(body)
+        }
+        field.setOnTouchListener { view, event ->
+            if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN &&
+                (view.canScrollVertically(1) || view.canScrollVertically(-1))) {
+                view.parent.requestDisallowInterceptTouchEvent(true)
+            }
+            if (event.actionMasked == android.view.MotionEvent.ACTION_UP ||
+                event.actionMasked == android.view.MotionEvent.ACTION_CANCEL) {
+                view.parent.requestDisallowInterceptTouchEvent(false)
+            }
+            false
         }
         val dialog = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.ai_describe)
-            .setMessage(R.string.ai_prompt_privacy)
-            .setView(field)
+            .setView(content)
             .setPositiveButton(R.string.ai_create, null)
             .setNegativeButton(android.R.string.cancel, null)
         if (activePlan != null) dialog.setNeutralButton(R.string.ai_revise, null)
         val shown = dialog.show()
+        shown.window?.setSoftInputMode(
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+        )
         fun submit(revise: Boolean) {
             val prompt = field.text.toString().trim()
             if (prompt.isEmpty()) { field.error = getString(R.string.ai_prompt_required); return }
