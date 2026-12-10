@@ -48,7 +48,6 @@ internal class GeminiSettings(context: Context) {
 
     fun clearKey() {
         check(prefs.edit().remove("ciphertext").remove("iv").commit())
-        keyStore().deleteEntry(ALIAS)
     }
 
     private fun keyStore() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }

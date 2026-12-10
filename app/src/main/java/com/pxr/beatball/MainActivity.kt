@@ -32,6 +32,10 @@ import com.pxr.beatball.theme.ThemeRegistry
 import com.pxr.beatball.theme.BackgroundId
 import android.content.res.ColorStateList
 import com.google.android.material.button.MaterialButton
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.tabs.TabLayout
+import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
 import kotlin.math.roundToInt
 import com.pxr.beatball.render.BeatView
 import com.pxr.beatball.render.SceneFilter
@@ -85,7 +89,7 @@ class MainActivity : AppCompatActivity() {
         val root=FrameLayout(this); beatView=BeatView(this,{player.time},{player.playing},{player.started}); root.addView(beatView,FrameLayout.LayoutParams(-1,-1))
         beatView.offset=(settings.offset-40)*.005; beatView.zoom=.75f+settings.zoom*.01f; beatView.trailLength=settings.trail
         beatView.setTheme(ThemeRegistry.find(settings.themeId))
-        val controls=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(12),dp(10),dp(12),dp(10)); background=GradientDrawable().apply { setColor(0xe610121a.toInt()); cornerRadius=dp(22).toFloat(); setStroke(dp(1),0x22ffffff) } }
+        val controls=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(16),dp(12),dp(16),dp(14)); background=GradientDrawable().apply { setColor(0xf7191b25.toInt()); cornerRadius=dp(28).toFloat(); setStroke(dp(1),0xff383b4d.toInt()) } }
         val params=FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM).apply { setMargins(dp(8),0,dp(8),dp(20)) }
         val scroll = ScrollView(this).apply {
             isFillViewport = false
@@ -100,7 +104,14 @@ class MainActivity : AppCompatActivity() {
             }
         }
         root.addView(scroll,params)
-        val row=LinearLayout(this); controls.addView(row)
+        controls.addView(TextView(this).apply {
+            setText(R.string.app_name)
+            setTextColor(Color.WHITE)
+            textSize = 21f
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+        })
+        val row = LinearLayout(this)
+        controls.addView(row)
         val tinted=mutableListOf<Button>()
         val sliders=mutableListOf<SeekBar>()
         fun accent(color:Int){
@@ -108,17 +119,41 @@ class MainActivity : AppCompatActivity() {
             for(b in tinted){b.backgroundTintList=ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf()),intArrayOf(disabled,color));b.setTextColor(0xff16151b.toInt())}
             for(s in sliders){s.thumbTintList=ColorStateList.valueOf(color);s.progressTintList=ColorStateList.valueOf(color)}
         }
-        fun button(label: Int,action: ()->Unit): Button = MaterialButton(this).apply { cornerRadius=dp(12);tinted.add(this);setText(label); setOnClickListener{action()}; row.addView(this,LinearLayout.LayoutParams(0,-2,1f)) }
+        fun button(label: Int,action: ()->Unit): Button = MaterialButton(this).apply { cornerRadius=dp(14);tinted.add(this);setText(label); setOnClickListener{action()}; row.addView(this,LinearLayout.LayoutParams(0,-2,1f).apply { if (row.childCount > 0) marginStart=dp(6) }) }
         button(R.string.pick_song){picker.launch(arrayOf("audio/*"))}; play=button(R.string.play){if(ready)player.toggle()}; restart=button(R.string.restart){if(ready)player.restart()}
+        val tabs = TabLayout(this)
+        controls.addView(tabs, LinearLayout.LayoutParams(-1, dp(46)))
+        val pages = Array(3) {
+            LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, dp(8), 0, 0)
+                visibility = if (it == 0) View.VISIBLE else View.GONE
+                controls.addView(this, LinearLayout.LayoutParams(-1, -2))
+            }
+        }
+        val (createPage, lookPage, syncPage) = pages
+        for (label in listOf(R.string.studio_create, R.string.studio_look, R.string.studio_sync)) {
+            tabs.addTab(tabs.newTab().setText(label))
+        }
+        tabs.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
+            override fun onTabSelected(tab: TabLayout.Tab) {
+                pages.forEachIndexed { index, page ->
+                    page.visibility = if (index == tab.position) View.VISIBLE else View.GONE
+                }
+                scroll.scrollTo(0, 0)
+            }
+            override fun onTabUnselected(tab: TabLayout.Tab) = Unit
+            override fun onTabReselected(tab: TabLayout.Tab) = Unit
+        })
         val generate = MaterialButton(this).apply {
             setText(R.string.generate_run)
             cornerRadius = dp(12)
             tinted.add(this)
             setOnClickListener { generateRun() }
         }
-        controls.addView(generate, LinearLayout.LayoutParams(-1, -2))
+        createPage.addView(generate, LinearLayout.LayoutParams(-1, -2))
         val aiRow = LinearLayout(this)
-        controls.addView(aiRow)
+        createPage.addView(aiRow)
         for ((label, action) in listOf(
             R.string.ai_describe to { showPrompt() },
             R.string.ai_settings to { showAiSettings() }
@@ -128,18 +163,24 @@ class MainActivity : AppCompatActivity() {
                 cornerRadius = dp(12)
                 tinted.add(this)
                 setOnClickListener { action() }
-            }, LinearLayout.LayoutParams(0, -2, 1f))
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { if (aiRow.childCount > 0) marginStart=dp(6) })
         }
         info = TextView(this).apply {
             setText(R.string.empty)
-            setTextColor(Color.LTGRAY)
+            setTextColor(0xffd1d5e7.toInt())
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = GradientDrawable().apply {
+                setColor(0xff272a38.toInt())
+                cornerRadius = dp(12).toFloat()
+            }
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        controls.addView(info)
-        controls.addView(ThemeChipsAdapter(this,settings.themeId){theme -> settings.themeId=theme.id;beatView.setTheme(theme);accent(theme.accent)})
-        fun <T> option(label: Int, values: List<T>, labels: List<Int>, selected: T, change: (T) -> Unit) {
+        controls.addView(info, 2)
+        lookPage.addView(ThemeChipsAdapter(this,settings.themeId){theme -> settings.themeId=theme.id;beatView.setTheme(theme);accent(theme.accent)})
+        fun <T> option(page: LinearLayout, label: Int, values: List<T>, labels: List<Int>, selected: T, change: (T) -> Unit) {
             val optionRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-            controls.addView(optionRow)
-            optionRow.addView(TextView(this).apply { setText(label) }, LinearLayout.LayoutParams(dp(105), -2))
+            page.addView(optionRow)
+            optionRow.addView(TextView(this).apply { setText(label); setTextColor(0xffd1d5e7.toInt()) }, LinearLayout.LayoutParams(dp(116), -2))
             optionRow.addView(Spinner(this).apply {
                 adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
                     labels.map { getString(it) })
@@ -152,38 +193,38 @@ class MainActivity : AppCompatActivity() {
                 }
             }, LinearLayout.LayoutParams(0, dp(44), 1f))
         }
-        option(R.string.run_length, listOf(15, 30, 60, 120, 180),
+        option(createPage, R.string.run_length, listOf(15, 30, 60, 120, 180),
             listOf(R.string.seconds_15, R.string.seconds_30, R.string.seconds_60, R.string.seconds_120, R.string.seconds_180), duration) {
             duration = it
         }
-        option(R.string.scene_length, listOf(4, 8, 16, 30, 60, 120),
+        option(createPage, R.string.scene_length, listOf(4, 8, 16, 30, 60, 120),
             listOf(R.string.seconds_4, R.string.seconds_8, R.string.seconds_16, R.string.seconds_30, R.string.seconds_60, R.string.seconds_120), sceneLength) {
             sceneLength = it
         }
         beatView.setShot(settings.shot)
         beatView.setFilter(settings.filter)
         beatView.setSmoothPlayback(settings.smoothPlayback)
-        option(R.string.render_quality, listOf(true, false),
+        option(lookPage, R.string.render_quality, listOf(true, false),
             listOf(R.string.quality_smooth, R.string.quality_full), settings.smoothPlayback) {
             if (settings.smoothPlayback != it) {
                 settings.smoothPlayback = it
                 beatView.setSmoothPlayback(it)
             }
         }
-        option(R.string.shot, ShotMode.entries, ShotMode.entries.map { it.label }, settings.shot) {
+        option(lookPage, R.string.shot, ShotMode.entries, ShotMode.entries.map { it.label }, settings.shot) {
             if (settings.shot != it) { settings.shot = it; beatView.setShot(it) }
         }
-        option(R.string.filter, SceneFilter.entries, SceneFilter.entries.map { it.label }, settings.filter) {
+        option(lookPage, R.string.filter, SceneFilter.entries, SceneFilter.entries.map { it.label }, settings.filter) {
             if (settings.filter != it) { settings.filter = it; beatView.setFilter(it) }
         }
-        option(R.string.hits, BeatDetector.HitMode.entries,
+        option(syncPage, R.string.hits, BeatDetector.HitMode.entries,
             listOf(R.string.hits_balanced, R.string.hits_melody, R.string.hits_accents), settings.hitMode) {
             if (settings.hitMode != it) { settings.hitMode = it; repick() }
         }
         val backgroundIds=BackgroundId.values()
         val backgroundNames=intArrayOf(R.string.bg_auto,R.string.bg_tiles,R.string.bg_marble,R.string.bg_grid,R.string.bg_stars,R.string.bg_waves,R.string.bg_rangoli,R.string.bg_bubbles)
         val backgroundRow=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
-        controls.addView(backgroundRow)
+        lookPage.addView(backgroundRow)
         backgroundRow.addView(TextView(this).apply{setText(R.string.background)},LinearLayout.LayoutParams(dp(105),-2))
         val backgroundSpinner=Spinner(this).apply{
             adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,backgroundNames.map{getString(it)})
@@ -201,7 +242,7 @@ class MainActivity : AppCompatActivity() {
         val paths=PathStyle.values()
         val pathLabels=intArrayOf(R.string.path_classic,R.string.path_auto,R.string.path_zigzag,R.string.path_circle,R.string.path_spiral,R.string.path_wave,R.string.path_free,R.string.path_switchback,R.string.path_braid)
         val pathRow=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
-        controls.addView(pathRow)
+        lookPage.addView(pathRow)
         pathRow.addView(TextView(this).apply { setText(R.string.path_style) },LinearLayout.LayoutParams(dp(105),-2))
         val spinner=Spinner(this).apply {
             adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,pathLabels.map { getString(it) })
@@ -215,11 +256,11 @@ class MainActivity : AppCompatActivity() {
             }
         }
         pathRow.addView(Button(this).apply { setText(R.string.new_path); setOnClickListener { settings.seed=(settings.seed+1) and 0xffffffffL; rebuildTimeline() } })
-        fun slider(label: Int,max: Int,initial: Int,changed:(Int)->Unit) { val r=LinearLayout(this); controls.addView(r); r.gravity=Gravity.CENTER_VERTICAL; r.addView(TextView(this).apply { setText(label) },LinearLayout.LayoutParams(dp(105),-2)); r.addView(SeekBar(this).apply { sliders.add(this);this.max=max; progress=initial; setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener { override fun onProgressChanged(bar:SeekBar?,value:Int,fromUser:Boolean){if(fromUser)changed(value)}; override fun onStartTrackingTouch(bar:SeekBar?){}; override fun onStopTrackingTouch(bar:SeekBar?){} }) },LinearLayout.LayoutParams(0,-2,1f)) }
-        slider(R.string.sensitivity,60,settings.sensitivity){settings.sensitivity=it; sensitivity=it*.05; repick()}
-        slider(R.string.offset,80,settings.offset){settings.offset=it; beatView.offset=(it-40)*.005}
-        slider(R.string.zoom,50,settings.zoom){settings.zoom=it; beatView.zoom=.75f+it*.01f}
-        slider(R.string.trail_length,46,settings.trail){settings.trail=it; beatView.trailLength=it}
+        fun slider(page: LinearLayout,label: Int,max: Int,initial: Int,changed:(Int)->Unit) { val r=LinearLayout(this); page.addView(r); r.gravity=Gravity.CENTER_VERTICAL; r.addView(TextView(this).apply { setText(label) },LinearLayout.LayoutParams(dp(105),-2)); r.addView(SeekBar(this).apply { sliders.add(this);this.max=max; progress=initial; setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener { override fun onProgressChanged(bar:SeekBar?,value:Int,fromUser:Boolean){if(fromUser)changed(value)}; override fun onStartTrackingTouch(bar:SeekBar?){}; override fun onStopTrackingTouch(bar:SeekBar?){} }) },LinearLayout.LayoutParams(0,-2,1f)) }
+        slider(syncPage, R.string.sensitivity,60,settings.sensitivity){settings.sensitivity=it; sensitivity=it*.05; repick()}
+        slider(syncPage, R.string.offset,80,settings.offset){settings.offset=it; beatView.offset=(it-40)*.005}
+        slider(lookPage, R.string.zoom,50,settings.zoom){settings.zoom=it; beatView.zoom=.75f+it*.01f}
+        slider(lookPage, R.string.trail_length,46,settings.trail){settings.trail=it; beatView.trailLength=it}
         accent(ThemeRegistry.find(settings.themeId).accent)
         beatView.setOnClickListener { scroll.visibility=if(scroll.visibility==View.VISIBLE) View.GONE else View.VISIBLE }
         setContentView(root); sync()
@@ -299,7 +340,7 @@ class MainActivity : AppCompatActivity() {
             minLines = 3
             filters = arrayOf(android.text.InputFilter.LengthFilter(2000))
         }
-        val dialog = AlertDialog.Builder(this)
+        val dialog = MaterialAlertDialogBuilder(this)
             .setTitle(R.string.ai_describe)
             .setMessage(R.string.ai_prompt_privacy)
             .setView(field)
@@ -345,51 +386,82 @@ class MainActivity : AppCompatActivity() {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(22), dp(6), dp(22), 0)
         }
-        val status = TextView(this).apply { setText(if (gemini.hasKey) R.string.ai_key_saved else R.string.ai_key_missing) }
-        val key = EditText(this).apply {
-            setHint(R.string.ai_key_hint)
+        val storage = TextView(this).apply {
+            setText(if (gemini.hasKey) R.string.ai_key_saved else R.string.ai_key_missing)
+            setTextColor(0xffc9d8f8.toInt())
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = GradientDrawable().apply {
+                setColor(0xff282d40.toInt())
+                cornerRadius = dp(14).toFloat()
+            }
+        }
+        val status = TextView(this).apply {
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            setPadding(0, dp(8), 0, dp(4))
+            visibility = View.GONE
+        }
+        fun showStatus(label: Int) {
+            status.setText(label)
+            status.visibility = View.VISIBLE
+        }
+        val key = TextInputEditText(this).apply {
             isSingleLine = true
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             transformationMethod = android.text.method.PasswordTransformationMethod.getInstance()
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
             isSaveEnabled = false
         }
-        val model = EditText(this).apply {
-            setHint(R.string.ai_model_hint)
+        val model = TextInputEditText(this).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
             isSingleLine = true
             setText(gemini.model)
         }
         val test = MaterialButton(this).apply { setText(R.string.ai_test) }
         val discover = MaterialButton(this).apply { setText(R.string.ai_models) }
-        fields.addView(status)
-        fields.addView(key)
-        fields.addView(model)
-        fields.addView(test)
+        fun outlinedField(label: Int, input: TextInputEditText) {
+            val layout = TextInputLayout(this).apply {
+                boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
+                hint = getString(label)
+                addView(input, LinearLayout.LayoutParams(-1, -2))
+            }
+            fields.addView(layout, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+        }
+        fields.addView(storage)
+        outlinedField(R.string.ai_key_hint, key)
+        outlinedField(R.string.ai_model_hint, model)
         fields.addView(discover)
-        val dialog = AlertDialog.Builder(this).setTitle(R.string.ai_settings).setView(fields)
+        fields.addView(test)
+        fields.addView(status)
+        val content = ScrollView(this).apply { addView(fields) }
+        val dialog = MaterialAlertDialogBuilder(this).setTitle(R.string.ai_settings).setView(content)
             .setPositiveButton(R.string.ai_save, null).setNeutralButton(R.string.ai_clear, null)
             .setNegativeButton(android.R.string.cancel, null).show()
         val saveButton = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
         val clearButton = dialog.getButton(AlertDialog.BUTTON_NEUTRAL)
-        fun <T> changeSettings(showResult: (T) -> Unit, action: suspend () -> T) {
+        var settingsJob: Job? = null
+        var writing = false
+        fun <T> changeSettings(write: Boolean = false, showResult: (T) -> Unit, action: suspend () -> T) {
             saveButton.isEnabled = false
-            clearButton.isEnabled = false
+            writing = write
+            clearButton.isEnabled = !write
             test.isEnabled = false
             discover.isEnabled = false
-            lifecycleScope.launch {
+            settingsJob = lifecycleScope.launch {
                 try {
                     val message = withContext(Dispatchers.IO) { action() }
                     if (dialog.isShowing) showResult(message)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    if (dialog.isShowing) status.setText(aiError(e))
+                    if (dialog.isShowing) showStatus(aiError(e))
                 } finally {
-                    saveButton.isEnabled = true
-                    clearButton.isEnabled = true
-                    test.isEnabled = true
-                    discover.isEnabled = true
+                    if (settingsJob === coroutineContext[Job]) {
+                        writing = false
+                        saveButton.isEnabled = true
+                        clearButton.isEnabled = true
+                        test.isEnabled = true
+                        discover.isEnabled = true
+                    }
                 }
             }
         }
@@ -402,20 +474,23 @@ class MainActivity : AppCompatActivity() {
         saveButton.setOnClickListener {
             val name = modelName() ?: return@setOnClickListener
             val replacement = key.text.toString().trim()
-            changeSettings({ _: Unit -> dialog.dismiss() }) { gemini.save(name, replacement) }
+            changeSettings(true, { _: Unit -> dialog.dismiss() }) { gemini.save(name, replacement) }
         }
         clearButton.setOnClickListener {
-            key.text.clear()
-            changeSettings({ message: Int -> status.setText(message) }) {
-                gemini.clearKey()
-                R.string.ai_key_missing
-            }
+            if (writing) return@setOnClickListener
+            settingsJob?.cancel()
+            aiJob?.cancel()
+            key.text?.clear()
+            changeSettings(true, { _: Unit ->
+                storage.setText(R.string.ai_key_missing)
+                showStatus(R.string.ai_key_cleared)
+            }) { gemini.clearKey() }
         }
         test.setOnClickListener {
             val name = modelName() ?: return@setOnClickListener
             val typed = key.text.toString().trim()
-            status.setText(R.string.ai_testing)
-            changeSettings({ message: Int -> status.setText(message) }) {
+            showStatus(R.string.ai_testing)
+            changeSettings(showResult = { message: Int -> showStatus(message) }) {
                 val candidate = typed.ifEmpty { gemini.readKey().orEmpty() }
                 if (candidate.isEmpty()) throw GeminiPlanner.RequestError(GeminiPlanner.Failure.KEY)
                 GeminiPlanner.test(candidate, name)
@@ -424,17 +499,17 @@ class MainActivity : AppCompatActivity() {
         }
         discover.setOnClickListener {
             val typed = key.text.toString().trim()
-            status.setText(R.string.ai_testing)
-            changeSettings({ names: List<String> ->
-                status.setText(R.string.ai_choose_model)
-                AlertDialog.Builder(this).setTitle(R.string.ai_choose_model)
+            showStatus(R.string.ai_testing)
+            changeSettings(showResult = { names: List<String> ->
+                showStatus(R.string.ai_choose_model)
+                MaterialAlertDialogBuilder(this).setTitle(R.string.ai_choose_model)
                     .setItems(names.toTypedArray()) { _, index -> model.setText(names[index]) }.show()
             }) {
                 val candidate = typed.ifEmpty { gemini.readKey().orEmpty() }
                 GeminiPlanner.availableModels(candidate)
             }
         }
-        dialog.setOnDismissListener { key.text.clear() }
+        dialog.setOnDismissListener { key.text?.clear(); if (!writing) settingsJob?.cancel() }
     }
 
     private fun aiError(e: Exception): Int = when ((e as? GeminiPlanner.RequestError)?.failure) {
