@@ -85,4 +85,7 @@
 <string name="ai_response">Gemini returned an unusable plan. Try a shorter prompt or another model.</string>
 <string name="ai_service">Gemini is temporarily unavailable. Offline generation still works.</string>
 <string name="ai_settings_error">Could not use the saved API settings. Check or replace the key.</string>
+<string name="ai_models">Find available models</string>
+<string name="ai_choose_model">Choose a model</string>
+<string name="ai_access">Google denied this project access. Check API key restrictions and Gemini API access in Google AI Studio.</string>
 </resources>

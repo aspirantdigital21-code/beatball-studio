@@ -85,4 +85,7 @@
 <string name="ai_response">Gemini का प्लान इस्तेमाल नहीं हो सका। छोटा प्रॉम्प्ट या दूसरा मॉडल आज़माएँ।</string>
 <string name="ai_service">Gemini अभी उपलब्ध नहीं है। ऑफ़लाइन रन बना सकते हैं।</string>
 <string name="ai_settings_error">सेव की गई API सेटिंग्स इस्तेमाल नहीं हो सकीं। key जाँचें या बदलें।</string>
+<string name="ai_models">उपलब्ध मॉडल खोजें</string>
+<string name="ai_choose_model">मॉडल चुनें</string>
+<string name="ai_access">Google ने इस प्रोजेक्ट को अनुमति नहीं दी। Google AI Studio में key की पाबंदियाँ और Gemini API की अनुमति जाँचें।</string>
 </resources>

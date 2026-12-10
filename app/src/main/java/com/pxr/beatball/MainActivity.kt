@@ -348,8 +348,9 @@ class MainActivity : AppCompatActivity() {
         val status = TextView(this).apply { setText(if (gemini.hasKey) R.string.ai_key_saved else R.string.ai_key_missing) }
         val key = EditText(this).apply {
             setHint(R.string.ai_key_hint)
-            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            transformationMethod = android.text.method.PasswordTransformationMethod.getInstance()
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
             isSaveEnabled = false
         }
@@ -360,25 +361,27 @@ class MainActivity : AppCompatActivity() {
             setText(gemini.model)
         }
         val test = MaterialButton(this).apply { setText(R.string.ai_test) }
+        val discover = MaterialButton(this).apply { setText(R.string.ai_models) }
         fields.addView(status)
         fields.addView(key)
         fields.addView(model)
         fields.addView(test)
+        fields.addView(discover)
         val dialog = AlertDialog.Builder(this).setTitle(R.string.ai_settings).setView(fields)
             .setPositiveButton(R.string.ai_save, null).setNeutralButton(R.string.ai_clear, null)
             .setNegativeButton(android.R.string.cancel, null).show()
+        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val saveButton = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
         val clearButton = dialog.getButton(AlertDialog.BUTTON_NEUTRAL)
-        fun changeSettings(close: Boolean = false, action: suspend () -> Int) {
+        fun <T> changeSettings(showResult: (T) -> Unit, action: suspend () -> T) {
             saveButton.isEnabled = false
             clearButton.isEnabled = false
             test.isEnabled = false
+            discover.isEnabled = false
             lifecycleScope.launch {
                 try {
                     val message = withContext(Dispatchers.IO) { action() }
-                    if (dialog.isShowing) {
-                        if (close) dialog.dismiss() else status.setText(message)
-                    }
+                    if (dialog.isShowing) showResult(message)
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
@@ -387,6 +390,7 @@ class MainActivity : AppCompatActivity() {
                     saveButton.isEnabled = true
                     clearButton.isEnabled = true
                     test.isEnabled = true
+                    discover.isEnabled = true
                 }
             }
         }
@@ -399,11 +403,11 @@ class MainActivity : AppCompatActivity() {
         saveButton.setOnClickListener {
             val name = modelName() ?: return@setOnClickListener
             val replacement = key.text.toString().trim()
-            changeSettings(close = true) { gemini.save(name, replacement); R.string.ai_key_saved }
+            changeSettings({ _: Unit -> dialog.dismiss() }) { gemini.save(name, replacement) }
         }
         clearButton.setOnClickListener {
             key.text.clear()
-            changeSettings {
+            changeSettings({ message: Int -> status.setText(message) }) {
                 gemini.clearKey()
                 R.string.ai_key_missing
             }
@@ -412,11 +416,23 @@ class MainActivity : AppCompatActivity() {
             val name = modelName() ?: return@setOnClickListener
             val typed = key.text.toString().trim()
             status.setText(R.string.ai_testing)
-            changeSettings {
+            changeSettings({ message: Int -> status.setText(message) }) {
                 val candidate = typed.ifEmpty { gemini.readKey().orEmpty() }
                 if (candidate.isEmpty()) throw GeminiPlanner.RequestError(GeminiPlanner.Failure.KEY)
                 GeminiPlanner.test(candidate, name)
                 R.string.ai_test_success
+            }
+        }
+        discover.setOnClickListener {
+            val typed = key.text.toString().trim()
+            status.setText(R.string.ai_testing)
+            changeSettings({ names: List<String> ->
+                status.setText(R.string.ai_choose_model)
+                AlertDialog.Builder(this).setTitle(R.string.ai_choose_model)
+                    .setItems(names.toTypedArray()) { _, index -> model.setText(names[index]) }.show()
+            }) {
+                val candidate = typed.ifEmpty { gemini.readKey().orEmpty() }
+                GeminiPlanner.availableModels(candidate)
             }
         }
         dialog.setOnDismissListener { key.text.clear() }
@@ -424,6 +440,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun aiError(e: Exception): Int = when ((e as? GeminiPlanner.RequestError)?.failure) {
         GeminiPlanner.Failure.KEY -> R.string.ai_bad_key
+        GeminiPlanner.Failure.ACCESS -> R.string.ai_access
         GeminiPlanner.Failure.QUOTA -> R.string.ai_quota
         GeminiPlanner.Failure.MODEL -> R.string.ai_bad_model
         GeminiPlanner.Failure.NETWORK -> R.string.ai_network

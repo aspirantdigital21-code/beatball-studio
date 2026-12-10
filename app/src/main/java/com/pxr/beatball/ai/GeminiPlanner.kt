@@ -8,7 +8,7 @@ import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 
 internal object GeminiPlanner {
-    enum class Failure { KEY, QUOTA, MODEL, NETWORK, RESPONSE, SERVICE }
+    enum class Failure { KEY, ACCESS, QUOTA, MODEL, NETWORK, RESPONSE, SERVICE }
     class RequestError(val failure: Failure) : IOException()
 
     fun plan(key: String, model: String, prompt: String, seconds: Int, sceneCount: Int, previous: RunPlan?): RunPlan {
@@ -45,8 +45,29 @@ internal object GeminiPlanner {
         }
     }
 
-    private fun request(key: String, model: String, method: String, body: JSONObject?): JSONObject {
-        if (!GeminiSettings.MODEL_PATTERN.matches(model)) throw RequestError(Failure.MODEL)
+    fun availableModels(key: String): List<String> {
+        val models = mutableSetOf<String>()
+        var next = ""
+        do {
+            val token = if (next.isEmpty()) "" else "&pageToken=" + java.net.URLEncoder.encode(next, "UTF-8")
+            val page = request(key, null, "GET", null, "?pageSize=100" + token)
+            val entries = page.optJSONArray("models") ?: JSONArray()
+            for (index in 0 until entries.length()) {
+                val entry = entries.getJSONObject(index)
+                val name = entry.optString("name").removePrefix("models/")
+                val methods = entry.optJSONArray("supportedGenerationMethods") ?: continue
+                if (GeminiSettings.MODEL_PATTERN.matches(name) &&
+                    (0 until methods.length()).any { methods.optString(it) == "generateContent" }
+                ) models.add(name)
+            }
+            next = page.optString("nextPageToken")
+        } while (next.isNotEmpty())
+        if (models.isEmpty()) throw RequestError(Failure.MODEL)
+        return models.sortedWith(compareBy<String> { !it.contains("flash") }.thenByDescending { it })
+    }
+
+    private fun request(key: String, model: String?, method: String, body: JSONObject?, query: String = ""): JSONObject {
+        if (model != null && !GeminiSettings.MODEL_PATTERN.matches(model)) throw RequestError(Failure.MODEL)
         if (!GeminiSettings.KEY_PATTERN.matches(key)) throw RequestError(Failure.KEY)
         val action = if (method == "POST") ":generateContent" else ""
         val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model$action")
@@ -65,15 +86,19 @@ internal object GeminiPlanner {
             when (connection.responseCode) {
                 in 200..299 -> Unit
                 429 -> throw RequestError(Failure.QUOTA)
-                401, 403 -> throw RequestError(Failure.KEY)
+                401 -> throw RequestError(Failure.KEY)
                 404 -> throw RequestError(Failure.MODEL)
-                400 -> {
+                400, 403 -> {
                     val error = connection.errorStream?.bufferedReader()?.use {
                         val chunk = CharArray(4096)
                         val read = it.read(chunk)
                         if (read > 0) String(chunk, 0, read) else ""
                     }.orEmpty()
-                    throw RequestError(if ("API_KEY_INVALID" in error) Failure.KEY else Failure.RESPONSE)
+                    throw RequestError(when {
+                        "API_KEY_INVALID" in error || "API_KEY_EXPIRED" in error -> Failure.KEY
+                        connection.responseCode == 403 -> Failure.ACCESS
+                        else -> Failure.RESPONSE
+                    })
                 }
                 else -> throw RequestError(Failure.SERVICE)
             }
