@@ -8,8 +8,12 @@ import java.net.URL
 import javax.net.ssl.HttpsURLConnection
 
 internal object GeminiPlanner {
-    enum class Failure { KEY, ACCESS, QUOTA, MODEL, NETWORK, RESPONSE, SERVICE }
-    class RequestError(val failure: Failure) : IOException()
+    enum class Failure { KEY, MISSING, FORMAT, STORAGE, ACCESS, QUOTA, MODEL, NETWORK, RESPONSE, SERVICE }
+    class RequestError(
+        val failure: Failure,
+        val httpStatus: Int? = null,
+        val reason: String? = null
+    ) : IOException()
 
     fun plan(key: String, model: String, prompt: String, seconds: Int, sceneCount: Int, previous: RunPlan?): RunPlan {
         val brief = buildString {
@@ -68,7 +72,8 @@ internal object GeminiPlanner {
 
     private fun request(key: String, model: String?, method: String, body: JSONObject?, query: String = ""): JSONObject {
         if (model != null && !GeminiSettings.MODEL_PATTERN.matches(model)) throw RequestError(Failure.MODEL)
-        if (!GeminiSettings.KEY_PATTERN.matches(key)) throw RequestError(Failure.KEY)
+        if (key.isEmpty()) throw RequestError(Failure.MISSING)
+        if (!GeminiSettings.KEY_PATTERN.matches(key)) throw RequestError(Failure.FORMAT)
         val action = if (method == "POST") ":generateContent" else ""
         val resource = if (model == null) "models" else "models/$model$action"
         val url = URL("https://generativelanguage.googleapis.com/v1beta/$resource$query")
@@ -84,24 +89,31 @@ internal object GeminiPlanner {
                 connection.setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
             }
-            when (connection.responseCode) {
-                in 200..299 -> Unit
-                429 -> throw RequestError(Failure.QUOTA)
-                401 -> throw RequestError(Failure.KEY)
-                404 -> throw RequestError(Failure.MODEL)
-                400, 403 -> {
-                    val error = connection.errorStream?.bufferedReader()?.use {
-                        val chunk = CharArray(4096)
-                        val read = it.read(chunk)
-                        if (read > 0) String(chunk, 0, read) else ""
-                    }.orEmpty()
-                    throw RequestError(when {
-                        "API_KEY_INVALID" in error || "API_KEY_EXPIRED" in error -> Failure.KEY
-                        connection.responseCode == 403 -> Failure.ACCESS
-                        else -> Failure.RESPONSE
-                    })
+            val code = connection.responseCode
+            if (code !in 200..299) {
+                val bodyText = connection.errorStream?.bufferedReader()?.use {
+                    val chunk = CharArray(8192)
+                    val read = it.read(chunk)
+                    if (read > 0) String(chunk, 0, read) else ""
+                }.orEmpty()
+                val details = runCatching { JSONObject(bodyText).getJSONObject("error").optJSONArray("details") }
+                    .getOrNull()
+                val known = setOf("API_KEY_INVALID", "API_KEY_EXPIRED", "API_KEY_SERVICE_BLOCKED",
+                    "API_KEY_HTTP_REFERRER_BLOCKED", "API_KEY_ANDROID_APP_BLOCKED",
+                    "API_KEY_IP_ADDRESS_BLOCKED", "SERVICE_DISABLED", "CONSUMER_INVALID",
+                    "BILLING_DISABLED", "RATE_LIMIT_EXCEEDED")
+                val reason = (0 until (details?.length() ?: 0))
+                    .mapNotNull { details?.optJSONObject(it)?.optString("reason") }
+                    .firstOrNull { it in known }
+                val failure = when {
+                    code == 401 || reason == "API_KEY_INVALID" || reason == "API_KEY_EXPIRED" -> Failure.KEY
+                    code == 429 -> Failure.QUOTA
+                    code == 404 -> Failure.MODEL
+                    code == 403 -> Failure.ACCESS
+                    code == 400 -> Failure.RESPONSE
+                    else -> Failure.SERVICE
                 }
-                else -> throw RequestError(Failure.SERVICE)
+                throw RequestError(failure, code, reason)
             }
             val raw = connection.inputStream.bufferedReader().use { reader ->
                 val buffer = CharArray(4096)

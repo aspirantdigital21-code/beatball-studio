@@ -92,4 +92,6 @@
 <string name="studio_look">Look</string>
 <string name="studio_sync">Sync</string>
 <string name="ai_key_cleared">Saved key removed from BeatBall.</string>
+<string name="ai_bad_key_format">This key does not look complete. Copy the full Gemini API key value from Google AI Studio.</string>
+<string name="ai_storage_error">BeatBall could not read or save the key on this phone. Clear the saved key and try saving it again.</string>
 </resources>

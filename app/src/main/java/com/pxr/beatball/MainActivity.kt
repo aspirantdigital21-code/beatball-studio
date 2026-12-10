@@ -368,7 +368,7 @@ class MainActivity : AppCompatActivity() {
         aiJob = lifecycleScope.launch {
             try {
                 val plan = withContext(Dispatchers.IO) {
-                    val key = gemini.readKey() ?: throw GeminiPlanner.RequestError(GeminiPlanner.Failure.KEY)
+                    val key = gemini.readKey() ?: throw GeminiPlanner.RequestError(GeminiPlanner.Failure.MISSING)
                     GeminiPlanner.plan(key, gemini.model, prompt, seconds, count, previous)
                 }
                 aiJob = null
@@ -376,7 +376,7 @@ class MainActivity : AppCompatActivity() {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                info.setText(aiError(e))
+                info.text = aiError(e)
             }
         }
     }
@@ -453,7 +453,10 @@ class MainActivity : AppCompatActivity() {
                 } catch (e: CancellationException) {
                     throw e
                 } catch (e: Exception) {
-                    if (dialog.isShowing) showStatus(aiError(e))
+                    if (dialog.isShowing) {
+                        status.text = aiError(e)
+                        status.visibility = View.VISIBLE
+                    }
                 } finally {
                     if (settingsJob === coroutineContext[Job]) {
                         writing = false
@@ -473,7 +476,7 @@ class MainActivity : AppCompatActivity() {
         }
         saveButton.setOnClickListener {
             val name = modelName() ?: return@setOnClickListener
-            val replacement = key.text.toString().trim()
+            val replacement = GeminiSettings.normalizeKey(key.text.toString())
             changeSettings(true, { _: Unit -> dialog.dismiss() }) { gemini.save(name, replacement) }
         }
         clearButton.setOnClickListener {
@@ -488,17 +491,17 @@ class MainActivity : AppCompatActivity() {
         }
         test.setOnClickListener {
             val name = modelName() ?: return@setOnClickListener
-            val typed = key.text.toString().trim()
+            val typed = GeminiSettings.normalizeKey(key.text.toString())
             showStatus(R.string.ai_testing)
             changeSettings(showResult = { message: Int -> showStatus(message) }) {
                 val candidate = typed.ifEmpty { gemini.readKey().orEmpty() }
-                if (candidate.isEmpty()) throw GeminiPlanner.RequestError(GeminiPlanner.Failure.KEY)
+                if (candidate.isEmpty()) throw GeminiPlanner.RequestError(GeminiPlanner.Failure.MISSING)
                 GeminiPlanner.test(candidate, name)
                 R.string.ai_test_success
             }
         }
         discover.setOnClickListener {
-            val typed = key.text.toString().trim()
+            val typed = GeminiSettings.normalizeKey(key.text.toString())
             showStatus(R.string.ai_testing)
             changeSettings(showResult = { names: List<String> ->
                 showStatus(R.string.ai_choose_model)
@@ -512,15 +515,24 @@ class MainActivity : AppCompatActivity() {
         dialog.setOnDismissListener { key.text?.clear(); if (!writing) settingsJob?.cancel() }
     }
 
-    private fun aiError(e: Exception): Int = when ((e as? GeminiPlanner.RequestError)?.failure) {
+    private fun aiError(e: Exception): CharSequence {
+        val error = e as? GeminiPlanner.RequestError
+        val label = when (error?.failure) {
         GeminiPlanner.Failure.KEY -> R.string.ai_bad_key
+        GeminiPlanner.Failure.MISSING -> R.string.ai_key_missing
+        GeminiPlanner.Failure.FORMAT -> R.string.ai_bad_key_format
+        GeminiPlanner.Failure.STORAGE -> R.string.ai_storage_error
         GeminiPlanner.Failure.ACCESS -> R.string.ai_access
         GeminiPlanner.Failure.QUOTA -> R.string.ai_quota
         GeminiPlanner.Failure.MODEL -> R.string.ai_bad_model
         GeminiPlanner.Failure.NETWORK -> R.string.ai_network
         GeminiPlanner.Failure.RESPONSE -> R.string.ai_response
         GeminiPlanner.Failure.SERVICE -> R.string.ai_service
-        null -> R.string.ai_settings_error
+        null -> R.string.ai_storage_error
+        }
+        val code = error?.httpStatus ?: return getString(label)
+        val reason = error.reason?.let { " · $it" }.orEmpty()
+        return "${getString(label)}\nHTTP $code$reason"
     }
 
     private fun repick() {
