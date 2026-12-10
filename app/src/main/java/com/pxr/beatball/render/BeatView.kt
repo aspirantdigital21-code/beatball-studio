@@ -33,7 +33,7 @@ class BeatView(
     private var uiHelper: UiHelper? = null
     private var textureView: TextureView? = null
     private var fallback2d: FallbackCanvasView? = null
-    private val hudView: HudOverlayView
+    private val hudView = HudOverlayView(context)
 
     private var currentTheme: Theme = ThemeRegistry.default
     private var currentTimeline: Timeline = Timeline(doubleArrayOf())
@@ -93,7 +93,6 @@ class BeatView(
             addView(fb, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         }
 
-        hudView = HudOverlayView(context)
         addView(hudView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
     }
 

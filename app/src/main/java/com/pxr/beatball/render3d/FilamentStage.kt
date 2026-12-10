@@ -174,8 +174,8 @@ class FilamentStage(
 
         view.scene = scene
         view.camera = camera
-        view.isShadowingEnabled = true
-        view.shadowType = View.ShadowType.PCF
+        view.setShadowingEnabled(true)
+        view.setShadowType(View.ShadowType.PCF)
         view.antiAliasing = View.AntiAliasing.FXAA
         view.isPostProcessingEnabled = true
 
