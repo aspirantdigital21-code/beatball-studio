@@ -19,3 +19,6 @@ The JavaScript threshold uses a local mean (exclusive right endpoint) and global
 Run gradle testDebugUnitTest assembleDebug --stacktrace.
 
 The committed debug key is for development only. Do not use it for production releases. Preserve the same key for later debug updates.
+
+## APK distribution fallback
+CI first attempts the standard BeatBall-debug Actions artifact (14-day retention). If GitHub refuses artifact storage, the successful build publishes app-debug.apk in a private prerelease tagged ci-debug-<run-id>. It verifies a nonempty release asset; the workflow fails if both distribution methods fail. These debug tags are not milestone tags. Releases do not inherit the artifact's 14-day expiry; remove obsolete debug releases manually if desired. tools/termux/get_apk.sh accepts an optional run ID and tries both download paths. No extra tokens or billing changes are required; CI uses the ephemeral GitHub token with repository contents write permission.
