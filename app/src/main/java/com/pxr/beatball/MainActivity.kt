@@ -18,6 +18,8 @@ import com.pxr.beatball.audio.*
 import com.pxr.beatball.engine.Timeline
 import com.pxr.beatball.engine.PathStyle
 import com.pxr.beatball.ui.SettingsStore
+import com.pxr.beatball.ui.ThemeChipsAdapter
+import com.pxr.beatball.theme.ThemeRegistry
 import kotlin.math.roundToInt
 import com.pxr.beatball.render.BeatView
 import kotlinx.coroutines.*
@@ -56,12 +58,15 @@ class MainActivity : AppCompatActivity() {
         player=PlayerController(this){sync()}
         val root=FrameLayout(this); beatView=BeatView(this,{player.time},{player.playing},{player.started}); root.addView(beatView,FrameLayout.LayoutParams(-1,-1))
         beatView.offset=(settings.offset-40)*.005; beatView.zoom=.75f+settings.zoom*.01f; beatView.trailLength=settings.trail
+        beatView.setTheme(ThemeRegistry.find(settings.themeId))
         val controls=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(12),dp(10),dp(12),dp(10)); background=GradientDrawable().apply { setColor(0xe610121a.toInt()); cornerRadius=dp(22).toFloat(); setStroke(dp(1),0x22ffffff) } }
-        val params=FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM).apply { setMargins(dp(8),0,dp(8),dp(20)) }; root.addView(controls,params)
+        val params=FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM).apply { setMargins(dp(8),0,dp(8),dp(20)) }
+        val scroll=ScrollView(this).apply{isFillViewport=false;isVerticalScrollBarEnabled=false;addView(controls)}
+        root.addView(scroll,params)
         val row=LinearLayout(this); controls.addView(row)
         fun button(label: Int,action: ()->Unit): Button = Button(this).apply { setText(label); setOnClickListener{action()}; row.addView(this,LinearLayout.LayoutParams(0,-2,1f)) }
         button(R.string.pick_song){picker.launch(arrayOf("audio/*"))}; play=button(R.string.play){if(ready)player.toggle()}; restart=button(R.string.restart){if(ready)player.restart()}
-        controls.addView(TextView(this).apply { setText(R.string.diwali); setTextColor(0xffffaa28.toInt()) })
+        controls.addView(ThemeChipsAdapter(this,settings.themeId){theme -> settings.themeId=theme.id;beatView.setTheme(theme)})
         val paths=PathStyle.values()
         val pathLabels=intArrayOf(R.string.path_classic,R.string.path_auto,R.string.path_zigzag,R.string.path_circle,R.string.path_spiral,R.string.path_wave,R.string.path_free)
         val pathRow=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
@@ -85,7 +90,7 @@ class MainActivity : AppCompatActivity() {
         slider(R.string.zoom,50,settings.zoom){settings.zoom=it; beatView.zoom=.75f+it*.01f}
         slider(R.string.trail_length,46,settings.trail){settings.trail=it; beatView.trailLength=it}
         info=TextView(this).apply { setText(R.string.empty); setTextColor(Color.LTGRAY) }; controls.addView(info)
-        beatView.setOnClickListener { controls.visibility=if(controls.visibility==View.VISIBLE) View.GONE else View.VISIBLE }
+        beatView.setOnClickListener { scroll.visibility=if(scroll.visibility==View.VISIBLE) View.GONE else View.VISIBLE }
         setContentView(root); sync()
     }
     private fun repick() {

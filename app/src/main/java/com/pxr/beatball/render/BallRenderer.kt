@@ -2,25 +2,62 @@ package com.pxr.beatball.render
 
 import android.graphics.*
 import com.pxr.beatball.engine.Timeline
-import com.pxr.beatball.theme.themes.Diwali
-import kotlin.math.max
+import com.pxr.beatball.theme.ThemeRegistry
+import com.pxr.beatball.theme.styles.*
+import kotlin.math.*
 
-class BallRenderer {
-    private val p = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val matrix = Matrix()
-    private val sphere = RadialGradient(-.3f, -.35f, 1.35f, Diwali.ball, floatArrayOf(.074f,.35f,.8f,1f), Shader.TileMode.CLAMP)
-    private val glow = RadialGradient(0f,0f,1f, intArrayOf(Diwali.glow, Diwali.glow and 0x00ffffff), null, Shader.TileMode.CLAMP)
-    private val add = PorterDuffXfermode(PorterDuff.Mode.ADD)
-    fun shadow(c: Canvas, ball: Timeline.Position, s: Float, ox: Float, oy: Float) {
-        val x = ox + ball.x.toFloat() * s; val y = oy + ball.y.toFloat() * s * .6f
-        val sh = max(.35, 1 - ball.z / 320).toFloat(); val rx = 19*s*sh+4; val ry = 9*s*sh+2
-        p.color = Color.BLACK; p.alpha = ((.22+.25*sh)*255).toInt()
-        c.drawOval(x-rx,y-ry,x+rx,y+ry,p)
+class BallRenderer(private val style: BallStyle = ThemeRegistry.default.ball) {
+    private val p=Paint(Paint.ANTI_ALIAS_FLAG)
+    private val matrix=Matrix()
+    private val path=Path()
+    private val sphere=RadialGradient(-.35f,-.44f,1.42f,style.colors,null,Shader.TileMode.CLAMP)
+    private val shine=RadialGradient(-.36f,-.48f,.62f,intArrayOf(0xeeffffff.toInt(),0x00ffffff),null,Shader.TileMode.CLAMP)
+    private val rim=LinearGradient(-1f,-1f,1f,1f,intArrayOf(0xbbffffff.toInt(),0x11ffffff,style.glow,0x66ffffff),null,Shader.TileMode.CLAMP)
+    private val halo=RadialGradient(0f,0f,1f,intArrayOf(style.glow,style.glow and 0xffffff),null,Shader.TileMode.CLAMP)
+    private val shadow=RadialGradient(0f,0f,1f,intArrayOf(0xaa000000.toInt(),0x50000000,0),floatArrayOf(0f,.42f,1f),Shader.TileMode.CLAMP)
+    private val add=PorterDuffXfermode(PorterDuff.Mode.ADD)
+    private fun shape(c: Canvas) {
+        when(style.shape) {
+            BallShape.CIRCLE -> c.drawCircle(0f,0f,1f,p)
+            BallShape.DIAMOND -> { path.reset();path.moveTo(0f,-1f);path.lineTo(.9f,-.15f);path.lineTo(0f,1f);path.lineTo(-.9f,-.15f);path.close();c.drawPath(path,p) }
+            BallShape.HEART -> { path.reset();path.moveTo(0f,1f);path.cubicTo(-1.9f,-.3f,-.8f,-1.5f,0f,-.55f);path.cubicTo(.8f,-1.5f,1.9f,-.3f,0f,1f);path.close();c.drawPath(path,p) }
+            BallShape.STAR -> { path.reset();for(i in 0..9){val a=i*PI/5-PI/2;val r=if(i%2==0)1.0 else .45;val x=(cos(a)*r).toFloat();val y=(sin(a)*r).toFloat();if(i==0)path.moveTo(x,y)else path.lineTo(x,y)};path.close();c.drawPath(path,p) }
+        }
     }
-    fun draw(c: Canvas, ball: Timeline.Position, pulse: Double, s: Float, ox: Float, oy: Float) {
-        val x = ox + ball.x.toFloat() * s; val y = oy + (ball.y*.6-ball.z*.9).toFloat() * s; val r = 17*s
-        p.color = Color.WHITE; matrix.setScale(r,r); matrix.postTranslate(x,y); sphere.setLocalMatrix(matrix); p.shader = sphere
-        c.drawCircle(x,y,r,p); p.shader=null; p.color=0xbfffffff.toInt(); c.drawCircle(x-r*.35f,y-r*.4f,r*.2f,p)
-        if(pulse>.05){ p.color=Color.WHITE; p.alpha=(.3*pulse*255).toInt(); matrix.setScale(r*5,r*5); matrix.postTranslate(x,y); glow.setLocalMatrix(matrix); p.shader=glow; p.xfermode=add; c.drawCircle(x,y,r*5,p); p.shader=null; p.xfermode=null }
+    fun shadow(c:Canvas,ball:Timeline.Position,s:Float,ox:Float,oy:Float) {
+        val x=ox+ball.x.toFloat()*s;val y=oy+ball.y.toFloat()*s*.6f
+        val h=(1-ball.z/320).coerceIn(.3,1.0).toFloat()
+        matrix.setScale((24-7*h)*s,(12-3*h)*s);matrix.postTranslate(x,y)
+        shadow.setLocalMatrix(matrix);p.color=Color.WHITE;p.alpha=(255*h).toInt();p.shader=shadow
+        c.drawOval(x-24*s,y-12*s,x+24*s,y+12*s,p);p.shader=null
+    }
+    fun draw(c:Canvas,ball:Timeline.Position,pulse:Double,s:Float,ox:Float,oy:Float,t:Double) {
+        val r=style.radius*s*(1+style.sizePulse*pulse.toFloat())
+        val x=ox+ball.x.toFloat()*s
+        // z=0 is contact: the bottom of the sphere meets the pad surface, not its center.
+        val y=oy+(ball.y*.6-ball.z*.9).toFloat()*s-r
+        c.save();c.translate(x,y);c.scale(r,r)
+        p.style=Paint.Style.FILL;p.color=Color.WHITE
+        if(pulse>.02 || style.material==BallMaterial.FLAME || style.material==BallMaterial.NEON) {
+            val g=style.glowRadius
+            matrix.setScale(g,g);halo.setLocalMatrix(matrix);p.shader=halo;p.xfermode=add
+            p.alpha=(25+85*pulse).toInt();c.drawCircle(0f,0f,g,p);p.xfermode=null;p.shader=null
+        }
+        p.color=Color.WHITE;p.shader=sphere
+        if(style.material==BallMaterial.GLASS)p.alpha=135
+        if(style.material==BallMaterial.NEON){p.style=Paint.Style.STROKE;p.strokeWidth=.16f}
+        shape(c);p.shader=null;p.style=Paint.Style.FILL
+        if(style.material==BallMaterial.FLAME && style.shape==BallShape.CIRCLE) {
+            val sway=(sin(t*11)*.13).toFloat()
+            p.color=0xccfff6ba.toInt()
+            path.reset();path.moveTo(0f,.63f);path.cubicTo(-.74f,.38f,-.48f,-.16f,sway,-.73f);path.cubicTo(.16f,-.03f,.76f,.29f,0f,.63f);path.close()
+            c.drawPath(path,p)
+        }
+        p.color=Color.WHITE;p.shader=rim;p.style=Paint.Style.STROKE;p.strokeWidth=.045f;shape(c)
+        p.style=Paint.Style.FILL;p.shader=shine;p.alpha=if(style.material==BallMaterial.GLASS)230 else 180
+        if(style.material!=BallMaterial.NEON)shape(c)
+        p.shader=null;p.color=0xaaffffff.toInt()
+        if(style.shape==BallShape.CIRCLE)c.drawOval(-.63f,-.68f,-.26f,-.45f,p)
+        c.restore()
     }
 }

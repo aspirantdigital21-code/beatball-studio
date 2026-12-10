@@ -1,9 +1,10 @@
 package com.pxr.beatball.engine
 
 import kotlin.math.*
+import com.pxr.beatball.theme.styles.CameraStyle
 
 /** A deterministic 60 Hz replay of the reference camera's 0.12 smoothing. */
-class CameraController(private val timeline: Timeline) {
+class CameraController(private val timeline: Timeline, private val style: CameraStyle = CameraStyle.CINEMATIC) {
     private val ball = Timeline.Position()
     private val ahead = Timeline.Position()
     private val start = (timeline.beats.firstOrNull() ?: 0.0) - 0.9
@@ -20,11 +21,11 @@ class CameraController(private val timeline: Timeline) {
         for (i in 0 until count) {
             val t = start + i * step
             timeline.ballAt(t, ball); timeline.ballAt(t + 0.35, ahead)
-            x += (ball.x + (ahead.x - ball.x) * 0.6 - x) * 0.12
-            y += (ball.y + (ahead.y - ball.y) * 0.6 - y) * 0.12
+            x += (ball.x + (ahead.x - ball.x) * 0.6 - x) * style.follow
+            y += (ball.y + (ahead.y - ball.y) * 0.6 - y) * style.follow
             val dx = ahead.x - ball.x
             val dy = ahead.y - ball.y
-            val target = if (timeline.pathStyle == PathStyle.CLASSIC || hypot(dx, dy) < 1e-6) 0.0 else -dx / hypot(dx, dy) * 7.0
+            val target = if (timeline.pathStyle == PathStyle.CLASSIC || hypot(dx, dy) < 1e-6) 0.0 else -dx / hypot(dx, dy) * style.roll
             roll += (target - roll) * .055
             xs[i] = x; ys[i] = y; rolls[i] = roll
         }

@@ -5,6 +5,9 @@ import com.pxr.beatball.engine.PathStyle
 
 class SettingsStore(context: Context) {
     private val prefs = context.getSharedPreferences("beatball", Context.MODE_PRIVATE)
+    var themeId: String
+        get() = prefs.getString("theme", "diwali") ?: "diwali"
+        set(value) { prefs.edit().putString("theme",value).apply() }
     var path: PathStyle
         get() = runCatching { PathStyle.valueOf(prefs.getString("path", "AUTO")!!) }.getOrDefault(PathStyle.AUTO)
         set(value) { prefs.edit().putString("path", value.name).apply() }

@@ -29,3 +29,6 @@ Build #4 has an empty signer field in build-info.txt because the Android SDK pri
 
 ## Phase 1b — movement increment
 PathLayout adds classic (reference), auto/free-flow, zigzag, circular, spiral and wave. Nonclassic paths check pad center clearance and cap turns at 1.2 radians; if blocked, jump distance can exceed the original cap to avoid overlap. Timeline timestamps and bounce heights are unchanged. Camera roll is precomputed and time-indexed. Flux strength modulates camera/ball beat pulse. Path seed, sensitivity, offset, zoom and trail length persist locally. Full material and theme system is still pending.
+
+## Premium renderer / theme extension
+Each theme defines five independent styles under theme/styles. Add a theme file in theme/themes, register its Theme in ThemeRegistry.all and add localized name resources. Renderers cache gradients when the theme changes, not every frame. A background implements Background; add its enum entry and Renderer.setTheme selection. Diwali uses layered brass plate geometry, a shaded flame sphere, layered additive ribbons, soft contact shadows and deterministic star particles. The path and audio time remain unchanged. Canvas is a 2.5D approximation, not real-time 3D refraction. Only the first curated theme is registered in this increment; additional themes follow after CI.

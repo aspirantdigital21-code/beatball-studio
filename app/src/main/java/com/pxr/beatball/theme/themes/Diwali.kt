@@ -1,16 +1,22 @@
 package com.pxr.beatball.theme.themes
 
-import android.graphics.Color
-import androidx.core.graphics.ColorUtils
+import com.pxr.beatball.R
+import com.pxr.beatball.theme.*
+import com.pxr.beatball.theme.styles.*
 
 object Diwali {
-    val sky = Color.rgb(11, 6, 32)
-    val glow = Color.rgb(255, 170, 40)
-    val ring = Color.rgb(255, 210, 110)
-    val pads = intArrayOf(0xffffd166.toInt(), 0xffef476f.toInt(), 0xff06d6a0.toInt(), 0xfff78c1f.toInt(), 0xffb5179e.toInt())
-    val ball = intArrayOf(0xfffffbe0.toInt(), 0xffffd23f.toInt(), 0xffff8c1a.toInt(), 0xff7a2e00.toInt())
-    val sparks = intArrayOf(0xffffd75a.toInt(), 0xffff8c28.toInt(), 0xffff5a78.toInt())
-    val tilesA = IntArray(100) { val h = it / 100f; ColorUtils.HSLToColor(floatArrayOf(28 + h * 12, .85f, .33f + h * .08f)) }
-    val tilesB = IntArray(100) { val h = it / 100f; ColorUtils.HSLToColor(floatArrayOf(250f, .45f, .13f + h * .06f)) }
-    val trail = IntArray(46) { val k = it + 1; ColorUtils.HSLToColor(floatArrayOf((50 - k * .9f + 360) % 360, 1f, (66 - k * .6f) / 100)) }
+    val theme = Theme(
+        id = "diwali", nameRes = R.string.diwali, icon = "✦",
+        accent = 0xffffc66c.toInt(), background = BackgroundId.TILES,
+        sky = 0xff17131d.toInt(), tileA = 0xff302839.toInt(), tileB = 0xff26232e.toInt(),
+        ball = BallStyle(BallMaterial.FLAME, BallShape.CIRCLE,
+            intArrayOf(0xfffffff2.toInt(),0xffffd16b.toInt(),0xffed7923.toInt(),0xff632209.toInt()),
+            0xffffa841.toInt(), 4.2f),
+        pad = PadStyle(PadShape.PLATE,
+            intArrayOf(0xffb98340.toInt(),0xff9b6941.toInt(),0xffd4a45c.toInt()),
+            corner=17f, thickness=14f, edge=0xffffd18b.toInt()),
+        trail = TrailStyle(intArrayOf(0xfffff1b1.toInt(),0xffffb13b.toInt(),0xffed682c.toInt(),0xff933b20.toInt())),
+        particle = ParticleStyle(ParticleKind.STARS,intArrayOf(0xffffdb83.toInt(),0xffffae48.toInt(),0xfffff0bb.toInt())),
+        camera = CameraStyle.CINEMATIC
+    )
 }
