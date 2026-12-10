@@ -71,6 +71,7 @@ class FilamentStage(
     // Lights
     private val keyLightEntity: Int
     private val rimLightEntity: Int
+    private val hitLightEntity: Int
 
     // Compiled Filament Materials
     private val matLit: Material
@@ -240,6 +241,17 @@ class FilamentStage(
             .castShadows(false)
             .build(engine, rimLightEntity)
         scene.addEntity(rimLightEntity)
+
+        // Dynamic impact point light: flashes bright right above the landed pad, then turns completely OFF!
+        hitLightEntity = em.create()
+        engine.transformManager.create(hitLightEntity)
+        LightManager.Builder(LightManager.Type.POINT)
+            .color(1.0f, 1.0f, 1.0f)
+            .intensity(0f)
+            .falloff(3.2f)
+            .castShadows(false)
+            .build(engine, hitLightEntity)
+        scene.addEntity(hitLightEntity)
 
         // Load compiled Filament PBR materials from assets/materials/
         matLit = loadMaterial("materials/pbr_lit.filamat")
@@ -920,8 +932,17 @@ class FilamentStage(
         val first = max(0, max(bi, 0) - 6)
         val last = min(timeline.beats.lastIndex, max(bi, 0) + 16)
         var slotIdx = 0
+        // Reset dynamic impact point light (OFF until active hit pad turns it ON!)
+        val lm = engine.lightManager
+        val hitLightInst = lm.getInstance(hitLightEntity)
+        if (hitLightInst != 0) lm.setIntensity(hitLightInst, 0f)
+
         for (i in first..last) {
             if (slotIdx >= PAD_POOL) break
+            // NO BLOCKING SOLID BASE where a Ladder, Slider (RAIL) or Hollow Glass Pipe (CHUTE) starts!
+            // The marble lands directly on the ladder/slider top step or enters the open hollow pipe mouth (zero pass-through!).
+            if (wallBounce && timeline.hasRailAfter(i)) continue
+
             val pad = timeline.pads[i]
             val px = if (wallBounce && i < wallPadsX.size) wallPadsX[i] else (pad.x * scaleX).toFloat()
             val py = if (wallBounce && i < wallPadsY.size) wallPadsY[i] else (pad.y * scaleY * ySign).toFloat()
@@ -931,8 +952,10 @@ class FilamentStage(
             val age = t - timeline.beats[i]
             val strength = timeline.impactAt(i)
             val sp = if (age >= 0.0 && age < 0.42) exp(-age * 9.5) * cos(age * 24.0) * strength else 0.0
-            // Smooth musical decay instead of rapid harsh strobe
-            val flash = if (age >= 0.0) (exp(-age * 4.8) * strength).toFloat() else 0f
+            // Instant FULL LIGHT on landing (1.0), then cleanly turns OFF after ~0.26s!
+            val flash = if (age >= 0.0 && age < 0.28) {
+                (exp(-age * 7.8) * (1.0 - (age / 0.28).pow(3.0))).toFloat().coerceIn(0f, 1f)
+            } else 0f
 
             val inst = score?.hits?.getOrNull(i)?.instrument
             val secGroup = (i / 12) % 4
@@ -977,6 +1000,11 @@ class FilamentStage(
             val mpx = px - nUpX * downOffset
             val mpy = py - nUpY * downOffset
             val recoilZ = if (wallBounce) 0f else -recoil
+            if (i == bi && flash > 0.01f && hitLightInst != 0) {
+                setTransform(hitLightEntity, px, py + 0.10f, Z_PAD_FRONT + 0.42f, 0f, 0f, 0f, 1f, 1f, 1f)
+                lm.setColor(hitLightInst, srgb(Color.red(padCol)).coerceAtLeast(0.25f), srgb(Color.green(padCol)).coerceAtLeast(0.25f), srgb(Color.blue(padCol)).coerceAtLeast(0.25f))
+                lm.setIntensity(hitLightInst, flash * 48_000f)
+            }
 
             when (shape) {
                 PadShape.PIANO_BAR -> {
@@ -996,8 +1024,8 @@ class FilamentStage(
                     slot.padMat.setLit(
                         if (wallBounce) idleMetal else padCol, padCol, padCol,
                         metallic = 0.72f, roughness = 0.24f, clearCoat = 0.72f,
-                        emissiveColor = padCol, emissiveStrength = 0.18f + flash * 3.4f,
-                        flash = flash * 0.85f, pulse = pulse.toFloat()
+                        emissiveColor = padCol, emissiveStrength = flash * 2.2f,
+                        flash = flash, pulse = pulse.toFloat()
                     )
                     placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0f, rodLen = Z_PAD_FRONT - 0.18f, twin = false)
                 }
@@ -1008,8 +1036,8 @@ class FilamentStage(
                     slot.padMat.setLit(
                         idleDark, padCol, padCol,
                         metallic = 0.32f, roughness = 0.28f, clearCoat = 0.78f,
-                        emissiveColor = padCol, emissiveStrength = 0.14f + flash * 2.4f,
-                        flash = flash * 0.55f, pulse = pulse.toFloat()
+                        emissiveColor = padCol, emissiveStrength = flash * 2.2f,
+                        flash = flash, pulse = pulse.toFloat()
                     )
                     // Visible chrome mounting rod behind cylinder + wide bolted wall flange ring at Z=0
                     setTransform(slot.rodA, mpx, mpy, Z_PAD_FRONT * 0.34f, 0f, 0f, 0f, 0.065f, 0.065f, Z_PAD_FRONT * 0.68f)
@@ -1023,7 +1051,8 @@ class FilamentStage(
                     slot.padMat.setLit(
                         padCol, padCol, padCol,
                         metallic = 0.06f, roughness = 0.22f, clearCoat = 0.82f,
-                        flash = flash * 0.75f, pulse = pulse.toFloat()
+                        emissiveColor = padCol, emissiveStrength = flash * 1.8f,
+                        flash = flash, pulse = pulse.toFloat()
                     )
                     placeMountingPair(slot, mpx, mpy - 0.12f, rotDeg, spread = 0.20f, rodLen = Z_PAD_FRONT, twin = true)
                 }
@@ -1058,7 +1087,7 @@ class FilamentStage(
         }
 
         // Update 3D Chrome Wire Rails, Frosted Translucent Glass Pipes & Stepped Ladders
-        updateRails3D(first, last, bi, accent, scaleX, scaleY, ySign, wallBounce, ballRadius)
+        updateRails3D(t, first, last, bi, accent, scaleX, scaleY, ySign, wallBounce, ballRadius)
 
         // Update 3D Background Props (Beat-Reactive Speakers or Sculpted Figurines on Floating Shelves)
         updateProps3D(cx, cy, activeBg, pulse)
@@ -1097,7 +1126,7 @@ class FilamentStage(
         }
     }
 
-    private fun updateRails3D(first: Int, last: Int, bi: Int, accent: Int, scaleX: Float, scaleY: Float, ySign: Float, wallBounce: Boolean, ballRadius: Float) {
+    private fun updateRails3D(t: Double, first: Int, last: Int, bi: Int, accent: Int, scaleX: Float, scaleY: Float, ySign: Float, wallBounce: Boolean, ballRadius: Float) {
         var segIdx = 0
         var pinIdx = 0
         for (i in first until last) {
@@ -1133,8 +1162,10 @@ class FilamentStage(
             }
 
             val steps = 6
+            // Stop ladder/slider/pipe cleanly just before landing pad[i+1] so marble exits into open air and lands squarely ON TOP of pad[i+1]!
+            val uEnd = if (wallBounce) (if (motion == Motion.CHUTE) 0.78f else 0.84f) else 1.0f
             for (s in 0 until steps) {
-                val u0 = s.toFloat() / steps; val u1 = (s + 1f) / steps
+                val u0 = (s.toFloat() / steps) * uEnd; val u1 = ((s + 1f) / steps) * uEnd
                 val x0 = ax + dx * u0 + nx * 4f * bend * u0 * (1f - u0)
                 val y0 = ay + dy * u0 + ny * 4f * bend * u0 * (1f - u0)
                 val x1 = ax + dx * u1 + nx * 4f * bend * u1 * (1f - u1)
@@ -1177,16 +1208,20 @@ class FilamentStage(
                     else -> 0.052f
                 }
                 val rungHalfSpan = 0.23f
-                for (r in 1..rungCount) {
+                for (r in 0..rungCount) {
                     if (segIdx >= RAIL_SEG_POOL) break
-                    val u = r.toFloat() / (rungCount + 1)
+                    val u = (r.toFloat() / (rungCount + 1)) * uEnd
                     val rx = ax + dx * u; val ry = ay + dy * u
-                    val matOverride = if (ladderVariant == 1) {
+                    val ladAge = t - timeline.beats[i]
+                    val ladFlash = if (ladAge >= 0.0 && ladAge < 0.30) (exp(-ladAge * 7.5)).toFloat() else 0f
+                    val matOverride = if (ladderVariant == 1 || ladFlash > 0.02f) {
                         val m = railSegMats[segIdx]
                         m?.setLit(
-                            accent, accent, 0xffffffff.toInt(),
-                            metallic = 0.25f, roughness = 0.24f, clearCoat = 0.8f,
-                            emissiveColor = accent, emissiveStrength = if (i == bi) 2.2f else 0.65f
+                            if (ladFlash > 0.02f) accent else 0xffd2dae6.toInt(),
+                            accent, 0xffffffff.toInt(),
+                            metallic = 0.35f, roughness = 0.22f, clearCoat = 0.8f,
+                            emissiveColor = accent, emissiveStrength = ladFlash * 2.0f,
+                            flash = ladFlash
                         )
                         m
                     } else null
@@ -1459,7 +1494,7 @@ class FilamentStage(
             em.destroy(e)
         }
         kill(wallEntity); kill(ballLitEntity); kill(ballGlassEntity); kill(ballCrystalEntity)
-        kill(keyLightEntity); kill(rimLightEntity)
+        kill(keyLightEntity); kill(rimLightEntity); kill(hitLightEntity)
         for (slot in padSlots) {
             kill(slot.padEntity); kill(slot.rodA); kill(slot.rodB); kill(slot.sockA); kill(slot.sockB)
             engine.destroyMaterialInstance(slot.padMat)

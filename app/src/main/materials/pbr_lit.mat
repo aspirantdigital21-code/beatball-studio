@@ -77,7 +77,7 @@ fragment {
             vec2 fSub = fract(g * 4.0);
             float sub = 1.0 - smoothstep(0.02, 0.05, min(min(fSub.x, 1.0 - fSub.x), min(fSub.y, 1.0 - fSub.y)));
             col = materialParams.baseColor.rgb;
-            em += materialParams.accentColor.rgb * (line * (1.5 + pulse * 0.9) + sub * 0.25);
+            em += materialParams.accentColor.rgb * (line * (0.45 + pulse * 0.35) + sub * 0.10);
         }
         // Mode 5: Polished Marble Slab Floor
         else if (mode >= 4.5 && mode < 5.5) {
@@ -160,7 +160,7 @@ fragment {
             float groove = smoothstep(0.42, 0.47, hexDist);
             float shade = 0.90 + 0.15 * (0.5 - gv.y);
             col = mix(materialParams.baseColor.rgb * shade, materialParams.colorB.rgb * 0.35, groove);
-            em += materialParams.accentColor.rgb * groove * (0.28 + pulse * 0.75);
+            em += materialParams.accentColor.rgb * groove * (0.14 + pulse * 0.35);
             roughness = mix(0.32, 0.85, groove);
             clearCoat = mix(0.45, 0.0, groove);
         }
@@ -186,16 +186,17 @@ fragment {
             float band = step(0.5, zig);
             col = mix(materialParams.baseColor.rgb, materialParams.colorB.rgb, band * 0.55);
             col = mix(col, materialParams.colorB.rgb * 0.30, seam);
-            em += materialParams.accentColor.rgb * seam * (0.22 + pulse * 0.85);
+            em += materialParams.accentColor.rgb * seam * (0.12 + pulse * 0.35);
             metallic = 0.52;
             roughness = mix(0.30, 0.65, seam);
         }
 
-        // Saturated neon pop on impact: preserves rich tube/bar color without washing out to white/pastel!
+        // Full bright HDR light-up at exact landing moment, then cleanly turns OFF!
         if (flash > 0.005) {
-            vec3 richPop = max(col * 1.35, materialParams.accentColor.rgb * 0.65);
-            col = mix(col, richPop, clamp(flash * 0.45, 0.0, 0.48));
-            em += col * (flash * 1.95) + materialParams.accentColor.rgb * (flash * 0.45);
+            vec3 litCol = max(col, materialParams.accentColor.rgb);
+            vec3 fullBright = mix(litCol, vec3(1.0), 0.30);
+            col = mix(col, fullBright, clamp(flash * 0.94, 0.0, 0.96));
+            em += fullBright * (flash * 2.15);
         }
 
         material.baseColor = vec4(col, 1.0);
@@ -204,6 +205,6 @@ fragment {
         material.reflectance = clamp(reflectance, 0.0, 1.0);
         material.clearCoat = clamp(clearCoat, 0.0, 1.0);
         material.clearCoatRoughness = 0.08;
-        material.emissive = vec4(em, 1.0);
+        material.emissive = vec4(em, 0.0);
     }
 }
