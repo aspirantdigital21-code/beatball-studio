@@ -1,33 +1,58 @@
 package com.pxr.beatball.render3d
 
+import com.pxr.beatball.engine.Timeline
+import com.pxr.beatball.theme.styles.PadShape
 import org.junit.Assert.*
 import org.junit.Test
 import kotlin.math.*
 
 class Contact3DTest {
-    @Test fun sphereTouchesEveryInstrumentNormal() {
-        for (raw in -720..720 step 5) {
-            val a=Contact3D.angle(raw.toFloat())
-            val nx=Contact3D.nx(a);val ny=Contact3D.ny(a)
-            assertTrue(ny>=.49999f)
-            for (half in listOf(.11f,.27f,.231f,.34f,.357f,.0462f,.1428f,.3637307f)) {
-                val radius=.23f
-                val offset=Contact3D.padOffset(radius,half,Contact3D.recoil(0.0,1.0))
-                val surfaceX=-nx*offset+nx*half
-                val surfaceY=-ny*offset+ny*half
-                assertEquals(radius,hypot(surfaceX,surfaceY),1e-6f)
+    @Test fun allInstrumentMeshesHaveCommonContactSurface() {
+        for(shape in PadShape.values()){
+            val key=Contact3D.key(shape)
+            for(recoil in listOf(0f,.02f,.065f)){
+                val top=key.center(recoil)+key.upper
+                assertEquals(shape.name,Contact3D.SURFACE-recoil,top,1e-6f)
+                assertTrue(key.base(recoil)>=0f)
+                for(radius in listOf(.17f,.23f,.26f)){
+                    val center=Contact3D.centerHeight(radius,0f,recoil)
+                    assertEquals(shape.name,top,center-radius,1e-6f)
+                }
             }
         }
     }
-    @Test fun crystalUsesActualProjectedRadius() {
-        for(a in 0..360 step 5){
-            val r=Contact3D.support(.25f,true,a.toFloat(),0f,1f)
-            assertTrue(r in .19f.. .250001f)
+    @Test fun bounceIsRealHeightAndContactsEveryBeat() {
+        val beats=doubleArrayOf(.5,1.0,1.5,2.0)
+        val t=Timeline(beats)
+        val radius=.23f
+        for(i in beats.indices){
+            val p=t.ballAt(beats[i])
+            assertEquals(t.pads[i].x,p.x,0.0)
+            assertEquals(t.pads[i].y,p.y,0.0)
+            assertEquals(Contact3D.SURFACE,Contact3D.centerHeight(radius,(p.z*.0125).toFloat(),0f)-radius,1e-6f)
+            if(i<beats.lastIndex){
+                val mid=t.ballAt((beats[i]+beats[i+1])/2)
+                assertTrue(Contact3D.centerHeight(radius,(mid.z*.0125).toFloat(),0f)>Contact3D.SURFACE+radius+.5f)
+            }
         }
     }
-    @Test fun recoilStartsAtContactAndRailSupportsSphere() {
-        assertEquals(0f,Contact3D.recoil(0.0,1.0),0f)
-        val z=Contact3D.railDepth(.24f,.12f,.026f)
-        assertEquals(.24f,hypot(.12f,Contact3D.DEPTH-z-.026f),1e-6f)
+    @Test fun crystalHasVertexAtPhysicalBottom(){
+        val phi=(1+sqrt(5.0))/2
+        val n=sqrt(1+phi*phi)
+        val a=Contact3D.CRYSTAL_TIP_X*PI/180
+        val y=(-cos(a)+phi*sin(a))/n
+        val z=(-sin(a)-phi*cos(a))/n
+        assertEquals(0.0,y,1e-6)
+        assertEquals(-1.0,z,1e-6)
+    }
+    @Test fun recoilIsContinuousAtDepartureAndRailIsTangent(){
+        val hold=.052
+        assertEquals(0f,Contact3D.recoil(0.0,1.0,hold,false),1e-6f)
+        assertEquals(0f,Contact3D.recoil(hold,1.0,hold,false),1e-6f)
+        assertTrue(Contact3D.recoil(hold/2,1.0,hold,false)>0f)
+        for(radius in listOf(.17f,.23f,.26f)){
+            val z=Contact3D.railDepth(radius,.12f,.026f)
+            assertEquals(radius+.026f,hypot(.12f,Contact3D.SURFACE+radius-z),1e-6f)
+        }
     }
 }

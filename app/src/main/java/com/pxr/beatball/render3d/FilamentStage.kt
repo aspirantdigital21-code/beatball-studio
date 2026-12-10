@@ -479,37 +479,24 @@ class FilamentStage(
 
         val since = if (bi >= 0) t - timeline.beats[bi] else 9.0
         val pulse = exp(-since * 7.0) * timeline.impactAt(bi)
-        val compression = timeline.compressionAt(bi, since)
         timeline.ballAt(t, ballPos)
         cameraCtrl.at(t, camPos)
 
-        val isCeramicFloor = activeBg in listOf(BackgroundId.PURPLE_TILES, BackgroundId.TILES, BackgroundId.MARBLE, BackgroundId.NEON_GRID)
-        // All themes share the same wall-plane physics. Background changes are cosmetic.
-        val bounceLift = (ballPos.z * WORLD_SCALE * 0.85f).toFloat()
-
+        // Bounce is height above the instrument surface, never an XY screen-space offset.
+        val ballRadius = physicalBallRadius()
         val bx = (ballPos.x * WORLD_SCALE).toFloat()
-        // Wall-mounted mode: ball stays at exact Z_PAD_FRONT plane and bounces UPWARD (+Y) off the top edge of bars/tubes!
-        // Ceramic floor mode: ball bounces OUTWARD (+Z) off the top face of floor-mounted curved keys!
-        var by = (-ballPos.y * WORLD_SCALE).toFloat() + bounceLift
-        var ballX = bx
-        val bz = Contact3D.DEPTH
-        // While the marble dwells on an instrument, follow its recoil along the same contact normal.
-        if (bi >= 0 && since <= timeline.contactDuration(bi)) {
-            val angle = Contact3D.angle((-timeline.pads[bi].rotation * 180.0 / PI).toFloat())
-            val recoil = Contact3D.recoil(since, timeline.impactAt(bi))
-            ballX -= Contact3D.nx(angle)*recoil
-            by -= Contact3D.ny(angle)*recoil
-        }
+        val by = (-ballPos.y * WORLD_SCALE).toFloat()
+        val bz = marbleHeight(t, ballPos, ballRadius)
         val cx = (camPos.x * WORLD_SCALE).toFloat()
         val cy = (-camPos.y * WORLD_SCALE).toFloat()
 
         val camStyle = shot.camera ?: theme.camera
         val framing = if (shot == ShotMode.THEME) plannedScene?.framing?.scale ?: 1f else shot.scale
-        val dist = (13.4f / (zoom * framing * (1f + (camStyle.zoomPunch * pulse).toFloat()))).coerceIn(5.2f, 22f)
+        val dist = (12.5f / (zoom * framing * (1f + (camStyle.zoomPunch * pulse).toFloat()))).coerceIn(5.2f, 22f)
         val shake = if (started) (sin(t * 137.0) * camStyle.shake * pulse * 0.015).toFloat() else 0f
 
-        val eyeX = cx + shake + 0.65f
-        val eyeY = cy - 1.65f
+        val eyeX = cx + shake + 1.35f
+        val eyeY = cy - 5.4f
         val eyeZ = dist
         camera.lookAt(
             eyeX.toDouble(), eyeY.toDouble(), eyeZ.toDouble(),
@@ -548,7 +535,6 @@ class FilamentStage(
         )
 
         // Update 3D Marble
-        val ballRadius = physicalBallRadius()
         val ballMatType = plannedScene?.marble?.let { m ->
             when (m) {
                 MarbleLook.POKE -> BallMaterial.POKE
@@ -570,10 +556,10 @@ class FilamentStage(
         }
         setBallVisible(chosenBall)
 
-        // Uniform physical radius: avoid rotating a squashed ellipsoid through the stand.
-        val spinDeg = Contact3D.spin(bx, (-ballPos.y * WORLD_SCALE).toFloat())
-        setTransform(chosenBall, ballX, by, bz,
-            if (useCrystalMesh) 0f else spinDeg * .4f,
+        // A crystal vertex is oriented straight down, so even the gem touches at its center.
+        val spinDeg = Contact3D.spin(bx, by)
+        setTransform(chosenBall, bx, by, bz,
+            if (useCrystalMesh) Contact3D.CRYSTAL_TIP_X else spinDeg * .4f,
             if (useCrystalMesh) 0f else spinDeg * .6f,
             if (useCrystalMesh) spinDeg else -spinDeg,
             ballRadius, ballRadius, ballRadius)
@@ -652,37 +638,25 @@ class FilamentStage(
             val rotDeg = Contact3D.angle((-pad.rotation * 180.0 / PI).toFloat())
             val palette = theme.pad.colors
             val padCol = palette[Math.floorMod(pad.colorIndex, palette.size)]
-            val recoil = Contact3D.recoil(age, strength)
-            // Dimensions below correspond to the actual mesh and scale in setTransform.
-            val padHalfThick = when (shape) {
-                PadShape.PIANO_BAR -> .11f
-                PadShape.NEON_CYLINDER -> .27f
-                PadShape.BOOMWHACKER, PadShape.TUBE -> .22f * 1.05f
-                PadShape.DRUM_DISC, PadShape.PLATE -> .34f
-                PadShape.MECHANICAL -> .34f * 1.05f
-                PadShape.ROUNDED, PadShape.PILL -> .11f * .42f
-                PadShape.PETAL -> .34f * .42f
-                PadShape.HEXAGON, PadShape.ROCK -> .8660254f * .42f
-            }
-            val nUpX = Contact3D.nx(rotDeg)
-            val nUpY = Contact3D.ny(rotDeg)
-            val support = Contact3D.support(ballRadius, crystalAt(i), Contact3D.spin(px, py), nUpX, nUpY)
-            val downOffset = Contact3D.padOffset(support, padHalfThick, recoil)
-            val mpx = px - nUpX * downOffset
-            val mpy = py - nUpY * downOffset
+            val recoil = padRecoil(i, age)
+            val dimensions = Contact3D.key(shape)
+            val mpx = px
+            val mpy = py
+            val centerZ = dimensions.center(recoil)
+            val rodLen = (dimensions.base(recoil)+.025f).coerceAtLeast(.15f)
 
             when (shape) {
                 PadShape.PIANO_BAR -> {
-                    setTransform(slot.padEntity, mpx, mpy, Contact3D.DEPTH, 0f, 0f, rotDeg, 1.05f, 1.0f, 0.95f)
+                    setTransform(slot.padEntity, mpx, mpy, centerZ, 0f, 0f, rotDeg, dimensions.sx, dimensions.sy, dimensions.sz)
                     slot.padMat.setLit(
                         padCol, padCol, theme.pad.edge,
                         metallic = 0.68f, roughness = 0.24f, clearCoat = 0.55f, reflectance = 0.65f,
                         flash = flash, pulse = pulse.toFloat()
                     )
-                    placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0.34f, rodLen = Z_PAD_FRONT - 0.14f, twin = true)
+                    placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0.34f, rodLen = rodLen, twin = true)
                 }
                 PadShape.NEON_CYLINDER -> {
-                    setTransform(slot.padEntity, mpx, mpy, Contact3D.DEPTH, 0f, 0f, rotDeg, 0.27f, 0.27f, Z_PAD_FRONT * 0.95f)
+                    setTransform(slot.padEntity, mpx, mpy, centerZ, 0f, 0f, rotDeg, dimensions.sx, dimensions.sy, dimensions.sz)
                     val idleDark = 0xff161a24.toInt()
                     slot.padMat.setLit(
                         idleDark, padCol, padCol,
@@ -690,44 +664,44 @@ class FilamentStage(
                         emissiveColor = padCol, emissiveStrength = 0.22f + flash * 3.8f,
                         flash = flash * 0.65f, pulse = pulse.toFloat()
                     )
-                    placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0f, rodLen = Z_PAD_FRONT * 0.35f, twin = false)
+                    placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0f, rodLen = rodLen, twin = false)
                 }
                 PadShape.BOOMWHACKER, PadShape.TUBE -> {
-                    setTransform(slot.padEntity, mpx, mpy, Contact3D.DEPTH, 0f, 0f, rotDeg, 1.08f, 1.05f, 1.05f)
+                    setTransform(slot.padEntity, mpx, mpy, centerZ, 0f, 0f, rotDeg, dimensions.sx, dimensions.sy, dimensions.sz)
                     slot.padMat.setLit(
                         padCol, padCol, 0xffffffff.toInt(),
                         metallic = 0.06f, roughness = 0.22f, clearCoat = 0.78f,
                         flash = flash * 0.85f, pulse = pulse.toFloat()
                     )
-                    placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0f, rodLen = Z_PAD_FRONT - 0.16f, twin = false)
+                    placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0f, rodLen = rodLen, twin = false)
                 }
                 PadShape.DRUM_DISC, PadShape.PLATE -> {
-                    setTransform(slot.padEntity, mpx, mpy, Contact3D.DEPTH, 0f, 0f, rotDeg, 0.34f, 0.34f, 0.24f)
+                    setTransform(slot.padEntity, mpx, mpy, centerZ, 0f, 0f, rotDeg, dimensions.sx, dimensions.sy, dimensions.sz)
                     slot.padMat.setLit(
                         padCol, padCol, theme.pad.edge,
                         metallic = 0.58f, roughness = 0.26f, clearCoat = 0.6f,
                         emissiveColor = padCol, emissiveStrength = flash * 2.4f,
                         flash = flash, pulse = pulse.toFloat()
                     )
-                    placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0f, rodLen = Z_PAD_FRONT - 0.10f, twin = false)
+                    placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0f, rodLen = rodLen, twin = false)
                 }
                 PadShape.MECHANICAL -> {
-                    setTransform(slot.padEntity, mpx, mpy, Contact3D.DEPTH, 0f, 0f, rotDeg, 1.05f, 1.05f, 1.05f)
+                    setTransform(slot.padEntity, mpx, mpy, centerZ, 0f, 0f, rotDeg, dimensions.sx, dimensions.sy, dimensions.sz)
                     slot.padMat.setLit(
                         padCol, padCol, 0xffffffff.toInt(),
                         metallic = 0.18f, roughness = 0.26f, clearCoat = 0.78f,
                         flash = flash * 1.15f, pulse = pulse.toFloat()
                     )
-                    placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0.28f, rodLen = Z_PAD_FRONT * 0.58f, twin = true)
+                    placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0.28f, rodLen = rodLen, twin = true)
                 }
                 else -> {
-                    setTransform(slot.padEntity, mpx, mpy, Contact3D.DEPTH, 0f, 0f, rotDeg, 0.42f, 0.42f, 0.26f)
+                    setTransform(slot.padEntity, mpx, mpy, centerZ, 0f, 0f, rotDeg, dimensions.sx, dimensions.sy, dimensions.sz)
                     slot.padMat.setLit(
                         padCol, padCol, theme.pad.edge,
                         metallic = 0.40f, roughness = 0.30f, clearCoat = 0.45f,
                         flash = flash, pulse = pulse.toFloat()
                     )
-                    placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0f, rodLen = Z_PAD_FRONT - 0.12f, twin = false)
+                    placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0f, rodLen = rodLen, twin = false)
                 }
             }
             setSlotInScene(slot, true)
@@ -743,18 +717,20 @@ class FilamentStage(
         updateProps3D(cx, cy, activeBg, pulse)
 
         // Update 3D Glowing Trail & 3D Impact Particles
-        updateTrailAndParticles3D(t, bi, started, accent, ballX, by)
+        updateTrailAndParticles3D(t, bi, started, accent, bx, by, bz)
     }
 
     private fun physicalBallRadius(): Float =
         (theme.ball.radius * WORLD_SCALE).coerceIn(.17f, .26f)
 
-    private fun crystalAt(index: Int): Boolean {
-        val score = timeline.score
-        val section = score?.hits?.getOrNull(index)?.section
-        val marble = section?.let { score?.plan?.scenes?.getOrNull(it)?.marble }
-        return theme.ball.shape == BallShape.DIAMOND ||
-            if (marble != null) marble == MarbleLook.RUBY else theme.ball.material == BallMaterial.RUBY
+    private fun padRecoil(index:Int,age:Double):Float =
+        Contact3D.recoil(age,timeline.impactAt(index),timeline.contactDuration(index),index==timeline.beats.lastIndex)
+
+    private fun marbleHeight(time:Double,position:Timeline.Position,radius:Float):Float {
+        val i=timeline.beatIndex(time)
+        val age=if(i>=0)time-timeline.beats[i] else -1.0
+        val recoil=if(i>=0 && age<=timeline.contactDuration(i))padRecoil(i,age) else 0f
+        return Contact3D.centerHeight(radius,(position.z*WORLD_SCALE).toFloat(),recoil)
     }
 
     private fun ensurePadMesh(slot: PadSlot, shape: PadShape) {
@@ -812,10 +788,10 @@ class FilamentStage(
 
                 if (motion == Motion.CHUTE) {
                     if (segIdx < RAIL_SEG_POOL) {
-                        placeTubeSegment(segIdx++, x0, y0, Contact3D.DEPTH, x1, y1, Contact3D.DEPTH, 0.34f, isPipe = true)
+                        placeTubeSegment(segIdx++, x0, y0, Contact3D.SURFACE-.16f, x1, y1, Contact3D.SURFACE-.16f, .16f, isPipe = true)
                     }
                 } else {
-                    val railOffset = if (motion == Motion.LADDER) 0.24f else 0.12f
+                    val railOffset = if (motion == Motion.LADDER) 0.15f else 0.12f
                     val radius = if (motion == Motion.LADDER) 0.036f else 0.026f
                     val railZ = Contact3D.railDepth(physicalBallRadius(), railOffset, radius)
                     if (segIdx + 1 < RAIL_SEG_POOL) {
@@ -837,7 +813,7 @@ class FilamentStage(
                     if (segIdx >= RAIL_SEG_POOL) break
                     val u = r / 6f
                     val rx = ax + dx * u; val ry = ay + dy * u
-                    placeTubeSegment(segIdx++, rx - nx * 0.25f, ry - ny * 0.25f, Z_PAD_FRONT, rx + nx * 0.25f, ry + ny * 0.25f, Z_PAD_FRONT, 0.045f, isPipe = false)
+                    placeTubeSegment(segIdx++, rx - nx * 0.25f, ry - ny * 0.25f, Contact3D.SURFACE-.045f, rx + nx * 0.25f, ry + ny * 0.25f, Contact3D.SURFACE-.045f, 0.045f, isPipe = false)
                 }
             }
         }
@@ -927,21 +903,21 @@ class FilamentStage(
         }
     }
 
-    private fun updateTrailAndParticles3D(t: Double, bi: Int, started: Boolean, accent: Int, ballX: Float, ballY: Float) {
+    private fun updateTrailAndParticles3D(t: Double, bi: Int, started: Boolean, accent: Int, ballX: Float, ballY: Float, ballZ: Float) {
         // Only show fiery/neon additive trail behind the ball (never overlapping its front face!)
         val showTrail = started && trailLength > 4 && theme.trail.additive &&
             theme.ball.material in listOf(BallMaterial.FLAME, BallMaterial.LAVA, BallMaterial.MOLTEN, BallMaterial.NEON)
         val count = if (showTrail) min(TRAIL_POOL, trailLength / 2) else 0
         for (k in 0 until TRAIL_POOL) {
             if (k < count) {
-                timeline.ballAt((t - (k + 2) * 0.016).coerceAtLeast(0.0), samplePos)
+                val sampleTime=t-(k+2)*.016
+                timeline.ballAt(sampleTime,samplePos)
                 val f = 1f - k.toFloat() / count
-                val lift = (samplePos.z * WORLD_SCALE * 0.85f).toFloat()
                 val sx = (samplePos.x * WORLD_SCALE).toFloat()
-                val sy = (-samplePos.y * WORLD_SCALE).toFloat() + lift
-                val sz = Contact3D.DEPTH - .08f
+                val sy = (-samplePos.y * WORLD_SCALE).toFloat()
+                val sz = marbleHeight(sampleTime,samplePos,physicalBallRadius())
                 // Do not draw an emissive bead on top of the marble.
-                if (hypot(sx-ballX, sy-ballY) < physicalBallRadius() + .12f) {
+                if (sqrt((sx-ballX)*(sx-ballX)+(sy-ballY)*(sy-ballY)+(sz-ballZ)*(sz-ballZ)) < physicalBallRadius() + .12f) {
                     if (trailInScene[k]) { scene.removeEntity(trailEntities[k]); trailInScene[k] = false }
                     continue
                 }
@@ -979,7 +955,7 @@ class FilamentStage(
                     val vz = (1.2 + hash01(seed + 2) * 2.0).toFloat()
                     val x = px + (cos(ang) * spd * age).toFloat()
                     val y = py + (sin(ang) * spd * age).toFloat()
-                    val z = Z_PAD_FRONT + max(0.05f, (vz * age - 2.6 * age * age).toFloat())
+                    val z = Contact3D.SURFACE + max(0.05f, (vz * age - 2.6 * age * age).toFloat())
                     val r = (0.048f * fade).coerceAtLeast(0.008f)
                     val col = theme.particle.colors[k % theme.particle.colors.size]
                     setTransform(particleEntities[pIdx], x, y, z, 0f, 0f, 0f, r, r, r)
