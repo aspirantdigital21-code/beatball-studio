@@ -176,20 +176,22 @@ class FilamentStage(
 
         view.scene = scene
         view.camera = camera
+        val isHeadlessExport = (headlessWidth > 0 && headlessHeight > 0)
         view.setShadowingEnabled(true)
         view.setShadowType(View.ShadowType.PCF)
-        view.antiAliasing = View.AntiAliasing.FXAA
+        view.antiAliasing = if (isHeadlessExport) View.AntiAliasing.FXAA else View.AntiAliasing.NONE
         view.isPostProcessingEnabled = true
 
+        // Live preview uses fast 60fps GPU pipeline (zero audio lag!); offline MP4 export uses full SSAO + Bloom + 2048 shadows!
         val ao = view.ambientOcclusionOptions
-        ao.enabled = true
+        ao.enabled = isHeadlessExport
         ao.radius = 0.32f
         ao.intensity = 1.15f
         ao.quality = View.QualityLevel.MEDIUM
         view.ambientOcclusionOptions = ao
 
         val bloom = view.bloomOptions
-        bloom.enabled = true
+        bloom.enabled = isHeadlessExport
         bloom.strength = 0.16f
         bloom.threshold = true
         view.bloomOptions = bloom
@@ -203,15 +205,15 @@ class FilamentStage(
         iblBundle = StudioIblBuilder.create(engine)
         scene.indirectLight = iblBundle.indirectLight
 
-        // Primary Key Light with Soft PCF + Screen-Space Contact Shadows!
+        // Primary Key Light: 1024 PCF for locked 60fps live sync, 2048 + contact shadows for offline MP4 export
         keyLightEntity = em.create()
         val shadowOpts = LightManager.ShadowOptions().apply {
-            mapSize = 2048
+            mapSize = if (isHeadlessExport) 2048 else 1024
             constantBias = 0.0012f
             normalBias = 0.65f
-            shadowFar = 45f
+            shadowFar = 38f
             shadowBulbRadius = 0.10f
-            screenSpaceContactShadows = true
+            screenSpaceContactShadows = isHeadlessExport
             stepCount = 8
             maxShadowDistance = 0.45f
         }
@@ -510,13 +512,13 @@ class FilamentStage(
                 by = baseBallY
             } else {
                 val dt = (timeline.beats[bi + 1] - timeline.beats[bi]).coerceAtLeast(0.04)
-                val u = ((t - timeline.beats[bi]) / dt).coerceIn(0.0, 1.0).toFloat()
+                val hold = timeline.contactDuration(bi)
+                val u = ((t - timeline.beats[bi] - hold) / (dt - hold).coerceAtLeast(0.02)).coerceIn(0.0, 1.0).toFloat()
                 val a = timeline.pads[bi]
                 val b = timeline.pads[bi + 1]
                 val x0 = (a.x * scaleX).toFloat(); val y0 = (a.y * scaleY * ySign).toFloat()
                 val x1 = (b.x * scaleX).toFloat(); val y1 = (b.y * scaleY * ySign).toFloat()
                 if (timeline.hasRailAfter(bi)) {
-                    // Smooth curved wire-rail glide (only on genuine pauses > 1.15s)
                     val dx = x1 - x0; val dy = y1 - y0
                     val dist = hypot(dx, dy).coerceAtLeast(0.01f)
                     val bend = (timeline.railBend(bi) * scaleY).toFloat()
@@ -525,9 +527,9 @@ class FilamentStage(
                     baseBallY = y0 + dy * u + dx * curve
                     by = baseBallY
                 } else {
-                    // TRUE GRAVITY PROJECTILE ARC: guaranteed upward launch (vy0 > 0), visible apex hang-time, downward impact (vy1 < 0)!
+                    // Crisp, beat-locked gravity arc (compact apex so impact reads dead-on the beat just like 2D!)
                     val dy = y1 - y0
-                    val minApex = (dt * 1.55).coerceIn(0.42, 1.25).toFloat()
+                    val minApex = (dt * 0.76).coerceIn(0.24, 0.78).toFloat()
                     val s1 = sqrt(abs(dy) + minApex)
                     val s2 = sqrt(minApex)
                     val arcH = ((s1 + s2) * (s1 + s2)) * 0.25f
@@ -743,7 +745,7 @@ class FilamentStage(
             when (shape) {
                 PadShape.PIANO_BAR -> {
                     // Cantilevered horizontal piano bar protruding straight OUT from the wall (Z = 0.15..1.38) with flat playable top!
-                    setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT * 0.74f + recoilZ, 0f, 0f, rotDeg, 0.88f, 0.92f, 1.62f)
+                    setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT + recoilZ, 0f, 0f, rotDeg, 0.88f, 0.92f, 1.15f)
                     slot.padMat.setLit(
                         padCol, padCol, theme.pad.edge,
                         metallic = 0.62f, roughness = 0.22f, clearCoat = 0.60f, reflectance = 0.68f,
@@ -766,7 +768,7 @@ class FilamentStage(
                 }
                 PadShape.NEON_CYLINDER -> {
                     // Wall-mounted neon cylinder with visible rear stem + wide steel wall flange bolted to Z=0!
-                    setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT * 0.86f + recoilZ, 0f, 0f, rotDeg, 0.20f, 0.20f, 0.56f)
+                    setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT + recoilZ, 0f, 0f, rotDeg, 0.20f, 0.20f, 0.52f)
                     val idleDark = 0xff181d28.toInt()
                     slot.padMat.setLit(
                         idleDark, padCol, padCol,

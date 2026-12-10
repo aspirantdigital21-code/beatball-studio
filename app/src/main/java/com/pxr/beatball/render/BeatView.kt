@@ -5,7 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.view.Choreographer
 import android.view.Surface
-import android.view.TextureView
+import android.view.SurfaceView
 import android.view.View
 import android.widget.FrameLayout
 import com.google.android.filament.android.UiHelper
@@ -19,8 +19,8 @@ import kotlin.math.exp
 import kotlin.math.max
 
 /**
- * Full-screen 3D BeatBall Viewport powered by Google Filament PBR + crisp 2D Shorts HUD overlay.
- * Automatically falls back to 2D Canvas Renderer only if OpenGL ES 3.0 / Filament fails to init.
+ * Full-screen 3D BeatBall Viewport powered by Google Filament PBR on a zero-latency SurfaceView.
+ * Predicts 1 VSync (~16ms) ahead during live playback so visual impacts land dead-on with audio beats.
  */
 class BeatView(
     context: Context,
@@ -31,7 +31,7 @@ class BeatView(
 
     private var stage: FilamentStage? = null
     private var uiHelper: UiHelper? = null
-    private var textureView: TextureView? = null
+    private var surfaceView: SurfaceView? = null
     private var fallback2d: FallbackCanvasView? = null
     private val hudView = HudOverlayView(context)
 
@@ -39,6 +39,7 @@ class BeatView(
     private var currentTimeline: Timeline = Timeline(doubleArrayOf())
     private var intro = 0.0
     private var attached = false
+    private var lastHudNs = 0L
 
     var offset = 0.0; set(value) { field = value; fallback2d?.invalidate(); requestRender() }
     var zoom = 1f; set(value) { field = value; stage?.zoom = value; fallback2d?.renderer?.zoom = value; requestRender() }
@@ -52,9 +53,16 @@ class BeatView(
             val s = stage
             val helper = uiHelper
             if (s != null && helper != null && helper.isReadyToRender) {
-                val t = if (started()) time() + offset else intro
+                val isPlaying = playing()
+                // Compensate 1 display VSync (~16ms) when playing so the rendered frame matches the speaker audio!
+                val lead = if (isPlaying) 0.016 else 0.0
+                val t = if (started()) time() + offset + lead else intro
                 s.renderFrame(t, started(), frameTimeNanos)
-                hudView.invalidate()
+                // Throttle 2D HUD redraw to ~20fps so CPU never stalls 60fps 3D rendering
+                if (!isPlaying || frameTimeNanos - lastHudNs >= 50_000_000L) {
+                    lastHudNs = frameTimeNanos
+                    hudView.invalidate()
+                }
             }
             if (playing()) {
                 Choreographer.getInstance().postFrameCallback(this)
@@ -66,15 +74,15 @@ class BeatView(
         val createdStage = runCatching { FilamentStage(context) }.getOrNull()
         if (createdStage != null) {
             stage = createdStage
-            val tv = TextureView(context).apply { isOpaque = true }
-            textureView = tv
-            addView(tv, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
+            val sv = SurfaceView(context)
+            surfaceView = sv
+            addView(sv, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
 
             val helper = UiHelper(UiHelper.ContextErrorPolicy.DONT_CHECK)
             helper.renderCallback = object : UiHelper.RendererCallback {
                 override fun onNativeWindowChanged(surface: Surface) {
                     createdStage.attachSurface(surface)
-                    if (tv.width > 0 && tv.height > 0) createdStage.resize(tv.width, tv.height)
+                    if (sv.width > 0 && sv.height > 0) createdStage.resize(sv.width, sv.height)
                     requestRender()
                 }
                 override fun onDetachedFromSurface() {
@@ -85,7 +93,7 @@ class BeatView(
                     requestRender()
                 }
             }
-            helper.attachTo(tv)
+            helper.attachTo(sv)
             uiHelper = helper
         } else {
             val fb = FallbackCanvasView(context)
@@ -157,16 +165,31 @@ class BeatView(
 
     fun captureFrame(): Bitmap? {
         if (width <= 0 || height <= 0) return null
-        val tv = textureView
-        if (tv != null) {
-            val bmp = tv.bitmap ?: return null
-            val c = Canvas(bmp)
-            hudView.draw(c)
-            return bmp
-        }
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        fallback2d?.renderer?.draw(Canvas(bitmap), width, height, if (started()) time() + offset else intro, started())
-        return bitmap
+        val fb = fallback2d
+        if (fb != null) {
+            fb.renderer.draw(Canvas(bitmap), width, height, if (started()) time() + offset else intro, started())
+            return bitmap
+        }
+        val headless = runCatching {
+            FilamentStage(context, width, height).apply {
+                setTheme(currentTheme)
+                setTimeline(currentTimeline)
+                zoom = this@BeatView.zoom
+                trailLength = this@BeatView.trailLength
+                totalDuration = this@BeatView.totalDuration
+            }
+        }.getOrNull()
+        if (headless != null) {
+            try {
+                headless.renderToBitmap(if (started()) time() + offset else intro, started(), bitmap, System.nanoTime())
+                hudView.draw(Canvas(bitmap))
+                return bitmap
+            } finally {
+                headless.destroy()
+            }
+        }
+        return null
     }
 
     override fun onAttachedToWindow() {
@@ -200,7 +223,7 @@ class BeatView(
             val activeAccent = score?.plan?.scenes?.getOrNull(section)?.palette?.accent ?: currentTheme.accent
             val effectiveTitle = overlayConfig.title.ifBlank { score?.plan?.title.orEmpty() }
             val dur = if (totalDuration > 0.0) totalDuration else (timeline.beats.lastOrNull() ?: 0.0) + 1.5
-            var startBeat = if (score != null) {
+            val startBeat = if (score != null) {
                 var k = max(0, bi)
                 while (k > 0 && score.hits[k - 1].section == section) k--
                 k
