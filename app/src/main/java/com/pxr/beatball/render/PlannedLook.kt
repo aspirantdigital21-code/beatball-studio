@@ -21,22 +21,32 @@ internal class PlannedLook(scene: PlannedScene, base: Theme) {
             MarbleLook.POKE -> BallStyle(
                 BallMaterial.POKE, BallShape.CIRCLE,
                 intArrayOf(0xffffffff.toInt(), 0xffe6322c.toInt(), 0xff22242c.toInt()),
-                scene.palette.accent, radius = 17.5f, sizePulse = .035f
+                scene.palette.accent, radius = 18f, sizePulse = .035f
             )
             MarbleLook.SWIRL -> BallStyle(
                 BallMaterial.SWIRL, BallShape.CIRCLE,
                 intArrayOf(0xff2d384c.toInt(), 0xff111622.toInt(), 0xff080b12.toInt()),
-                scene.palette.accent, radius = 17.5f, sizePulse = .04f
+                scene.palette.accent, radius = 18f, sizePulse = .04f
             )
             MarbleLook.RUBY -> BallStyle(
                 BallMaterial.RUBY, BallShape.CIRCLE,
                 intArrayOf(0xffffc4dc.toInt(), 0xffff387c.toInt(), 0xff9e1142.toInt(), 0xff48071f.toInt()),
-                0xffff458a.toInt(), radius = 17f, sizePulse = .045f
+                0xffff458a.toInt(), radius = 17.5f, sizePulse = .045f
             )
             MarbleLook.GLASS -> BallStyle(
                 BallMaterial.GLASS, BallShape.CIRCLE,
-                intArrayOf(0xbbffffff.toInt(), 0x44c4d8ff, 0x227090d8, 0x88b4c4e8.toInt()),
-                scene.palette.accent, radius = 18f, sizePulse = .025f
+                intArrayOf(0xccffffff.toInt(), 0x44c4d8ff, 0x227090d8, 0x88b4c4e8.toInt()),
+                scene.palette.accent, radius = 18.5f, sizePulse = .025f
+            )
+            MarbleLook.EMBER_GLASS -> BallStyle(
+                BallMaterial.EMBER_GLASS, BallShape.CIRCLE,
+                intArrayOf(0xffffb870.toInt(), 0xffff4c1c.toInt(), 0xffb81c0c.toInt(), 0xff4a0a06.toInt()),
+                0xffff5824.toInt(), radius = 18f, sizePulse = .04f
+            )
+            MarbleLook.RAINBOW -> BallStyle(
+                BallMaterial.RAINBOW_MARBLE, BallShape.CIRCLE,
+                intArrayOf(0x99ffffff.toInt(), 0x4438d86c, 0x4436a6ff, 0x88ff4c4c.toInt()),
+                scene.palette.accent, radius = 18f, sizePulse = .03f
             )
             else -> BallStyle(
                 BallMaterial.GLOSSY, BallShape.CIRCLE,

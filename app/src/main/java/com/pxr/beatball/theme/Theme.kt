@@ -4,7 +4,7 @@ import com.pxr.beatball.theme.styles.*
 
 enum class BackgroundId {
     TILES, MARBLE, NEON_GRID, STARFIELD, SOFT_WAVES, RANGOLI, BUBBLES,
-    STUDIO_WALL, PURPLE_TILES, SPEAKER_WALL
+    STUDIO_WALL, PURPLE_TILES, SPEAKER_WALL, CONCRETE_GRID, TOY_WALL
 }
 
 data class Theme(

@@ -131,4 +131,14 @@
 <string name="trans_slide">Slide wipe</string>
 <string name="trans_flash">Neon flash pulse</string>
 <string name="trans_zoom">Zoom swoop</string>
+<string name="theme_dark_neon_pipes">Dark Neon Pipes</string>
+<string name="theme_boomwhackers">Boomwhackers</string>
+<string name="theme_cobalt_fire_tiles">Cobalt Fire Tiles</string>
+<string name="theme_sage_glass_tiles">Sage Glass Tiles</string>
+<string name="bg_concrete_grid">Concrete grid</string>
+<string name="bg_toy_wall">Toy shelf wall</string>
+<string name="bg_channel_name">Background exports</string>
+<string name="bg_channel_desc">Shows live progress while rendering 60fps MP4 videos in the background</string>
+<string name="bg_playback">Keep audio playing in background</string>
+<string name="export_cancelled">Export cancelled.</string>
 </resources>

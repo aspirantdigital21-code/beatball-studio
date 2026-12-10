@@ -2,7 +2,7 @@ package com.pxr.beatball.theme.styles
 
 enum class PadShape {
     ROUNDED, PLATE, PILL, HEXAGON, PETAL, MECHANICAL, ROCK, TUBE,
-    PIANO_BAR, NEON_CYLINDER, DRUM_DISC
+    PIANO_BAR, NEON_CYLINDER, DRUM_DISC, BOOMWHACKER
 }
 data class PadStyle(
     val shape: PadShape, val colors: IntArray, val corner: Float = 12f,

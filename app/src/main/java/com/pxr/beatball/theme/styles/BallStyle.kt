@@ -2,7 +2,7 @@ package com.pxr.beatball.theme.styles
 
 enum class BallMaterial {
     GLOSSY, GLASS, FLAME, CRYSTAL, NEON, PEARL, MOLTEN, LAVA,
-    POKE, SWIRL, RUBY
+    POKE, SWIRL, RUBY, EMBER_GLASS, RAINBOW_MARBLE
 }
 enum class BallShape { CIRCLE, HEART, STAR, DIAMOND }
 data class BallStyle(

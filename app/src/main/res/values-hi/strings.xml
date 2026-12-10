@@ -131,4 +131,14 @@
 <string name="trans_slide">स्लाइड वाइप</string>
 <string name="trans_flash">निऑन फ़्लैश पल्स</string>
 <string name="trans_zoom">ज़ूम स्वूप</string>
+<string name="theme_dark_neon_pipes">डार्क निऑन पाइप्स</string>
+<string name="theme_boomwhackers">बूमव्हैकर्स</string>
+<string name="theme_cobalt_fire_tiles">कोबाल्ट फायर टाइल्स</string>
+<string name="theme_sage_glass_tiles">सेज ग्लास टाइल्स</string>
+<string name="bg_concrete_grid">कंक्रीट ग्रिड</string>
+<string name="bg_toy_wall">टॉय शेल्फ वॉल</string>
+<string name="bg_channel_name">बैकग्राउंड एक्सपोर्ट</string>
+<string name="bg_channel_desc">बैकग्राउंड में 60fps MP4 वीडियो बनते समय लाइव प्रगति दिखाता है</string>
+<string name="bg_playback">बैकग्राउंड में ऑडियो चालू रखें</string>
+<string name="export_cancelled">एक्सपोर्ट रद्द किया गया।</string>
 </resources>

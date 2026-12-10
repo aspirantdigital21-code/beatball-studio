@@ -51,7 +51,7 @@ internal class MechanicalPad(private val style:PadStyle) {
             p.color=0xff32323a.toInt();p.alpha=alpha(110);c.drawCircle(x*19f,-18f,2.1f,p)
             p.color=0xfff0ebe2.toInt();p.alpha=alpha(180);c.drawCircle(x*19f-.5f,-18.5f,.8f,p)
         }
-        if(flash>.02){p.color=Color.WHITE;p.alpha=alpha((flash*105).toInt());c.drawPath(top,p)}
+        if(flash>.02){p.color=Color.WHITE;p.alpha=alpha((flash*242).toInt().coerceIn(0,255));c.drawPath(top,p)}
         c.restore()
     }
 }

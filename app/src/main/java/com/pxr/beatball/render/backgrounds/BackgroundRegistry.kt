@@ -14,5 +14,7 @@ object BackgroundRegistry {
         BackgroundId.STUDIO_WALL -> StudioWallBackground(theme)
         BackgroundId.PURPLE_TILES -> PurpleTilesBackground(theme)
         BackgroundId.SPEAKER_WALL -> SpeakerWallBackground(theme)
+        BackgroundId.CONCRETE_GRID -> ConcreteGridBackground(theme)
+        BackgroundId.TOY_WALL -> ToyShelfBackground(theme)
     }
 }

@@ -4,11 +4,17 @@ import com.pxr.beatball.theme.themes.*
 
 object ThemeRegistry {
     val all = listOf(
+        // All 9 Exact Reference Video Themes first!
         StudioThemes.midnightSlate,
         StudioThemes.neonSpeakers,
+        StudioThemes.darkNeonPipes,
+        StudioThemes.boomwhackers,
+        StudioThemes.cobaltFireTiles,
         StudioThemes.violetCeramic,
+        StudioThemes.sageGlassTiles,
         StudioThemes.blushMarimba,
-        StudioThemes.popNeonPipes,
+        StudioThemes.popToyStudio,
+        // Original & Studio Bonus Themes
         Diwali.theme,
         Love.theme,
         BubbleDream.theme,

@@ -43,6 +43,11 @@ import com.google.android.material.textfield.TextInputLayout
 import kotlin.math.roundToInt
 import android.text.Editable
 import android.text.TextWatcher
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.core.content.ContextCompat
+import com.pxr.beatball.export.ExportController
 import com.pxr.beatball.export.VideoExporter
 import com.pxr.beatball.render.BeatView
 import com.pxr.beatball.render.OverlayConfig
@@ -78,6 +83,37 @@ class MainActivity : AppCompatActivity() {
     private var currentDurationSec = 0.0
     private var exportJob: Job? = null
     private var exporting = false
+    private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    private val exportListener: (ExportController.State) -> Unit = { st ->
+        when (st) {
+            is ExportController.State.Idle -> {
+                exporting = false
+                sync()
+            }
+            is ExportController.State.Running -> {
+                exporting = true
+                info.text = getString(R.string.exporting, (st.progress * 100f).roundToInt())
+                sync()
+            }
+            is ExportController.State.Done -> {
+                exporting = false
+                val res = if (st.customTarget) R.string.asset_saved else R.string.exported
+                info.setText(res)
+                Toast.makeText(this, res, Toast.LENGTH_LONG).show()
+                sync()
+            }
+            is ExportController.State.Failed -> {
+                exporting = false
+                info.text = getString(R.string.export_error, st.message)
+                sync()
+            }
+            is ExportController.State.Cancelled -> {
+                exporting = false
+                info.setText(R.string.export_cancelled)
+                sync()
+            }
+        }
+    }
     private lateinit var cameraChoice: Spinner
     private lateinit var backgroundChoice: Spinner
     private lateinit var pathChoice: Spinner
@@ -331,8 +367,15 @@ class MainActivity : AppCompatActivity() {
             listOf(R.string.hits_balanced, R.string.hits_melody, R.string.hits_accents), settings.hitMode) {
             if (settings.hitMode != it) { settings.hitMode = it; repick() }
         }
+        val bgAudioCheck = CheckBox(this).apply {
+            setText(R.string.bg_playback)
+            setTextColor(0xffd1d5e7.toInt())
+            isChecked = settings.backgroundAudio
+            setOnCheckedChangeListener { _, checked -> settings.backgroundAudio = checked }
+        }
+        syncPage.addView(bgAudioCheck, LinearLayout.LayoutParams(-1, -2))
         val backgroundIds=BackgroundId.values()
-        val backgroundNames=intArrayOf(R.string.bg_auto,R.string.bg_tiles,R.string.bg_marble,R.string.bg_grid,R.string.bg_stars,R.string.bg_waves,R.string.bg_rangoli,R.string.bg_bubbles,R.string.bg_studio_wall,R.string.bg_purple_tiles,R.string.bg_speaker_wall)
+        val backgroundNames=intArrayOf(R.string.bg_auto,R.string.bg_tiles,R.string.bg_marble,R.string.bg_grid,R.string.bg_stars,R.string.bg_waves,R.string.bg_rangoli,R.string.bg_bubbles,R.string.bg_studio_wall,R.string.bg_purple_tiles,R.string.bg_speaker_wall,R.string.bg_concrete_grid,R.string.bg_toy_wall)
         val backgroundRow=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
         lookPage.addView(backgroundRow)
         backgroundRow.addView(TextView(this).apply{setText(R.string.background)},LinearLayout.LayoutParams(dp(105),-2))
@@ -392,6 +435,7 @@ class MainActivity : AppCompatActivity() {
         slider(lookPage, R.string.trail_length,46,settings.trail){settings.trail=it; beatView.trailLength=it}
         accent(ThemeRegistry.find(settings.themeId).accent)
         beatView.setOnClickListener { scroll.visibility=if(scroll.visibility==View.VISIBLE) View.GONE else View.VISIBLE }
+        ExportController.addListener(exportListener)
         setContentView(root); sync()
     }
     private fun clearSource() {
@@ -831,10 +875,13 @@ class MainActivity : AppCompatActivity() {
         }
     }
     private fun startMp4Export(targetUri: Uri? = null) {
-        if (!ready || exporting) return
+        if (!ready || ExportController.isRunning) return
+        if (Build.VERSION.SDK_INT >= 33 &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
         player.pause()
-        exporting = true
-        sync()
         val bgOverride = BackgroundId.values().firstOrNull { it.name == settings.backgroundId }
         val scoreDur = score?.seconds?.toDouble() ?: 0.0
         val beatDur = (currentTimeline.beats.lastOrNull() ?: 0.0) + 1.5
@@ -853,34 +900,17 @@ class MainActivity : AppCompatActivity() {
             audioUri = currentAudioUri,
             durationSec = dur
         )
-        exportJob = lifecycleScope.launch {
-            try {
-                withContext(Dispatchers.Default) {
-                    val onProg: (Float) -> Unit = { progress ->
-                        runOnUiThread { info.text = getString(R.string.exporting, (progress * 100).roundToInt()) }
-                    }
-                    if (targetUri != null) {
-                        VideoExporter.exportToUri(this@MainActivity, targetUri, req, onProg)
-                    } else {
-                        VideoExporter.export(this@MainActivity, req, onProg)
-                    }
-                }
-                val doneRes = if (targetUri != null) R.string.asset_saved else R.string.exported
-                info.setText(doneRes)
-                Toast.makeText(this@MainActivity, doneRes, Toast.LENGTH_LONG).show()
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                info.text = getString(R.string.export_error, e.message ?: "error")
-            } finally {
-                exporting = false
-                sync()
-            }
-        }
+        val label = beatView.overlayConfig.title.ifBlank { score?.plan?.title.orEmpty() }
+        ExportController.startMp4Export(this, req, targetUri, label)
     }
 
     private fun sync(){ if(!::play.isInitialized)return; play.setText(if(player.playing)R.string.pause else R.string.play); play.isEnabled=ready && player.isReady && !exporting; if (::exportButton.isInitialized) exportButton.isEnabled = ready && !exporting; if (::exportMp4Button.isInitialized) exportMp4Button.isEnabled = ready && !exporting; restart.isEnabled=play.isEnabled; if(player.playing || exporting)window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); beatView.invalidate() }
     private fun dp(n:Int)=(n*resources.displayMetrics.density+.5f).toInt()
-    override fun onStop(){super.onStop(); player.pause()}
-    override fun onDestroy(){aiJob?.cancel(); job?.cancel(); exportJob?.cancel(); layoutJob?.cancel(); player.release(); generatedAudio?.delete(); super.onDestroy()}
+    override fun onStop(){super.onStop(); if (!settings.backgroundAudio) player.pause()}
+    override fun onDestroy(){
+        ExportController.removeListener(exportListener)
+        aiJob?.cancel(); job?.cancel(); exportJob?.cancel(); layoutJob?.cancel(); player.release()
+        if (!ExportController.isRunning) generatedAudio?.delete()
+        super.onDestroy()
+    }
 }

@@ -27,7 +27,7 @@ class PadRenderer(private val style: PadStyle = ThemeRegistry.default.pad) {
         when (style.shape) {
             PadShape.TUBE -> c.drawRoundRect(-w, -h + dy, w, h + dy, h, h, p)
             PadShape.PLATE -> c.drawOval(-w, -h + dy, w, h + dy, p)
-            PadShape.PILL, PadShape.ROUNDED, PadShape.MECHANICAL, PadShape.PIANO_BAR, PadShape.NEON_CYLINDER, PadShape.DRUM_DISC ->
+            PadShape.PILL, PadShape.ROUNDED, PadShape.MECHANICAL, PadShape.PIANO_BAR, PadShape.NEON_CYLINDER, PadShape.DRUM_DISC, PadShape.BOOMWHACKER ->
                 c.drawRoundRect(-w, -h + dy, w, h + dy, if (style.shape == PadShape.PILL) h else style.corner, if (style.shape == PadShape.PILL) h else style.corner, p)
             PadShape.HEXAGON, PadShape.ROCK -> {
                 path.reset()
@@ -83,6 +83,11 @@ class PadRenderer(private val style: PadStyle = ThemeRegistry.default.pad) {
         }
         if (style.shape == PadShape.DRUM_DISC) {
             drawDrumDisc(c, k, sp, flash, aScale)
+            c.restore()
+            return
+        }
+        if (style.shape == PadShape.BOOMWHACKER) {
+            drawBoomwhacker(c, k, sp, flash, aScale)
             c.restore()
             return
         }
@@ -227,5 +232,47 @@ class PadRenderer(private val style: PadStyle = ThemeRegistry.default.pad) {
             p.xfermode = null
             p.style = Paint.Style.FILL
         }
+    }
+
+    /** Reference video_6: vibrant open-ended hollow plastic Boomwhacker tube on chrome mounting wire. */
+    private fun drawBoomwhacker(c: Canvas, k: Int, sp: Double, flash: Double, v: Float) {
+        val base = style.colors[k]
+        val dark = ColorUtils.blendARGB(base, Color.BLACK, .34f)
+        val light = ColorUtils.blendARGB(base, Color.WHITE, .36f)
+
+        // Diagonal wall shadow
+        p.style = Paint.Style.FILL
+        p.color = ColorUtils.setAlphaComponent(Color.BLACK, (58 * v).toInt())
+        c.drawRoundRect(-48f, 12f, 58f, 36f, 12f, 12f, p)
+
+        // Delicate wire mounting stem & wall stud
+        p.style = Paint.Style.STROKE; p.strokeWidth = 2.6f
+        p.color = ColorUtils.setAlphaComponent(0xff8e96a3.toInt(), (210 * v).toInt())
+        c.drawLine(0f, 8f, 14f, 30f, p)
+        p.style = Paint.Style.FILL
+        p.color = ColorUtils.setAlphaComponent(0xff3b4048.toInt(), (225 * v).toInt())
+        c.drawCircle(14f, 30f, 3.4f, p)
+
+        // Elastic flex on bounce
+        c.scale((1 + .09 * sp).toFloat(), (1 - .14 * sp).toFloat())
+
+        // Long hollow tube cylinder body
+        val bodyCol = if (flash > .03) ColorUtils.blendARGB(base, Color.WHITE, (flash * .45).toFloat().coerceIn(0f, 1f)) else base
+        p.color = ColorUtils.setAlphaComponent(dark, (255 * v).toInt())
+        c.drawRoundRect(-48f, -14f, 48f, 18f, 16f, 16f, p)
+        p.color = ColorUtils.setAlphaComponent(bodyCol, (255 * v).toInt())
+        c.drawRoundRect(-48f, -16f, 46f, 12f, 14f, 14f, p)
+
+        // Specular glossy plastic highlight band along tube length
+        p.color = ColorUtils.setAlphaComponent(light, (150 * v).toInt())
+        c.drawRoundRect(-42f, -12f, 32f, -4f, 4f, 4f, p)
+
+        // Hollow open tube mouth on the right end (dark interior + bright plastic rim)
+        p.color = ColorUtils.setAlphaComponent(ColorUtils.blendARGB(base, Color.BLACK, .72f), (255 * v).toInt())
+        c.drawOval(26f, -15f, 47f, 15f, p)
+        p.style = Paint.Style.STROKE; p.strokeWidth = 3.2f
+        p.color = ColorUtils.setAlphaComponent(if (flash > .05) Color.WHITE else light, (245 * v).toInt())
+        c.drawOval(26f, -15f, 47f, 15f, p)
+        p.style = Paint.Style.FILL
     }
 }

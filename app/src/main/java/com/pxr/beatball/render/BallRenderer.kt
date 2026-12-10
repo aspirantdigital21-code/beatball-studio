@@ -64,7 +64,7 @@ class BallRenderer(private val style: BallStyle = ThemeRegistry.default.ball) {
         c.scale(r * (1 + .10f * contact), height)
         p.style = Paint.Style.FILL; p.color = Color.WHITE
 
-        if (pulse > .02 || style.material in listOf(BallMaterial.FLAME, BallMaterial.NEON, BallMaterial.LAVA, BallMaterial.MOLTEN, BallMaterial.SWIRL, BallMaterial.RUBY)) {
+        if (pulse > .02 || style.material in listOf(BallMaterial.FLAME, BallMaterial.NEON, BallMaterial.LAVA, BallMaterial.MOLTEN, BallMaterial.SWIRL, BallMaterial.RUBY, BallMaterial.EMBER_GLASS)) {
             val g = style.glowRadius
             matrix.setScale(g, g); halo.setLocalMatrix(matrix); p.shader = halo; p.xfermode = add
             p.alpha = (18 + 64 * pulse).toInt().coerceIn(0, 255)
@@ -120,6 +120,31 @@ class BallRenderer(private val style: BallStyle = ThemeRegistry.default.ball) {
                 c.drawPath(path, p)
                 p.style = Paint.Style.STROKE; p.strokeWidth = .05f; p.color = 0xccffd6ea.toInt()
                 c.drawLine(0f, -.85f, 0f, .88f, p); c.drawLine(-.62f, -.18f, .62f, -.18f, p)
+                p.style = Paint.Style.FILL
+                c.restore()
+            }
+            BallMaterial.EMBER_GLASS -> {
+                // Reference video_4: translucent glowing red-orange molten glass orb
+                p.shader = sphere; p.alpha = 235; shape(c); p.shader = null; p.alpha = 255
+                p.color = 0xddff551a.toInt()
+                c.drawCircle(-.05f, .05f, .62f, p)
+                p.color = 0xeeffbe55.toInt()
+                c.drawCircle(-.15f, -.12f, .28f, p)
+            }
+            BallMaterial.RAINBOW_MARBLE -> {
+                // Reference video_6: crystal clear glass marble with vibrant green/blue/yellow/red ribbons inside
+                p.color = 0x55ffffff; c.drawCircle(0f, 0f, 1f, p)
+                c.save()
+                c.rotate(((spin ?: (t * 2.6)) * 52.0 % 360.0).toFloat())
+                p.style = Paint.Style.STROKE; p.strokeCap = Paint.Cap.ROUND; p.strokeWidth = .24f
+                p.color = 0xb828d658.toInt()
+                path.reset(); path.moveTo(-.68f, .22f); path.cubicTo(-.2f, -.65f, .25f, .55f, .68f, -.18f); c.drawPath(path, p)
+                p.color = 0xb826a4ff.toInt(); p.strokeWidth = .20f
+                path.reset(); path.moveTo(-.55f, -.42f); path.cubicTo(.05f, .48f, .35f, -.52f, .58f, .36f); c.drawPath(path, p)
+                p.color = 0xb8ff4545.toInt(); p.strokeWidth = .14f
+                path.reset(); path.moveTo(-.45f, .50f); path.quadTo(0f, -.25f, .52f, .18f); c.drawPath(path, p)
+                p.color = 0xc8ffde38.toInt(); p.strokeWidth = .12f
+                path.reset(); path.moveTo(-.38f, -.10f); path.quadTo(.10f, .38f, .44f, -.36f); c.drawPath(path, p)
                 p.style = Paint.Style.FILL
                 c.restore()
             }
