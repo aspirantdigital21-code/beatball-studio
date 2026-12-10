@@ -46,8 +46,10 @@ class FilamentStage(
             }
         }
 
-        private const val WORLD_SCALE = 0.0125f
-        private const val Z_PAD_FRONT = 0.88f
+        private const val WORLD_SCALE = 0.0132f
+        private const val WORLD_SCALE_X = 0.0205f
+        private const val WORLD_SCALE_Y = 0.0132f
+        private const val Z_PAD_FRONT = 1.05f
         private const val PAD_POOL = 20
         private const val RAIL_SEG_POOL = 64
         private const val RAIL_PIN_POOL = 36
@@ -141,7 +143,6 @@ class FilamentStage(
     private var theme: Theme = ThemeRegistry.default
     private var timeline: Timeline = Timeline(doubleArrayOf())
     private var cameraCtrl: CameraController = CameraController(timeline, theme.camera)
-    private var routeSpacing = 1f
     private var backgroundOverride: BackgroundId? = null
     private var shot: ShotMode = ShotMode.THEME
     private var filter: SceneFilter = SceneFilter.ORIGINAL
@@ -154,13 +155,12 @@ class FilamentStage(
     private var viewportW = 1
     private var viewportH = 1
     private val ballPos = Timeline.Position()
-    private val worldBall = Timeline.Position()
-    private val worldSample = Timeline.Position()
     private val camPos = Timeline.Position()
     private val samplePos = Timeline.Position()
     private val tmpMat = FloatArray(16)
     private val tmpMat2 = FloatArray(16)
     private var readBuf: ByteBuffer? = null
+    private var rowTmp: ByteArray? = null
 
     init {
         ensureInit()
@@ -208,7 +208,7 @@ class FilamentStage(
         val shadowOpts = LightManager.ShadowOptions().apply {
             mapSize = 2048
             constantBias = 0.0012f
-            normalBias = 0.25f
+            normalBias = 0.65f
             shadowFar = 45f
             shadowBulbRadius = 0.10f
             screenSpaceContactShadows = true
@@ -218,7 +218,7 @@ class FilamentStage(
         LightManager.Builder(LightManager.Type.DIRECTIONAL)
             .color(1.0f, 0.97f, 0.94f)
             .intensity(92_000f)
-            .direction(-0.24f, -0.30f, -0.92f)
+            .direction(-0.36f, -0.44f, -0.82f)
             .castShadows(true)
             .shadowOptions(shadowOpts)
             .build(engine, keyLightEntity)
@@ -384,13 +384,11 @@ class FilamentStage(
     fun setTheme(value: Theme) {
         theme = value
         cameraCtrl = CameraController(timeline, shot.camera ?: theme.camera)
-        rebuildSpacing()
     }
 
     fun setTimeline(value: Timeline) {
         timeline = value
         cameraCtrl = CameraController(value, shot.camera ?: theme.camera)
-        rebuildSpacing()
     }
 
     fun setBackground(id: BackgroundId?) { backgroundOverride = id }
@@ -434,8 +432,21 @@ class FilamentStage(
             renderer.endFrame()
             engine.flushAndWait()
 
-            // Filament readPixels delivers top-down rows, unlike raw glReadPixels.
-            // Keep this upright for the Android Bitmap and the subsequently drawn HUD.
+            // Flip OpenGL bottom-up rows to top-down Android Bitmap
+            val rowBytes = w * 4
+            val tmp = rowTmp?.takeIf { it.size == rowBytes } ?: ByteArray(rowBytes).also { rowTmp = it }
+            val arr = ByteArray(byteCount)
+            buf.position(0)
+            buf.get(arr)
+            for (y in 0 until h / 2) {
+                val topOff = y * rowBytes
+                val botOff = (h - 1 - y) * rowBytes
+                System.arraycopy(arr, topOff, tmp, 0, rowBytes)
+                System.arraycopy(arr, botOff, arr, topOff, rowBytes)
+                System.arraycopy(tmp, 0, arr, botOff, rowBytes)
+            }
+            buf.position(0)
+            buf.put(arr)
             buf.position(0)
             outBitmap.copyPixelsFromBuffer(buf)
         }
@@ -470,29 +481,35 @@ class FilamentStage(
 
         val since = if (bi >= 0) t - timeline.beats[bi] else 9.0
         val pulse = exp(-since * 7.0) * timeline.impactAt(bi)
-        WallFlight3D.at(timeline,t,ballPos)
+        val compression = timeline.compressionAt(bi, since)
+        timeline.ballAt(t, ballPos)
         cameraCtrl.at(t, camPos)
 
-        // The machine is mounted on a vertical XY wall. Gravity is down (-Y).
-        val ballRadius = physicalBallRadius()
-        marblePose(t,ballPos,worldBall)
-        val bx=worldBall.x.toFloat();val by=worldBall.y.toFloat();val bz=worldBall.z.toFloat()
-        val cx=wallX(camPos.x)
-        val cy=wallY(camPos.y)+.28f
+        val isCeramicFloor = activeBg in listOf(BackgroundId.PURPLE_TILES, BackgroundId.TILES, BackgroundId.MARBLE, BackgroundId.NEON_GRID)
+        val wallBounce = !isCeramicFloor
+        val scaleX = if (wallBounce) WORLD_SCALE_X else WORLD_SCALE
+        val scaleY = if (wallBounce) WORLD_SCALE_Y else WORLD_SCALE
+        val bounceLift = (ballPos.z * scaleY * 0.88f).toFloat()
+
+        val bx = (ballPos.x * scaleX).toFloat()
+        // Wall-mounted mode: ball moves in Z = Z_PAD_FRONT plane & bounces naturally UP (+Y) off cantilevered top surfaces!
+        val by = (-ballPos.y * scaleY).toFloat() + if (wallBounce) bounceLift else 0f
+        val bz = if (wallBounce) Z_PAD_FRONT else (Z_PAD_FRONT * 0.78f + bounceLift)
+        val cx = (camPos.x * scaleX).toFloat()
+        val cy = (-camPos.y * scaleY).toFloat()
 
         val camStyle = shot.camera ?: theme.camera
         val framing = if (shot == ShotMode.THEME) plannedScene?.framing?.scale ?: 1f else shot.scale
-        val endAge=(t-timeline.beats.last()).coerceIn(0.0,1.5)/1.5
-        val reveal=1f+(.35*endAge*endAge*(3-2*endAge)).toFloat()
-        val dist = (14.0f*reveal / (zoom * framing * (1f + (camStyle.zoomPunch * pulse).toFloat()))).coerceIn(5.2f, 22f)
-        val shake = if (started) (sin(t * 137.0) * camStyle.shake * pulse * 0.015).toFloat() else 0f
+        val dist = (10.6f / (zoom * framing * (1f + (camStyle.zoomPunch * pulse).toFloat()))).coerceIn(5.4f, 22f)
+        val shake = if (started) (sin(t * 137.0) * camStyle.shake * pulse * 0.012).toFloat() else 0f
 
-        val eyeX = cx + shake + dist*.48f
-        val eyeY = cy + dist*.27f
-        val eyeZ = WallTrack3D.DEPTH + dist*.84f
+        // Oblique cinematic 3/4 side angle (camera offset left-front looking across the wall) so every cantilevered stand & rod shows true 3D depth!
+        val eyeX = cx + shake + if (isCeramicFloor) 0.65f else -3.85f
+        val eyeY = cy + if (isCeramicFloor) -4.4f else 0.55f
+        val eyeZ = dist * if (isCeramicFloor) 1.0f else 0.94f
         camera.lookAt(
             eyeX.toDouble(), eyeY.toDouble(), eyeZ.toDouble(),
-            (cx + shake).toDouble(), cy.toDouble(), WallTrack3D.DEPTH.toDouble(),
+            (cx + shake + if (wallBounce) 0.20f else 0f).toDouble(), cy.toDouble(), 0.58,
             0.0, 1.0, 0.0
         )
 
@@ -527,6 +544,7 @@ class FilamentStage(
         )
 
         // Update 3D Marble
+        val ballRadius = (theme.ball.radius * 0.0092f * (1f + theme.ball.sizePulse * pulse.toFloat())).coerceIn(0.145f, 0.195f)
         val ballMatType = plannedScene?.marble?.let { m ->
             when (m) {
                 MarbleLook.POKE -> BallMaterial.POKE
@@ -548,13 +566,24 @@ class FilamentStage(
         }
         setBallVisible(chosenBall)
 
-        val spinDeg = Contact3D.spin(bx, by)
-        val crystalTilt=padAngle(max(0,bi))
-        setTransform(chosenBall, bx, by, bz,
-            if (useCrystalMesh) Contact3D.CRYSTAL_TIP_X+WallTrack3D.SHELF_RX else spinDeg*.4f,
-            if (useCrystalMesh) 0f else spinDeg*.6f,
-            if (useCrystalMesh) crystalTilt else -spinDeg,
-            ballRadius, ballRadius, ballRadius)
+        val squash = (1f - 0.18f * compression.toFloat())
+        val stretch = (1f + 0.09f * compression.toFloat())
+        val spinDeg = ((bx + by) * 145f) % 360f
+        if (wallBounce) {
+            setTransform(
+                chosenBall,
+                bx, by, bz,
+                spinDeg * 0.4f, spinDeg * 0.6f, -spinDeg,
+                ballRadius * stretch, ballRadius * squash, ballRadius * stretch
+            )
+        } else {
+            setTransform(
+                chosenBall,
+                bx, by, bz + ballRadius * squash,
+                spinDeg * 0.7f, spinDeg, 0f,
+                ballRadius * stretch, ballRadius * stretch, ballRadius * squash
+            )
+        }
 
         if (chosenBall == ballGlassEntity || chosenBall == ballCrystalEntity) {
             val gm = if (chosenBall == ballCrystalEntity) ballCrystalMat else ballGlassMat
@@ -571,7 +600,7 @@ class FilamentStage(
                 else -> 0xffeef6ff.toInt()
             }
             val trans = when (ballMatType) {
-                BallMaterial.RUBY -> 0.08f
+                BallMaterial.RUBY -> 0.68f
                 BallMaterial.EMBER_GLASS -> 0.58f
                 else -> 0.90f
             }
@@ -600,16 +629,16 @@ class FilamentStage(
             )
         }
 
-        // Update Visible 3D Pads + Wall-Mounted Rods + Wall Sockets
+        // Update Visible 3D Pads + Wall-Mounted Rear Rods + Flush Wall Sockets
         val first = max(0, max(bi, 0) - 4)
         val last = min(timeline.beats.lastIndex, max(bi, 0) + 12)
         var slotIdx = 0
         for (i in first..last) {
             if (slotIdx >= PAD_POOL) break
             val pad = timeline.pads[i]
-            val px = wallX(pad.x)
-            val py = wallY(pad.y)
-            if (abs(px - cx) > 7.5f || abs(py - cy) > 10.5f) continue
+            val px = (pad.x * scaleX).toFloat()
+            val py = (-pad.y * scaleY).toFloat()
+            if (abs(px - cx) > 8.5f || abs(py - cy) > 11.5f) continue
 
             val slot = padSlots[slotIdx++]
             val age = t - timeline.beats[i]
@@ -617,80 +646,113 @@ class FilamentStage(
             val sp = if (age >= 0.0 && age < 0.45) exp(-age * 9.0) * cos(age * 28.0) * strength else 0.0
             val flash = if (age >= 0.0) (exp(-age * 7.5) * strength).toFloat() else 0f
 
-            val shape = shapeAt(i)
+            val inst = score?.hits?.getOrNull(i)?.instrument
+            val shape = when (inst) {
+                Instrument.WOOD -> PadShape.PIANO_BAR
+                Instrument.STEEL -> PadShape.PIANO_BAR
+                Instrument.GLASS -> PadShape.DRUM_DISC
+                Instrument.TUBE -> PadShape.NEON_CYLINDER
+                null -> theme.pad.shape
+            }
             ensurePadMesh(slot, shape)
 
-            val rotDeg = padAngle(i)
+            // Compute natural physical bounce tilt from next pad direction (clamped to +-22 deg so top surface always faces UP!)
+            val rotDeg = if (wallBounce) {
+                val nextPad = timeline.pads.getOrNull(i + 1)
+                val dxNext = if (nextPad != null) ((nextPad.x - pad.x) * scaleX).toFloat() else 0f
+                (-dxNext * 11f).coerceIn(-22f, 22f)
+            } else {
+                (-pad.rotation * 180.0 / PI).toFloat()
+            }
             val palette = theme.pad.colors
             val padCol = palette[Math.floorMod(pad.colorIndex, palette.size)]
-            val recoil = padRecoil(i, age)
-            val mesh = padMesh(shape)
-            val dimensions = Contact3D.key(shape).withMeshBounds(mesh.minZ,mesh.maxZ)
-            // Rotate each top cap from +Z into +Y, then tilt around wall normal.
-            // Beat anchor remains the marble center; the actual cap is one radius below it.
-            val offset=WallTrack3D.offset(ballRadius,dimensions.upper,recoil)
-            val mpx=px-WallTrack3D.nx(rotDeg)*offset
-            val mpy=py-WallTrack3D.ny(rotDeg)*offset
-            val centerZ=WallTrack3D.DEPTH
-            val rodLen=centerZ
+            val recoil = (sp * 0.075).toFloat()
+
+            // Half-thickness of the stand along its local UP normal (+Y) so ball bottom kisses the exact playable top face!
+            val padHalfThick = when (shape) {
+                PadShape.PIANO_BAR -> 0.105f
+                PadShape.DRUM_DISC, PadShape.PLATE -> 0.065f
+                PadShape.NEON_CYLINDER -> 0.22f
+                PadShape.BOOMWHACKER, PadShape.TUBE -> 0.21f
+                PadShape.MECHANICAL -> 0.095f
+                else -> 0.14f
+            }
+            val rad = Math.toRadians(rotDeg.toDouble())
+            val nUpX = (-sin(rad)).toFloat()
+            val nUpY = cos(rad).toFloat()
+            val downOffset = if (wallBounce) (ballRadius + padHalfThick + recoil) else 0f
+            val mpx = px - nUpX * downOffset
+            val mpy = py - nUpY * downOffset
+            val recoilZ = if (wallBounce) 0f else -recoil
 
             when (shape) {
                 PadShape.PIANO_BAR -> {
-                    setTransform(slot.padEntity, mpx, mpy, centerZ, WallTrack3D.SHELF_RX, 0f, rotDeg, dimensions.sx, dimensions.sy, dimensions.sz)
+                    // Cantilevered horizontal piano bar protruding straight OUT from the wall (Z = 0.15..1.38) with flat playable top!
+                    setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT * 0.74f + recoilZ, 0f, 0f, rotDeg, 0.88f, 0.92f, 1.62f)
                     slot.padMat.setLit(
                         padCol, padCol, theme.pad.edge,
-                        metallic = 0.68f, roughness = 0.24f, clearCoat = 0.55f, reflectance = 0.65f,
+                        metallic = 0.62f, roughness = 0.22f, clearCoat = 0.60f, reflectance = 0.68f,
+                        emissiveColor = padCol, emissiveStrength = flash * 2.6f,
                         flash = flash, pulse = pulse.toFloat()
                     )
-                    placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0.34f, rodLen = rodLen, twin = true)
+                    placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0.26f, rodLen = Z_PAD_FRONT * 0.72f, twin = true)
+                }
+                PadShape.DRUM_DISC, PadShape.PLATE -> {
+                    // Horizontal cantilevered drum/cymbal paddle (rx = 90 deg puts circular flat face UP +Y!) sticking out from wall!
+                    setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT + recoilZ, 90f, 0f, rotDeg, 0.34f, 0.34f, 0.12f)
+                    val idleMetal = 0xff2b313e.toInt()
+                    slot.padMat.setLit(
+                        if (wallBounce) idleMetal else padCol, padCol, padCol,
+                        metallic = 0.72f, roughness = 0.24f, clearCoat = 0.72f,
+                        emissiveColor = padCol, emissiveStrength = 0.18f + flash * 3.4f,
+                        flash = flash * 0.85f, pulse = pulse.toFloat()
+                    )
+                    placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0f, rodLen = Z_PAD_FRONT - 0.18f, twin = false)
                 }
                 PadShape.NEON_CYLINDER -> {
-                    setTransform(slot.padEntity, mpx, mpy, centerZ, WallTrack3D.SHELF_RX, 0f, rotDeg, dimensions.sx, dimensions.sy, dimensions.sz)
+                    // Sleek cylinder jutting straight OUT from the wall along Z; ball bounces on its upper barrel!
+                    setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT * 0.62f + recoilZ, 0f, 0f, rotDeg, 0.22f, 0.22f, Z_PAD_FRONT * 1.18f)
                     val idleDark = 0xff161a24.toInt()
                     slot.padMat.setLit(
                         idleDark, padCol, padCol,
-                        metallic = 0.20f, roughness = 0.34f, clearCoat = 0.65f,
-                        emissiveColor = padCol, emissiveStrength = 0.22f + flash * 3.8f,
+                        metallic = 0.24f, roughness = 0.32f, clearCoat = 0.70f,
+                        emissiveColor = padCol, emissiveStrength = 0.24f + flash * 4.0f,
                         flash = flash * 0.65f, pulse = pulse.toFloat()
                     )
-                    placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0f, rodLen = rodLen, twin = false)
+                    placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0f, rodLen = Z_PAD_FRONT * 0.25f, twin = false)
                 }
                 PadShape.BOOMWHACKER, PadShape.TUBE -> {
-                    setTransform(slot.padEntity, mpx, mpy, centerZ, WallTrack3D.SHELF_RX, 0f, rotDeg, dimensions.sx, dimensions.sy, dimensions.sz)
+                    // Hollow open-ended plastic tube mounted at Z_PAD_FRONT with rear chrome rod going straight into wall!
+                    setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT + recoilZ, 0f, 0f, rotDeg, 1.02f, 0.96f, 0.96f)
                     slot.padMat.setLit(
                         padCol, padCol, 0xffffffff.toInt(),
-                        metallic = 0.06f, roughness = 0.22f, clearCoat = 0.78f,
+                        metallic = 0.06f, roughness = 0.22f, clearCoat = 0.80f,
                         flash = flash * 0.85f, pulse = pulse.toFloat()
                     )
-                    placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0f, rodLen = rodLen, twin = false)
-                }
-                PadShape.DRUM_DISC, PadShape.PLATE -> {
-                    setTransform(slot.padEntity, mpx, mpy, centerZ, WallTrack3D.SHELF_RX, 0f, rotDeg, dimensions.sx, dimensions.sy, dimensions.sz)
-                    slot.padMat.setLit(
-                        padCol, padCol, theme.pad.edge,
-                        metallic = 0.58f, roughness = 0.26f, clearCoat = 0.6f,
-                        emissiveColor = padCol, emissiveStrength = flash * 2.4f,
-                        flash = flash, pulse = pulse.toFloat()
-                    )
-                    placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0f, rodLen = rodLen, twin = false)
+                    placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0f, rodLen = Z_PAD_FRONT - 0.14f, twin = false)
                 }
                 PadShape.MECHANICAL -> {
-                    setTransform(slot.padEntity, mpx, mpy, centerZ, WallTrack3D.SHELF_RX, 0f, rotDeg, dimensions.sx, dimensions.sy, dimensions.sz)
+                    if (wallBounce) {
+                        setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT + recoilZ, -82f + (sp * 8.0).toFloat(), 0f, rotDeg, 0.95f, 1.05f, 0.95f)
+                        placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0.22f, rodLen = Z_PAD_FRONT - 0.12f, twin = true)
+                    } else {
+                        setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT * 0.70f + recoilZ, (sp * 10.0).toFloat(), 0f, rotDeg, 1.05f, 1.05f, 1.05f)
+                        placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0.28f, rodLen = Z_PAD_FRONT * 0.58f, twin = true)
+                    }
                     slot.padMat.setLit(
                         padCol, padCol, 0xffffffff.toInt(),
-                        metallic = 0.18f, roughness = 0.26f, clearCoat = 0.78f,
+                        metallic = 0.18f, roughness = 0.24f, clearCoat = 0.82f,
                         flash = flash * 1.15f, pulse = pulse.toFloat()
                     )
-                    placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0.28f, rodLen = rodLen, twin = true)
                 }
                 else -> {
-                    setTransform(slot.padEntity, mpx, mpy, centerZ, WallTrack3D.SHELF_RX, 0f, rotDeg, dimensions.sx, dimensions.sy, dimensions.sz)
+                    setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT + recoilZ, if (wallBounce) 90f else 0f, 0f, rotDeg, 0.36f, 0.36f, 0.16f)
                     slot.padMat.setLit(
                         padCol, padCol, theme.pad.edge,
-                        metallic = 0.40f, roughness = 0.30f, clearCoat = 0.45f,
+                        metallic = 0.45f, roughness = 0.28f, clearCoat = 0.50f,
                         flash = flash, pulse = pulse.toFloat()
                     )
-                    placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0f, rodLen = rodLen, twin = false)
+                    placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0f, rodLen = Z_PAD_FRONT - 0.12f, twin = false)
                 }
             }
             setSlotInScene(slot, true)
@@ -700,79 +762,19 @@ class FilamentStage(
         }
 
         // Update 3D Chrome Wire Rails, Frosted Translucent Glass Pipes & Stepped Ladders
-        updateRails3D(first, last, bi, accent)
+        updateRails3D(first, last, bi, accent, scaleX, scaleY, wallBounce, ballRadius)
 
         // Update 3D Background Props (Beat-Reactive Speakers or Sculpted Figurines on Floating Shelves)
         updateProps3D(cx, cy, activeBg, pulse)
 
         // Update 3D Glowing Trail & 3D Impact Particles
-        updateTrailAndParticles3D(t, bi, started, accent, bx, by, bz)
-    }
-
-    private fun physicalBallRadius(): Float =
-        (theme.ball.radius * WORLD_SCALE * .76f).coerceIn(.13f, .19f)
-
-    private fun padRecoil(index:Int,age:Double):Float =
-        Contact3D.recoil(age,timeline.impactAt(index),timeline.contactDuration(index),index==timeline.beats.lastIndex)
-
-    private fun wallDirection():Float=WallTrack3D.direction(
-        timeline.pads.firstOrNull()?.y?:0.0,timeline.pads.lastOrNull()?.y?:0.0)
-    private fun wallX(x:Double)=WallTrack3D.x(x)*routeSpacing
-    private fun wallY(y:Double)=WallTrack3D.y(y,wallDirection())*routeSpacing
-    private fun shapeAt(index:Int):PadShape=when(timeline.score?.hits?.getOrNull(index)?.instrument){
-        Instrument.WOOD,Instrument.STEEL->PadShape.PIANO_BAR
-        Instrument.GLASS->PadShape.DRUM_DISC
-        Instrument.TUBE->PadShape.NEON_CYLINDER
-        null->theme.pad.shape
-    }
-    private fun rebuildSpacing(){
-        val direction=wallDirection()
-        val radius=physicalBallRadius()
-        val keys=timeline.pads.mapIndexed { i,pad ->
-            val shape=shapeAt(i)
-            val mesh=padMesh(shape)
-            val key=Contact3D.key(shape).withMeshBounds(mesh.minZ,mesh.maxZ)
-            val halfWidth=when(shape){
-                PadShape.PIANO_BAR,PadShape.ROUNDED,PadShape.PILL->InstrumentGeometry.BAR_HALF_LENGTH
-                PadShape.BOOMWHACKER,PadShape.TUBE->.58f
-                PadShape.MECHANICAL,PadShape.PETAL->.46f
-                else->1f
-            }*key.sx
-            val mount=when(shape){
-                PadShape.PIANO_BAR->.445f
-                PadShape.MECHANICAL->.385f
-                else->.105f
-            }
-            WallSpacing3D.footprint(WallTrack3D.x(pad.x).toDouble(),
-                WallTrack3D.y(pad.y,direction).toDouble(),padAngle(i),radius,
-                max(halfWidth,mount),key.upper,key.lower)
-        }
-        routeSpacing=WallSpacing3D.scale(keys).toFloat()
-    }
-    private fun padAngle(index:Int):Float {
-        val p=timeline.pads[index]
-        val prev=timeline.pads.getOrNull(index-1)?:p
-        val next=timeline.pads.getOrNull(index+1)?:p
-        return WallTrack3D.tilt(WallTrack3D.x(p.x-prev.x),WallTrack3D.x(next.x-p.x))
-    }
-    private fun marblePose(time:Double,position:Timeline.Position,out:Timeline.Position) {
-        val i=timeline.beatIndex(time)
-        val age=if(i>=0)time-timeline.beats[i] else -1.0
-        // A moving marble no longer dwells on the struck key; only the final rest follows recoil.
-        val recoil=if(i>=0 && i==timeline.beats.lastIndex && age<=timeline.contactDuration(i))padRecoil(i,age) else 0f
-        val angle=if(i>=0)padAngle(i) else 0f
-        out.x=(wallX(position.x)-WallTrack3D.nx(angle)*recoil).toDouble()
-        out.y=(wallY(position.y)+WallTrack3D.lift(position.z)*routeSpacing-WallTrack3D.ny(angle)*recoil).toDouble()
-        out.z=WallTrack3D.DEPTH.toDouble()
+        updateTrailAndParticles3D(t, bi, started, accent, wallBounce, scaleX, scaleY)
     }
 
     private fun ensurePadMesh(slot: PadSlot, shape: PadShape) {
         if (slot.meshKey == shape) return
         slot.meshKey = shape
-        swapEntityMesh(slot.padEntity, padMesh(shape), slot.padMat)
-    }
-
-    private fun padMesh(shape:PadShape):Mesh3D = when (shape) {
+        val mesh = when (shape) {
             PadShape.PIANO_BAR, PadShape.ROUNDED, PadShape.PILL -> meshBar
             PadShape.NEON_CYLINDER, PadShape.DRUM_DISC, PadShape.PLATE -> meshCyl
             PadShape.BOOMWHACKER, PadShape.TUBE -> meshTube
@@ -780,6 +782,8 @@ class FilamentStage(
             PadShape.HEXAGON, PadShape.ROCK -> meshHex
             PadShape.PETAL -> meshKey
         }
+        swapEntityMesh(slot.padEntity, mesh, slot.padMat)
+    }
 
     private fun placeMountingPair(slot: PadSlot, px: Float, py: Float, rotDeg: Float, spread: Float, rodLen: Float, twin: Boolean) {
         val rad = Math.toRadians(rotDeg.toDouble())
@@ -797,40 +801,62 @@ class FilamentStage(
         }
     }
 
-    private fun updateRails3D(first: Int, last: Int, bi: Int, accent: Int) {
+    private fun updateRails3D(first: Int, last: Int, bi: Int, accent: Int, scaleX: Float, scaleY: Float, wallBounce: Boolean, ballRadius: Float) {
         var segIdx = 0
         var pinIdx = 0
+        val railDropY = if (wallBounce) (ballRadius + 0.03f) else 0f
         for (i in first until last) {
             val motion = timeline.motionAfter(i)
             if (motion == Motion.BOUNCE) continue
-            // Sample the exact same trajectory as the marble. Twin rails sit behind/below
-            // its center in the tangent frame, not in front of the playable surface.
-            if(motion==Motion.LADDER)continue // ladder hops already have individual keys
-            val dt=timeline.beats[i+1]-timeline.beats[i]
-            val steps=8
-            val radius=.022f
-            val lateral=physicalBallRadius()*.57f
-            val drop=WallTrack3D.railDrop(physicalBallRadius(),lateral,radius)
-            for(s in 0 until steps){
-                if(segIdx+1>=RAIL_SEG_POOL)break
-                val u0=.12+.76*s/steps;val u1=.12+.76*(s+1)/steps
-                timeline.ballAt(timeline.beats[i]+dt*u0,samplePos)
-                val x0=wallX(samplePos.x);val y0=wallY(samplePos.y)
-                timeline.ballAt(timeline.beats[i]+dt*u1,samplePos)
-                val x1=wallX(samplePos.x);val y1=wallY(samplePos.y)
-                val nx=WallTrack3D.railNormalX(x1-x0,y1-y0)
-                val ny=WallTrack3D.railNormalY(x1-x0,y1-y0)
-                val z=WallTrack3D.DEPTH
-                // Chute is a twin curved guide until true hollow-tube collision is implemented.
-                for(side in -1..1 step 2){
-                    placeTubeSegment(segIdx++,x0-nx*drop,y0-ny*drop,z+side*lateral,
-                        x1-nx*drop,y1-ny*drop,z+side*lateral,radius,motion==Motion.CHUTE)
+            val a = timeline.pads[i]
+            val b = timeline.pads[i + 1]
+            val ax = (a.x * scaleX).toFloat(); val ay = (-a.y * scaleY).toFloat() - railDropY
+            val bx = (b.x * scaleX).toFloat(); val by = (-b.y * scaleY).toFloat() - railDropY
+            val dx = bx - ax; val dy = by - ay
+            val dist = hypot(dx, dy).coerceAtLeast(0.01f)
+            val nx = -dy / dist; val ny = dx / dist
+            val bend = if (motion == Motion.LADDER) 0f else (timeline.railBend(i) * WORLD_SCALE).toFloat()
+
+            val steps = 6
+            for (s in 0 until steps) {
+                val u0 = s.toFloat() / steps; val u1 = (s + 1f) / steps
+                val x0 = ax + dx * u0 + nx * 4f * bend * u0 * (1f - u0)
+                val y0 = ay + dy * u0 + ny * 4f * bend * u0 * (1f - u0)
+                val x1 = ax + dx * u1 + nx * 4f * bend * u1 * (1f - u1)
+                val y1 = ay + dy * u1 + ny * 4f * bend * u1 * (1f - u1)
+
+                if (motion == Motion.CHUTE) {
+                    if (segIdx < RAIL_SEG_POOL) {
+                        placeTubeSegment(segIdx++, x0, y0, Z_PAD_FRONT + 0.14f, x1, y1, Z_PAD_FRONT + 0.14f, 0.28f, isPipe = true)
+                    }
+                } else {
+                    val railOffset = if (motion == Motion.LADDER) 0.22f else 0.105f
+                    val radius = if (motion == Motion.LADDER) 0.032f else 0.020f
+                    if (segIdx + 1 < RAIL_SEG_POOL) {
+                        if (wallBounce) {
+                            placeTubeSegment(segIdx++, x0, y0, Z_PAD_FRONT + railOffset, x1, y1, Z_PAD_FRONT + railOffset, radius, isPipe = false)
+                            placeTubeSegment(segIdx++, x0, y0, Z_PAD_FRONT - railOffset, x1, y1, Z_PAD_FRONT - railOffset, radius, isPipe = false)
+                        } else {
+                            placeTubeSegment(segIdx++, x0 + nx * railOffset, y0 + ny * railOffset, Z_PAD_FRONT, x1 + nx * railOffset, y1 + ny * railOffset, Z_PAD_FRONT, radius, isPipe = false)
+                            placeTubeSegment(segIdx++, x0 - nx * railOffset, y0 - ny * railOffset, Z_PAD_FRONT, x1 - nx * railOffset, y1 - ny * railOffset, Z_PAD_FRONT, radius, isPipe = false)
+                        }
+                    }
                 }
-                if(s%3==1 && pinIdx<RAIL_PIN_POOL){
-                    val pe=railPinEntities[pinIdx]
-                    setTransform(pe,x0-nx*drop,y0-ny*drop,z*.5f,0f,0f,0f,.022f,.022f,z)
-                    if(!railPinInScene[pinIdx]){scene.addEntity(pe);railPinInScene[pinIdx]=true}
+                // Wall mounting pins extending cleanly back into the wall at Z=0!
+                if (s % 2 == 1 && pinIdx < RAIL_PIN_POOL) {
+                    val pe = railPinEntities[pinIdx]
+                    setTransform(pe, x0, y0, Z_PAD_FRONT * 0.5f, 0f, 0f, 0f, 0.024f, 0.024f, Z_PAD_FRONT)
+                    if (!railPinInScene[pinIdx]) { scene.addEntity(pe); railPinInScene[pinIdx] = true }
                     pinIdx++
+                }
+            }
+            // Stepped ladder rungs!
+            if (motion == Motion.LADDER) {
+                for (r in 1..5) {
+                    if (segIdx >= RAIL_SEG_POOL) break
+                    val u = r / 6f
+                    val rx = ax + dx * u; val ry = ay + dy * u
+                    placeTubeSegment(segIdx++, rx - nx * 0.25f, ry - ny * 0.25f, Z_PAD_FRONT, rx + nx * 0.25f, ry + ny * 0.25f, Z_PAD_FRONT, 0.045f, isPipe = false)
                 }
             }
         }
@@ -889,7 +915,6 @@ class FilamentStage(
             if (Math.floorMod(i * 73 + j * 41, 6) != 0) continue
             val px = i * cell + cell * 0.5f
             val py = j * cell + cell * 0.5f
-            if(timeline.pads.any { abs(wallX(it.x)-px)<1.40f && abs(wallY(it.y)-py)<1.25f })continue
             val slot = propSlots[idx++]
             val col = palette[Math.floorMod(i * 3 + j * 5, palette.size)]
 
@@ -921,23 +946,18 @@ class FilamentStage(
         }
     }
 
-    private fun updateTrailAndParticles3D(t: Double, bi: Int, started: Boolean, accent: Int, ballX: Float, ballY: Float, ballZ: Float) {
-        // Only show fiery/neon additive trail behind the ball (never overlapping its front face!)
+    private fun updateTrailAndParticles3D(t: Double, bi: Int, started: Boolean, accent: Int, wallBounce: Boolean, scaleX: Float, scaleY: Float) {
         val showTrail = started && trailLength > 4 && theme.trail.additive &&
             theme.ball.material in listOf(BallMaterial.FLAME, BallMaterial.LAVA, BallMaterial.MOLTEN, BallMaterial.NEON)
         val count = if (showTrail) min(TRAIL_POOL, trailLength / 2) else 0
         for (k in 0 until TRAIL_POOL) {
             if (k < count) {
-                val sampleTime=t-(k+2)*.016
-                WallFlight3D.at(timeline,sampleTime,samplePos)
+                timeline.ballAt((t - (k + 2) * 0.016).coerceAtLeast(0.0), samplePos)
                 val f = 1f - k.toFloat() / count
-                marblePose(sampleTime,samplePos,worldSample)
-                val sx=worldSample.x.toFloat();val sy=worldSample.y.toFloat();val sz=worldSample.z.toFloat()
-                // Do not draw an emissive bead on top of the marble.
-                if (sqrt((sx-ballX)*(sx-ballX)+(sy-ballY)*(sy-ballY)+(sz-ballZ)*(sz-ballZ)) < physicalBallRadius() + .12f) {
-                    if (trailInScene[k]) { scene.removeEntity(trailEntities[k]); trailInScene[k] = false }
-                    continue
-                }
+                val lift = (samplePos.z * scaleY * 0.88f).toFloat()
+                val sx = (samplePos.x * scaleX).toFloat()
+                val sy = (-samplePos.y * scaleY).toFloat() + if (wallBounce) lift else 0f
+                val sz = if (wallBounce) (Z_PAD_FRONT - 0.06f) else (Z_PAD_FRONT * 0.78f + lift + 0.06f)
                 val r = (0.13f * f * f).coerceAtLeast(0.015f)
                 val col = theme.trail.colors.getOrElse((k * theme.trail.colors.size) / count) { accent }
                 setTransform(trailEntities[k], sx, sy, sz, 0f, 0f, 0f, r, r, r)
@@ -961,8 +981,8 @@ class FilamentStage(
             val life = theme.particle.lifetime
             if (age in 0.0..life) {
                 val pad = timeline.pads[bi]
-                val px=wallX(pad.x)
-                val py=wallY(pad.y)-physicalBallRadius()
+                val px = (pad.x * scaleX).toFloat()
+                val py = (-pad.y * scaleY).toFloat()
                 val burst = min(PARTICLE_POOL, theme.particle.count * 2)
                 val fade = (1.0 - age / life).toFloat().coerceIn(0f, 1f)
                 for (k in 0 until burst) {
@@ -971,8 +991,8 @@ class FilamentStage(
                     val spd = (0.9 + hash01(seed + 1) * 1.9).toFloat()
                     val vz = (1.2 + hash01(seed + 2) * 2.0).toFloat()
                     val x = px + (cos(ang) * spd * age).toFloat()
-                    val y = py + (sin(ang)*spd*age+vz*age-2.6*age*age).toFloat()
-                    val z = WallTrack3D.DEPTH + (vz*.18f*age).toFloat()
+                    val y = py + (sin(ang) * spd * age).toFloat()
+                    val z = Z_PAD_FRONT + max(0.05f, (vz * age - 2.6 * age * age).toFloat())
                     val r = (0.048f * fade).coerceAtLeast(0.008f)
                     val col = theme.particle.colors[k % theme.particle.colors.size]
                     setTransform(particleEntities[pIdx], x, y, z, 0f, 0f, 0f, r, r, r)
