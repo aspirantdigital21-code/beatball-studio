@@ -18,7 +18,10 @@ class PathLayoutTest {
             }
             if(mode!=PathStyle.CLASSIC) {
                 for(i in 1 until a.pads.size) for(j in 0 until i) {
-                    assertTrue(hypot(a.pads[i].x-a.pads[j].x,a.pads[i].y-a.pads[j].y)>=107.999)
+                    val dx=a.pads[i].x-a.pads[j].x
+                    val dy=a.pads[i].y-a.pads[j].y
+                    assertTrue(hypot(dx,dy)>=107.999)
+                    assertTrue(mode.name+" projected spacing "+i+"/"+j,hypot(dx,.6*dy)>=if(i==j+1)89.999 else 115.999)
                 }
                 for(i in 2 until a.pads.size) {
                     val p=a.pads[i-2];val q=a.pads[i-1];val r=a.pads[i]

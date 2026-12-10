@@ -11,7 +11,7 @@ class BallRenderer(private val style: BallStyle = ThemeRegistry.default.ball) {
     private val matrix=Matrix()
     private val path=Path()
     private val sphere=RadialGradient(-.35f,-.44f,1.42f,style.colors,null,Shader.TileMode.CLAMP)
-    private val shine=RadialGradient(-.36f,-.48f,.62f,intArrayOf(0xeeffffff.toInt(),0x00ffffff),null,Shader.TileMode.CLAMP)
+    private val shine=RadialGradient(-.42f,-.53f,.43f,intArrayOf(0xeeffffff.toInt(),0x00ffffff),null,Shader.TileMode.CLAMP)
     private val rim=LinearGradient(-1f,-1f,1f,1f,intArrayOf(0xbbffffff.toInt(),0x11ffffff,style.glow,0x66ffffff),null,Shader.TileMode.CLAMP)
     private val halo=RadialGradient(0f,0f,1f,intArrayOf(style.glow,style.glow and 0xffffff),null,Shader.TileMode.CLAMP)
     private val shadow=RadialGradient(0f,0f,1f,intArrayOf(0xaa000000.toInt(),0x50000000,0),floatArrayOf(0f,.42f,1f),Shader.TileMode.CLAMP)
@@ -41,23 +41,26 @@ class BallRenderer(private val style: BallStyle = ThemeRegistry.default.ball) {
         if(pulse>.02 || style.material==BallMaterial.FLAME || style.material==BallMaterial.NEON) {
             val g=style.glowRadius
             matrix.setScale(g,g);halo.setLocalMatrix(matrix);p.shader=halo;p.xfermode=add
-            p.alpha=(25+85*pulse).toInt();c.drawCircle(0f,0f,g,p);p.xfermode=null;p.shader=null
+            p.alpha=(12+48*pulse).toInt();c.drawCircle(0f,0f,g,p);p.xfermode=null;p.shader=null
         }
         p.color=Color.WHITE;p.shader=sphere
         if(style.material==BallMaterial.GLASS)p.alpha=135
         if(style.material==BallMaterial.NEON){p.style=Paint.Style.STROKE;p.strokeWidth=.16f}
         shape(c);p.shader=null;p.style=Paint.Style.FILL
         if(style.material==BallMaterial.FLAME && style.shape==BallShape.CIRCLE) {
-            val sway=(sin(t*11)*.13).toFloat()
-            p.color=0xccfff6ba.toInt()
-            path.reset();path.moveTo(0f,.63f);path.cubicTo(-.74f,.38f,-.48f,-.16f,sway,-.73f);path.cubicTo(.16f,-.03f,.76f,.29f,0f,.63f);path.close()
-            c.drawPath(path,p)
+            // A curved translucent ember vein rather than a flat white icon.
+            val sway=(sin(t*9)*.13).toFloat()
+            c.save();c.rotate((t*95%360).toFloat())
+            p.style=Paint.Style.STROKE;p.strokeCap=Paint.Cap.ROUND;p.strokeWidth=.13f;p.color=0xbaffbf48.toInt()
+            path.reset();path.moveTo(-.70f,.36f);path.cubicTo(-.25f,.70f,.28f,-.60f,.72f,-.21f+sway)
+            c.drawPath(path,p);p.strokeWidth=.055f;p.color=0xbafff2b0.toInt();c.drawPath(path,p)
+            c.restore();p.style=Paint.Style.FILL
         }
         p.color=Color.WHITE;p.shader=rim;p.style=Paint.Style.STROKE;p.strokeWidth=.045f;shape(c)
         p.style=Paint.Style.FILL;p.shader=shine;p.alpha=if(style.material==BallMaterial.GLASS)230 else 180
         if(style.material!=BallMaterial.NEON)shape(c)
-        p.shader=null;p.color=0xaaffffff.toInt()
-        if(style.shape==BallShape.CIRCLE)c.drawOval(-.63f,-.68f,-.26f,-.45f,p)
+        p.shader=null;p.color=0x9affffff.toInt()
+        if(style.shape==BallShape.CIRCLE)c.drawOval(-.52f,-.65f,-.32f,-.49f,p)
         c.restore()
     }
 }

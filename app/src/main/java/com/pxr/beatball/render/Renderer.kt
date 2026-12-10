@@ -16,6 +16,7 @@ class Renderer {
     private var particles=ParticleSystem(theme.particle);private var sphere=BallRenderer(theme.ball)
     private val p=Paint(Paint.ANTI_ALIAS_FLAG)
     private val drawOrder=IntArray(30)
+    private val opacity=FloatArray(30)
     var zoom=1f
     var trailLength=46
     private var vignette:RadialGradient?=null
@@ -36,20 +37,26 @@ class Renderer {
         val s=(w/340.0*zoom*(1+theme.camera.zoomPunch*pulse)).toFloat()
         val shake=if(started)sin(t*137)*theme.camera.shake*pulse else 0.0
         val ox=(w/2-center.x*s+shake).toFloat();val oy=(h*.49-center.y*s*.6).toFloat()
-        val hw=(w/2+h*.10)/s+170;val hh=(h/2+w*.10)/(s*.6)+170
+        val tile=TilesBackground.SIZE
+        val hw=(w/2+h*.10)/s+tile;val hh=(h/2+w*.10)/(s*.6)+tile
         c.save();c.rotate(center.z.toFloat(),w/2f,h*.49f)
         c.save();c.translate(ox,oy);c.scale(s,s*.6f)
-        background.draw(c,floor((center.x-hw)/170).toInt(),ceil((center.x+hw)/170).toInt(),floor((center.y-hh)/170).toInt(),ceil((center.y+hh)/170).toInt())
-        val first=max(0,max(bi,0)-9);val last=min(timeline.beats.lastIndex,first+29)
+        background.draw(c,floor((center.x-hw)/tile).toInt(),ceil((center.x+hw)/tile).toInt(),floor((center.y-hh)/tile).toInt(),ceil((center.y+hh)/tile).toInt())
+        val phase=if(bi>=0&&bi<timeline.beats.lastIndex)((t-timeline.beats[bi])/(timeline.beats[bi+1]-timeline.beats[bi])).coerceIn(0.0,1.0) else 0.0
+        val cursor=max(0,bi)+phase
+        val first=max(0,max(bi,0)-3);val last=min(timeline.beats.lastIndex,max(bi,0)+8)
         var n=0
         for(i in first..last){
             val pad=timeline.pads[i]
             if(abs(pad.x-center.x)>hw+80||abs(pad.y-center.y)>hh+80)continue
+            val rel=i-cursor
+            val fade=min(((rel+3)/1.6).coerceIn(0.0,1.0),((8-rel)/2.4).coerceIn(0.0,1.0)).toFloat()
+            if(fade<=.01f)continue
             var j=n
-            while(j>0&&timeline.pads[drawOrder[j-1]].y>pad.y){drawOrder[j]=drawOrder[j-1];j--}
-            drawOrder[j]=i;n++
+            while(j>0&&timeline.pads[drawOrder[j-1]].y>pad.y){drawOrder[j]=drawOrder[j-1];opacity[j]=opacity[j-1];j--}
+            drawOrder[j]=i;opacity[j]=fade;n++
         }
-        for(j in 0 until n){val i=drawOrder[j];pads.draw(c,timeline.pads[i],t-timeline.beats[i],timeline.impactAt(i))}
+        for(j in 0 until n){val i=drawOrder[j];pads.draw(c,timeline.pads[i],t-timeline.beats[i],timeline.impactAt(i),opacity[j])}
         c.restore()
         sphere.shadow(c,ball,s,ox,oy)
         if(started){trail.draw(c,timeline,t,ball,s,ox,oy,trailLength);if(bi>=0)particles.draw(c,timeline,t,bi,s,ox,oy)}

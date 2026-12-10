@@ -4,10 +4,13 @@ import kotlin.math.*
 
 enum class PathStyle { CLASSIC, AUTO, ZIGZAG, CIRCULAR, SPIRAL, WAVE, FREE_FLOW }
 
-/** Layout changes positions only, never the detected beat timestamps. */
+/** Work in world and projected ground coordinates; camera roll preserves projected distances. */
 internal object PathLayout {
     private const val TURN = 1.2
-    private const val CLEARANCE = 108.0
+    private const val WORLD_GAP = 108.0
+    private const val NEAR_GAP = 90.0
+    private const val OTHER_GAP = 116.0
+    private const val TILT = .6
 
     fun build(beats: DoubleArray, mode: PathStyle, initialSeed: Long): Array<Timeline.Pad> {
         var seed = initialSeed and 0xffffffffL
@@ -17,40 +20,74 @@ internal object PathLayout {
         }
         val pads = ArrayList<Timeline.Pad>(beats.size)
         var x = 0.0; var y = 0.0; var angle = -PI / 2
-        val style = if (mode == PathStyle.AUTO) PathStyle.FREE_FLOW else mode
+        val phase = (initialSeed - 12345L).toDouble() * .37
         for (i in beats.indices) {
-            pads.add(Timeline.Pad(x, y, (random() - .5) * 1.2, (random() * 50).toInt()))
-            if (i == beats.lastIndex) break
-            val dt = beats[i + 1] - beats[i]
-            val distance = (dt * 300).coerceIn(110.0, 380.0)
-            val noise = (random() - .5) * 2.4
-            if (style == PathStyle.CLASSIC) {
-                angle = (angle + noise).coerceIn(-PI / 2 - 1.1, -PI / 2 + 1.1)
-                x += cos(angle) * distance; y += sin(angle) * distance
+            val rotation = (random() - .5) * 1.2
+            val color = (random() * 50).toInt()
+            if (i == beats.lastIndex) {
+                pads.add(Timeline.Pad(x,y,if(mode==PathStyle.CLASSIC)rotation else angle+PI/2,color))
+                break
+            }
+            val distance = ((beats[i+1]-beats[i])*300).coerceIn(110.0,380.0)
+            val noise = (random()-.5)*2.4
+            if(mode==PathStyle.CLASSIC) {
+                pads.add(Timeline.Pad(x,y,rotation,color))
+                angle=(angle+noise).coerceIn(-PI/2-1.1,-PI/2+1.1)
+                x+=cos(angle)*distance;y+=sin(angle)*distance
                 continue
             }
-            val desired = when (style) {
-                PathStyle.ZIGZAG -> -PI / 2 + if (i % 2 == 0) .60 else -.60
-                PathStyle.CIRCULAR -> angle + .42
-                PathStyle.SPIRAL -> angle + (.58 / (1 + i * .018))
-                PathStyle.WAVE -> -PI / 2 + 1.1 * sin(i * .42)
-                else -> angle + noise * .55 + sin(i * .19) * .42
+            val desired = when(mode) {
+                PathStyle.ZIGZAG -> -PI/2 + if(i%2==0) .47 else -.47
+                PathStyle.WAVE -> -PI/2 + .56*sin(i*.38+phase)
+                PathStyle.CIRCULAR -> angle + if((i/13)%2==0) .28 else -.28
+                PathStyle.SPIRAL -> angle + .40/(1+i*.017)
+                PathStyle.FREE_FLOW -> angle + .22 + .30*sin(i*.21+phase) + noise*.14
+                else -> angle + .17 + .32*sin(i*.19+phase) + noise*.12
             }
-            val turn = atan2(sin(desired - angle), cos(desired - angle)).coerceIn(-TURN, TURN)
-            // Explore nearby headings first; increase the radius only if the path is boxed in.
-            var radius = distance
-            var placed = false
-            while (!placed) {
-                for (j in 0..12) {
-                    val deviation = if (j == 0) 0.0 else ((j + 1) / 2) * .20 * if (j % 2 == 1) 1 else -1
-                    val heading = angle + (turn + deviation).coerceIn(-TURN, TURN)
-                    val nx = x + cos(heading) * radius; val ny = y + sin(heading) * radius
-                    if (pads.any { (it.x - nx).pow(2) + (it.y - ny).pow(2) < CLEARANCE * CLEARANCE }) continue
-                    x = nx; y = ny; angle = heading; placed = true; break
+            val turn=atan2(sin(desired-angle),cos(desired-angle)).coerceIn(-TURN,TURN)
+            var bestScore=Double.POSITIVE_INFINITY
+            var bestX=x;var bestY=y;var bestAngle=angle
+            // At the first valid radius, explore nearby headings to keep the composition legible.
+            var extra=0.0
+            while(!bestScore.isFinite()) {
+                for(j in 0..12) {
+                    val delta=if(j==0)0.0 else ((j+1)/2)*.17*(if(j%2==1)1 else -1)
+                    val heading=angle+(turn+delta).coerceIn(-TURN,TURN)
+                    val ux=cos(heading);val uy=sin(heading)
+                    val radius=max(distance,NEAR_GAP/hypot(ux,TILT*uy))+extra
+                    val nx=x+ux*radius;val ny=y+uy*radius
+                    if(!clear(pads,nx,ny,x,y))continue
+                    val error=abs(atan2(sin(heading-desired),cos(heading-desired)))
+                    val score=radius+error*58+crossPenalty(pads,x,y,nx,ny)
+                    if(score<bestScore){bestScore=score;bestX=nx;bestY=ny;bestAngle=heading}
                 }
-                if (!placed) radius += 36.0
+                extra+=24
             }
+            pads.add(Timeline.Pad(x,y,bestAngle+PI/2,color))
+            x=bestX;y=bestY;angle=bestAngle
         }
         return pads.toTypedArray()
+    }
+
+    private fun clear(pads:List<Timeline.Pad>,nx:Double,ny:Double,x:Double,y:Double):Boolean {
+        if(hypot(nx-x,ny-y)<WORLD_GAP-.00001 || hypot(nx-x,(ny-y)*TILT)<NEAR_GAP-.00001)return false
+        for(p in pads){
+            val dx=p.x-nx;val dy=p.y-ny
+            if(dx*dx+dy*dy<WORLD_GAP*WORLD_GAP || dx*dx+dy*dy*TILT*TILT<OTHER_GAP*OTHER_GAP)return false
+        }
+        return true
+    }
+
+    /** Penalize a trajectory passing across recent nonconsecutive keys; clearance remains hard. */
+    private fun crossPenalty(pads:List<Timeline.Pad>,x:Double,y:Double,nx:Double,ny:Double):Double {
+        val dx=nx-x;val dy=(ny-y)*TILT;val denom=dx*dx+dy*dy
+        var cost=0.0
+        for(i in max(0,pads.size-12) until pads.size){
+            val p=pads[i];val px=p.x-x;val py=(p.y-y)*TILT
+            val u=((px*dx+py*dy)/denom).coerceIn(0.0,1.0)
+            val gap=hypot(px-u*dx,py-u*dy)
+            if(gap<76)cost+=(76-gap)*3
+        }
+        return cost
     }
 }
