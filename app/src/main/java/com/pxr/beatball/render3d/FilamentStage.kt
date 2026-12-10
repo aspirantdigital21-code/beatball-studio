@@ -420,31 +420,31 @@ class FilamentStage(
             xs[i] = x
             ys[i] = y
             if (i == n - 1) break
-            val dt = (tl.beats[i + 1] - tl.beats[i]).coerceIn(0.08, 1.35).toFloat()
-            var dy = -(0.74f + min(0.62f, dt * 0.88f))
+            val dt = (tl.beats[i + 1] - tl.beats[i]).coerceIn(0.10, 1.35).toFloat()
+            var dy = -(0.62f + min(0.46f, dt * 0.65f))
             val dx = when (tl.pathStyle) {
                 PathStyle.CASCADE, PathStyle.SWITCHBACK -> {
                     val s = if ((i / 3) % 2 == 0) 1f else -1f
-                    s * (0.78f + min(0.32f, dt * 0.40f))
+                    s * (0.72f + min(0.28f, dt * 0.34f))
                 }
                 PathStyle.ORBIT_DROP, PathStyle.WAVE, PathStyle.BRAID -> {
-                    val targetX = 1.38f * sin((i + 1) * 0.88f)
+                    val targetX = 1.22f * sin((i + 1) * 0.82f)
                     val delta = targetX - x
-                    if (abs(delta) < 0.58f) (if (delta >= 0f) 0.78f else -0.78f) else delta
+                    if (abs(delta) < 0.56f) (if (delta >= 0f) 0.72f else -0.72f) else delta
                 }
                 else -> {
-                    // Alternating crisp left-right zigzag across screen width
-                    val mag = 1.02f + min(0.46f, dt * 0.52f)
+                    // Graceful, balanced left-right zigzag
+                    val mag = 0.92f + min(0.36f, dt * 0.42f)
                     val targetX = side * mag
                     side = -side
                     targetX - x
                 }
             }
-            val nx = (x + dx).coerceIn(-1.52f, 1.52f)
+            val nx = (x + dx).coerceIn(-1.36f, 1.36f)
             val realDx = nx - x
-            // Guarantee minimum 3D separation >= 1.32 units so 0.78-unit tubes/bars NEVER touch or fuse!
-            if (hypot(realDx, dy) < 1.32f) {
-                dy = -sqrt((1.32f * 1.32f - realDx * realDx).coerceAtLeast(0.52f))
+            // Guarantee minimum 3D separation >= 1.24 units (tubes are 0.78 -> generous 0.46 clearance, medium scroll pace!)
+            if (hypot(realDx, dy) < 1.24f) {
+                dy = -sqrt((1.24f * 1.24f - realDx * realDx).coerceAtLeast(0.44f))
             }
             x = nx
             y += dy
@@ -458,6 +458,44 @@ class FilamentStage(
         wallPadsX = xs
         wallPadsY = ys
         wallTilts = tilts
+    }
+
+    /** Evaluates raw piecewise-linear wall path position at any time st (used by smooth camera filter). */
+    private fun evalWallPathAt(st: Double, out: FloatArray) {
+        val n = wallPadsX.size
+        if (n == 0) { out[0] = 0f; out[1] = 0f; return }
+        if (st <= timeline.beats[0]) { out[0] = wallPadsX[0]; out[1] = wallPadsY[0]; return }
+        if (st >= timeline.beats[n - 1]) { out[0] = wallPadsX[n - 1]; out[1] = wallPadsY[n - 1]; return }
+        val idx = timeline.beatIndex(st).coerceIn(0, n - 2)
+        val dt = (timeline.beats[idx + 1] - timeline.beats[idx]).coerceAtLeast(0.02)
+        val u = ((st - timeline.beats[idx]) / dt).coerceIn(0.0, 1.0).toFloat()
+        out[0] = wallPadsX[idx] + (wallPadsX[idx + 1] - wallPadsX[idx]) * u
+        out[1] = wallPadsY[idx] + (wallPadsY[idx + 1] - wallPadsY[idx]) * u
+    }
+
+    private val camSample = FloatArray(2)
+
+    /** 11-tap raised-cosine (Hann) dolly filter over [t - 0.55s, t + 0.75s]: zero jitter, zero stop-start lurch! */
+    private fun smoothWallCameraAt(t: Double, out: FloatArray) {
+        var sx = 0f; var sy = 0f; var wSum = 0f
+        val t0 = t - 0.55
+        val span = 1.30
+        val taps = 10
+        for (k in 1 until taps) {
+            val f = k.toDouble() / taps
+            val w = (0.5 - 0.5 * cos(2.0 * PI * f)).toFloat()
+            evalWallPathAt(t0 + span * f, camSample)
+            sx += camSample[0] * w
+            sy += camSample[1] * w
+            wSum += w
+        }
+        if (wSum > 1e-4f) {
+            // Very gentle horizontal breathing (14%) + silky-smooth vertical cinema dolly!
+            out[0] = (sx / wSum) * 0.14f
+            out[1] = (sy / wSum) - 0.35f
+        } else {
+            out[0] = 0f; out[1] = 0f
+        }
     }
 
     fun setBackground(id: BackgroundId?) { backgroundOverride = id }
@@ -612,28 +650,29 @@ class FilamentStage(
             bz = Z_PAD_FRONT * 0.78f + bounceLift
         }
 
-        // Rock-steady studio camera: in wall mode keep X gently centered near 0 so full left-right zigzag stays framed,
-        // and track Y smoothly slightly below the ball so the upcoming 5-7 stands are ALWAYS visible!
+        // Buttery-smooth C2 Hann-filtered dolly camera: zero horizontal zigzag jerk, zero vertical stop-start lurch!
         val cx: Float
         val cy: Float
         if (wallBounce && wallPadsX.size == timeline.beats.size) {
-            cx = bx * 0.28f
-            cy = baseBallY - 0.55f
+            smoothWallCameraAt(t, camSample)
+            cx = camSample[0]
+            cy = camSample[1]
         } else {
-            val rawCx = (camPos.x * scaleX).toFloat()
-            val rawCy = (camPos.y * scaleY * ySign).toFloat()
-            cx = rawCx * 0.65f + bx * 0.35f
-            cy = rawCy * 0.65f + baseBallY * 0.35f
+            cx = (camPos.x * scaleX).toFloat()
+            cy = (camPos.y * scaleY * ySign).toFloat()
         }
 
         val camStyle = shot.camera ?: theme.camera
         val framing = if (shot == ShotMode.THEME) plannedScene?.framing?.scale ?: 1f else shot.scale
-        val dist = (11.4f / (zoom * framing * (1f + (camStyle.zoomPunch * 0.45 * pulse).toFloat()))).coerceIn(6.2f, 22f)
-        val shake = if (started) (sin(t * 95.0) * camStyle.shake * pulse * 0.005).toFloat() else 0f
+        // Respect Smooth mode & Dynamic shot: rock-steady tripod/dolly by default (zero dizzy shake or zoom-punch!)
+        val allowMotionFx = !smoothPlayback && shot == ShotMode.DYNAMIC
+        val zoomPulse = if (allowMotionFx) (camStyle.zoomPunch * 0.22 * pulse).toFloat() else 0f
+        val shake = if (started && allowMotionFx) (sin(t * 70.0) * camStyle.shake * pulse * 0.0025).toFloat() else 0f
+        val dist = (11.6f / (zoom * framing * (1f + zoomPulse))).coerceIn(6.4f, 22f)
 
-        // Balanced 3/4 cinematic studio angle: clear wall-mounted depth & visible mounting flanges without dizzy panning
-        val eyeX = cx + shake + if (isCeramicFloor) 0.65f else -2.35f
-        val eyeY = cy + if (isCeramicFloor) -4.4f else -0.65f
+        // Elegant 3/4 studio dolly angle: clear 3D wall depth & brackets without any camera wobble
+        val eyeX = cx + shake + if (isCeramicFloor) 0.65f else -2.25f
+        val eyeY = cy + if (isCeramicFloor) -4.4f else -0.55f
         val eyeZ = dist * if (isCeramicFloor) 1.0f else 0.96f
         camera.lookAt(
             eyeX.toDouble(), eyeY.toDouble(), eyeZ.toDouble(),
@@ -641,12 +680,6 @@ class FilamentStage(
             0.0, 1.0, 0.0
         )
 
-        // Update Studio Wall / Floor Plane (snapped to tile pitch so ceramic grout lines stay rock-steady!)
-        val tilePitch = 72.0f / 48.0f // 1.50 world units per ceramic tile -> crisp 4x7 grid visible on screen
-        val gridSnap = tilePitch * 2.0f
-        val wallX = floor(cx / gridSnap) * gridSnap
-        val wallY = floor(cy / gridSnap) * gridSnap
-        setTransform(wallEntity, wallX, wallY, 0f, 0f, 0f, 0f, 1f, 1f, 1f)
         val wallMode = when (activeBg) {
             BackgroundId.PURPLE_TILES, BackgroundId.TILES -> 1f
             BackgroundId.CONCRETE_GRID -> 2f
@@ -669,6 +702,11 @@ class FilamentStage(
             BackgroundId.PURPLE_TILES, BackgroundId.TILES, BackgroundId.NEON_GRID -> 48f
             else -> 24f
         }
+        // Snap wall plane by EXACT 2-tile UV period of the active patternScale so the background NEVER jumps or flickers!
+        val gridSnap = 2.0f * (72.0f / patScale)
+        val wallX = floor(cx / gridSnap) * gridSnap
+        val wallY = floor(cy / gridSnap) * gridSnap
+        setTransform(wallEntity, wallX, wallY, 0f, 0f, 0f, 0f, 1f, 1f, 1f)
         wallMat.setLit(
             tileA, tileB, groutColor,
             metallic = 0.02f, roughness = wallRough, clearCoat = wallClearCoat, reflectance = 0.38f,

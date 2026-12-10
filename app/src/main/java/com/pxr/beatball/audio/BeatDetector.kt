@@ -10,7 +10,7 @@ object BeatDetector {
     private const val HALF_WINDOW = 43
     enum class HitMode(val gap: Double, val thresholdScale: Double) {
         BALANCED(.20, 1.0),
-        MELODY(.095, .56),
+        MELODY(.145, .68),
         ACCENTS(.32, 1.25)
     }
 
