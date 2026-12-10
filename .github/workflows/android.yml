@@ -32,8 +32,11 @@ jobs:
           test -x "$signer"
           "$signer" verify --verbose --print-certs app-debug.apk | tee signing.txt
           expected=$(keytool -exportcert -keystore "$GITHUB_WORKSPACE/debug.keystore" -storepass android -alias androiddebugkey | sha256sum | cut -d' ' -f1)
-          actual=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' signing.txt)
-          test -n "$actual" && test "$expected" = "$actual"
+          actual=$(sed -nE 's/^(Signer #[0-9]+|V[0-9]+(\.[0-9]+)? Signer( #[0-9]+)?):? certificate SHA-256 digest: ([[:xdigit:]]{64})[[:space:]]*$/\4/p' signing.txt | tr '[:upper:]' '[:lower:]' | sort -u)
+          if [[ "$expected" != "f29e31b9bff38e542dea9e47f963bac4efd2336e6a8c52080b266c121d65f143" || "$actual" != "$expected" ]]; then
+            echo "::error::APK signer fingerprint mismatch: expected $expected, actual $actual"
+            exit 1
+          fi
           sha256sum app-debug.apk > SHA256SUMS
           printf 'Build: %s\nRun: %s\nCommit: %s\nSigner SHA-256: %s\n' "$GITHUB_RUN_NUMBER" "$GITHUB_RUN_ID" "$GITHUB_SHA" "$actual" > build-info.txt
           cat build-info.txt >> "$GITHUB_STEP_SUMMARY"
