@@ -350,7 +350,7 @@ class MainActivity : AppCompatActivity() {
             settings.backgroundId = "AUTO"
             settings.path = path
             beatView.setShot(ShotMode.THEME)
-            beatView.setBackground(null)
+            beatView.setBackground(null as BackgroundId?)
             cameraChoice.setSelection(ShotMode.THEME.ordinal)
             backgroundChoice.setSelection(0)
             pathChoice.setSelection(path.ordinal)
