@@ -229,4 +229,104 @@ object StudioThemes {
         ),
         camera = CameraStyle.CINEMATIC
     )
+
+    /** Premium Template: Warm Acoustic Walnut Wood Slats studio wall, brass/gold piano bars, crystal glass marble. */
+    val acousticWalnut = Theme(
+        id = "acoustic_walnut", nameRes = R.string.theme_acoustic_walnut, icon = "▤",
+        accent = 0xfff5c06b.toInt(), background = BackgroundId.WOOD_SLATS,
+        sky = 0xff3b2a1e.toInt(), tileA = 0xff8c6240.toInt(), tileB = 0xff5e3f27.toInt(),
+        ball = BallStyle(
+            BallMaterial.GLASS, BallShape.CIRCLE,
+            intArrayOf(0xd4ffffff.toInt(), 0x55ffe0a8, 0x22c88e48, 0x88e8c892.toInt()),
+            0xffffd282.toInt(), glowRadius = 2.0f, radius = 18.5f, sizePulse = .03f
+        ),
+        pad = PadStyle(
+            PadShape.PIANO_BAR,
+            intArrayOf(0xffe5b869.toInt(), 0xffc7944a.toInt(), 0xfff4d69c.toInt(), 0xffd6a662.toInt()),
+            corner = 7f, thickness = 14f, edge = 0xffffe6b2.toInt(), squash = .16f
+        ),
+        trail = TrailStyle(intArrayOf(0x66ffffff, 0x44ffd282), length = 14, width = 5f, additive = false),
+        particle = ParticleStyle(ParticleKind.SPARKS, intArrayOf(0xffffe2a8.toInt(), 0xfff5b858.toInt(), 0xffffffff.toInt()), count = 10, lifetime = .44),
+        camera = CameraStyle.CINEMATIC
+    )
+
+    /** Premium Template: 3D Obsidian Honeycomb Wall with gold accents, glowing ember orb, mixed neon cylinders. */
+    val honeycombGold = Theme(
+        id = "honeycomb_gold", nameRes = R.string.theme_honeycomb_gold, icon = "⬡",
+        accent = 0xffffc842.toInt(), background = BackgroundId.HEX_HONEYCOMB,
+        sky = 0xff161820.toInt(), tileA = 0xff222632.toInt(), tileB = 0xff12141c.toInt(),
+        ball = BallStyle(
+            BallMaterial.EMBER_GLASS, BallShape.CIRCLE,
+            intArrayOf(0xffffefc2.toInt(), 0xffffa62b.toInt(), 0xffcc5a10.toInt(), 0xff4a1a05.toInt()),
+            0xffffc238.toInt(), glowRadius = 3.0f, radius = 18f, sizePulse = .04f
+        ),
+        pad = PadStyle(
+            PadShape.NEON_CYLINDER,
+            intArrayOf(0xffffc842.toInt(), 0xff3ee8ff.toInt(), 0xffff6e42.toInt(), 0xfff5f0e2.toInt()),
+            corner = 10f, thickness = 15f, edge = 0xffffdf82.toInt(), squash = .16f
+        ),
+        trail = TrailStyle(intArrayOf(0xfffff0ba.toInt(), 0xffffb838.toInt(), 0x66ff6c18), length = 22, width = 7f),
+        particle = ParticleStyle(ParticleKind.SPARKS, intArrayOf(0xffffd85c.toInt(), 0xffff8838.toInt(), 0xffffffff.toInt()), count = 12, lifetime = .46),
+        camera = CameraStyle.CINEMATIC
+    )
+
+    /** Premium Template: Minimalist ASMR Pastel Terrazzo Wall, opal pearl marble, mint/peach/lilac piano bars. */
+    val pastelTerrazzo = Theme(
+        id = "pastel_terrazzo", nameRes = R.string.theme_pastel_terrazzo, icon = "◌",
+        accent = 0xff6fd6b8.toInt(), background = BackgroundId.TERRAZZO,
+        sky = 0xfff3eee6.toInt(), tileA = 0xfff6f2ea.toInt(), tileB = 0xffd8c7b8.toInt(),
+        ball = BallStyle(
+            BallMaterial.PEARL, BallShape.CIRCLE,
+            intArrayOf(0xffffffff.toInt(), 0xffe4d8f5.toInt(), 0xffb8d8e8.toInt()),
+            0xff7ce8c8.toInt(), glowRadius = 2.0f, radius = 18.5f, sizePulse = .03f
+        ),
+        pad = PadStyle(
+            PadShape.PIANO_BAR,
+            intArrayOf(0xff7edcc0.toInt(), 0xffffb296.toInt(), 0xffc6aef2.toInt(), 0xffffdf8c.toInt()),
+            corner = 8f, thickness = 14f, edge = 0xffffffff.toInt(), squash = .15f
+        ),
+        trail = TrailStyle(intArrayOf(0x60ffffff, 0x407edcc0), length = 14, width = 5f, additive = false),
+        particle = ParticleStyle(ParticleKind.CIRCLES, intArrayOf(0xff7edcc0.toInt(), 0xffffb296.toInt(), 0xffc6aef2.toInt()), count = 8, lifetime = .44),
+        camera = CameraStyle.SOFT
+    )
+
+    /** Premium Template: Brushed Metallic Cyber Chevron Wall, glowing cyan swirl orb, magenta/cyan drum discs. */
+    val cyberChevron = Theme(
+        id = "cyber_chevron", nameRes = R.string.theme_cyber_chevron, icon = "❖",
+        accent = 0xff2ef2ff.toInt(), background = BackgroundId.CYBER_CHEVRON,
+        sky = 0xff141826.toInt(), tileA = 0xff22283c.toInt(), tileB = 0xff171c2c.toInt(),
+        ball = BallStyle(
+            BallMaterial.SWIRL, BallShape.CIRCLE,
+            intArrayOf(0xff1e2a42.toInt(), 0xff0d1220.toInt(), 0xff060810.toInt()),
+            0xff2ef2ff.toInt(), glowRadius = 3.2f, radius = 18f, sizePulse = .04f
+        ),
+        pad = PadStyle(
+            PadShape.DRUM_DISC,
+            intArrayOf(0xff2ef2ff.toInt(), 0xffff3ec8.toInt(), 0xff8a5cff.toInt(), 0xff4eff9c.toInt()),
+            corner = 10f, thickness = 14f, edge = 0xff8cf8ff.toInt(), squash = .16f
+        ),
+        trail = TrailStyle(intArrayOf(0xffffffff.toInt(), 0xff2ef2ff.toInt(), 0xffff3ec8.toInt()), length = 24, width = 7.5f),
+        particle = ParticleStyle(ParticleKind.SPARKS, intArrayOf(0xff2ef2ff.toInt(), 0xffff3ec8.toInt(), 0xffffffff.toInt()), count = 12, lifetime = .45),
+        camera = CameraStyle.CINEMATIC
+    )
+
+    /** Premium Template: Crystal Aqua Studio — shimmering aqua ruby-cut crystal gem, hollow sea-glass tubes. */
+    val crystalAqua = Theme(
+        id = "crystal_aqua", nameRes = R.string.theme_crystal_aqua, icon = "✦",
+        accent = 0xff42e8d4.toInt(), background = BackgroundId.MARBLE,
+        sky = 0xff142c36.toInt(), tileA = 0xff204958.toInt(), tileB = 0xff173744.toInt(),
+        ball = BallStyle(
+            BallMaterial.RUBY, BallShape.DIAMOND,
+            intArrayOf(0xffd2fff8.toInt(), 0xff38e8d4.toInt(), 0xff127888.toInt(), 0xff083844.toInt()),
+            0xff52fff0.toInt(), glowRadius = 2.8f, radius = 18f, sizePulse = .04f
+        ),
+        pad = PadStyle(
+            PadShape.BOOMWHACKER,
+            intArrayOf(0xff3ce8d4.toInt(), 0xff52b8ff.toInt(), 0xff88ffd8.toInt(), 0xff6a8eff.toInt()),
+            corner = 12f, thickness = 15f, edge = 0xffd2fff8.toInt(), squash = .16f
+        ),
+        trail = TrailStyle(intArrayOf(0x88d2fff8.toInt(), 0x553ce8d4), length = 18, width = 6f, additive = false),
+        particle = ParticleStyle(ParticleKind.STARS, intArrayOf(0xffffffff.toInt(), 0xff52fff0.toInt(), 0xff52b8ff.toInt()), count = 10, lifetime = .48),
+        camera = CameraStyle.CINEMATIC
+    )
 }

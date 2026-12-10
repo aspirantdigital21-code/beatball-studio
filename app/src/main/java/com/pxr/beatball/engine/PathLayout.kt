@@ -2,7 +2,7 @@ package com.pxr.beatball.engine
 
 import kotlin.math.*
 
-enum class PathStyle { CLASSIC, AUTO, ZIGZAG, CIRCULAR, SPIRAL, WAVE, FREE_FLOW, SWITCHBACK, BRAID, FALL_ZIGZAG, CASCADE, ORBIT_DROP }
+enum class PathStyle { CLASSIC, AUTO, ZIGZAG, CIRCULAR, SPIRAL, WAVE, FREE_FLOW, SWITCHBACK, BRAID, FALL_ZIGZAG, CASCADE, ORBIT_DROP, PENDULUM, DOUBLE_STEP, PINBALL_BOUNCE }
 
 /** Work in world and projected ground coordinates; camera roll preserves projected distances. */
 internal object PathLayout {
@@ -19,7 +19,7 @@ internal object PathLayout {
             return seed / 4294967296.0
         }
         val pads = ArrayList<Timeline.Pad>(beats.size)
-        var x = 0.0; var y = 0.0; var angle = if (mode in listOf(PathStyle.FALL_ZIGZAG, PathStyle.CASCADE, PathStyle.ORBIT_DROP)) PI / 2 else -PI / 2
+        var x = 0.0; var y = 0.0; var angle = if (mode in listOf(PathStyle.FALL_ZIGZAG, PathStyle.CASCADE, PathStyle.ORBIT_DROP, PathStyle.PENDULUM, PathStyle.DOUBLE_STEP, PathStyle.PINBALL_BOUNCE)) PI / 2 else -PI / 2
         val phase = (if (score == null) initialSeed - 12345L else initialSeed and 0xffff).toDouble() * .37
         for (i in beats.indices) {
             val rotation = (random() - .5) * 1.2
@@ -36,10 +36,16 @@ internal object PathLayout {
                 x+=cos(angle)*distance;y+=sin(angle)*distance
                 continue
             }
-            if (mode == PathStyle.FALL_ZIGZAG || mode == PathStyle.CASCADE || mode == PathStyle.ORBIT_DROP) {
+            if (mode in listOf(PathStyle.FALL_ZIGZAG, PathStyle.CASCADE, PathStyle.ORBIT_DROP, PathStyle.PENDULUM, PathStyle.DOUBLE_STEP, PathStyle.PINBALL_BOUNCE)) {
                 val heading = when (mode) {
                     PathStyle.CASCADE -> PI / 2 + if ((i / 3) % 2 == 0) 0.42 else -0.42
                     PathStyle.ORBIT_DROP -> PI / 2 + 0.52 * sin(i * 0.45)
+                    PathStyle.PENDULUM -> {
+                        val amp = 0.18 + 0.38 * abs(sin(i * 0.18))
+                        PI / 2 + if (i % 2 == 0) amp else -amp
+                    }
+                    PathStyle.DOUBLE_STEP -> PI / 2 + if ((i / 2) % 2 == 0) 0.46 else -0.46
+                    PathStyle.PINBALL_BOUNCE -> PI / 2 + if (i % 2 == 0) 0.56 else -0.56
                     else -> PI / 2 + if (i % 2 == 0) 0.50 else -0.50
                 }
                 val ux = cos(heading); val uy = sin(heading)

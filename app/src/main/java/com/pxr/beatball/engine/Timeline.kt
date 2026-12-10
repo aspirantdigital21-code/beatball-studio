@@ -17,8 +17,24 @@ class Timeline(input: DoubleArray, val pathStyle: PathStyle = PathStyle.CLASSIC,
     fun motionAfter(index: Int): Motion {
         val hits = score?.hits
         if (hits == null) {
-            if (pathStyle != PathStyle.CLASSIC && index in 0 until beats.lastIndex && beats[index + 1] - beats[index] > 1.15) {
-                return Motion.RAIL
+            if (pathStyle != PathStyle.CLASSIC && index in 0 until beats.lastIndex) {
+                val dt = beats[index + 1] - beats[index]
+                // Mix Chrome Sliders (RAIL), Frosted Glass Pipes (CHUTE) & Stepped Ladders (LADDER) on musical phrases!
+                if (dt > 0.72) {
+                    return when ((index / 6) % 3) {
+                        0 -> Motion.RAIL
+                        1 -> Motion.CHUTE
+                        else -> Motion.LADDER
+                    }
+                }
+                // Add rhythmic stepped ladders & short slides on every 8th phrase transition when there is breathing room
+                if (index > 2 && index % 8 == 7 && dt > 0.36) {
+                    return when (((index / 8) + (seed.toInt() and 3)) % 3) {
+                        0 -> Motion.LADDER
+                        1 -> Motion.RAIL
+                        else -> Motion.CHUTE
+                    }
+                }
             }
             return Motion.BOUNCE
         }

@@ -141,4 +141,16 @@
 <string name="bg_channel_desc">Shows live progress while rendering 60fps MP4 videos in the background</string>
 <string name="bg_playback">Keep audio playing in background</string>
 <string name="export_cancelled">Export cancelled.</string>
+<string name="bg_wood_slats">Acoustic wood slats</string>
+<string name="bg_hex_honeycomb">3D honeycomb</string>
+<string name="bg_terrazzo">Pastel terrazzo</string>
+<string name="bg_cyber_chevron">Cyber chevron</string>
+<string name="path_pendulum">Pendulum swing</string>
+<string name="path_double_step">Double-tap stairs</string>
+<string name="path_pinball_bounce">Pinball ricochet</string>
+<string name="theme_acoustic_walnut">Acoustic Walnut</string>
+<string name="theme_honeycomb_gold">Honeycomb Gold</string>
+<string name="theme_pastel_terrazzo">Pastel Terrazzo</string>
+<string name="theme_cyber_chevron">Cyber Chevron</string>
+<string name="theme_crystal_aqua">Crystal Aqua</string>
 </resources>

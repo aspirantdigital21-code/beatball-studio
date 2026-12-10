@@ -416,35 +416,121 @@ class FilamentStage(
         var x = 0f
         var y = 0f
         var side = if ((tl.seed and 1L) == 0L) 1f else -1f
+        var rng = (tl.seed xor 0x9e3779b9L) and 0xffffffffL
+        fun nextRand(): Float {
+            rng = (rng * 1664525L + 1013904223L) and 0xffffffffL
+            return (rng and 0xffffL) / 65535f
+        }
+        val phase = ((tl.seed and 0xffL) * 0.19).toFloat()
+
         for (i in 0 until n) {
             xs[i] = x
             ys[i] = y
             if (i == n - 1) break
             val dt = (tl.beats[i + 1] - tl.beats[i]).coerceIn(0.10, 1.35).toFloat()
-            var dy = -(0.62f + min(0.46f, dt * 0.65f))
-            val dx = when (tl.pathStyle) {
-                PathStyle.CASCADE, PathStyle.SWITCHBACK -> {
-                    val s = if ((i / 3) % 2 == 0) 1f else -1f
-                    s * (0.72f + min(0.28f, dt * 0.34f))
+            var dy = -(0.62f + min(0.44f, dt * 0.62f))
+
+            // AUTO mode dynamically morphs through 5 signature choreographies every 8 beats!
+            val effectiveStyle = if (tl.pathStyle == PathStyle.AUTO) {
+                when ((i / 8) % 5) {
+                    0 -> PathStyle.ZIGZAG
+                    1 -> PathStyle.DOUBLE_STEP
+                    2 -> PathStyle.WAVE
+                    3 -> PathStyle.CASCADE
+                    else -> PathStyle.PENDULUM
                 }
-                PathStyle.ORBIT_DROP, PathStyle.WAVE, PathStyle.BRAID -> {
-                    val targetX = 1.22f * sin((i + 1) * 0.82f)
-                    val delta = targetX - x
-                    if (abs(delta) < 0.56f) (if (delta >= 0f) 0.72f else -0.72f) else delta
+            } else tl.pathStyle
+
+            val dx = when (effectiveStyle) {
+                PathStyle.CLASSIC -> {
+                    // Tight elegant center staircase
+                    val targetX = 0.58f * sin((i + 1) * 1.35f)
+                    targetX - x
                 }
-                else -> {
-                    // Graceful, balanced left-right zigzag
-                    val mag = 0.92f + min(0.36f, dt * 0.42f)
+                PathStyle.ZIGZAG, PathStyle.FALL_ZIGZAG -> {
+                    // Clean rhythmic left-right alternating bounce
+                    val mag = 0.94f + min(0.32f, dt * 0.38f)
                     val targetX = side * mag
                     side = -side
                     targetX - x
                 }
+                PathStyle.SWITCHBACK -> {
+                    // 3-step sharp diagonal switchbacks
+                    val s = if ((i / 3) % 2 == 0) 1f else -1f
+                    s * 0.82f
+                }
+                PathStyle.CASCADE -> {
+                    // 4-step downward terrace waterfall
+                    val s = if ((i / 4) % 2 == 0) 1f else -1f
+                    dy *= 0.88f
+                    s * 0.68f
+                }
+                PathStyle.WAVE -> {
+                    // Smooth flowing sinusoidal S-curve
+                    val targetX = 1.28f * sin((i + 1) * 0.72f + phase)
+                    targetX - x
+                }
+                PathStyle.BRAID -> {
+                    // Dual-frequency braided figure-8 weave
+                    val targetX = 0.90f * sin((i + 1) * 0.95f + phase) + 0.44f * cos((i + 1) * 1.90f)
+                    targetX - x
+                }
+                PathStyle.CIRCULAR -> {
+                    // Wide sweeping semi-circular orbital arcs
+                    val arcPhase = ((i + 1) % 8) / 8f * 2f * PI.toFloat()
+                    val targetX = 1.36f * cos(arcPhase)
+                    dy = -(0.52f + 0.42f * abs(sin(arcPhase)))
+                    targetX - x
+                }
+                PathStyle.SPIRAL -> {
+                    // Breathing helical ribbon: widens and tightens smoothly
+                    val amp = 0.45f + 0.95f * (0.5f + 0.5f * sin((i + 1) * 0.28f))
+                    val targetX = amp * sin((i + 1) * 1.15f + phase)
+                    targetX - x
+                }
+                PathStyle.ORBIT_DROP -> {
+                    // Wide sweeping pendulum curve with deeper drops at edges
+                    val targetX = 1.38f * sin((i + 1) * 0.62f)
+                    dy = -(0.58f + 0.42f * abs(cos((i + 1) * 0.62f)))
+                    targetX - x
+                }
+                PathStyle.PENDULUM -> {
+                    // Metronome pendulum: starts narrow in center, swings progressively wider left-right!
+                    val amp = 0.38f + 1.04f * abs(sin((i + 1) * 0.22f))
+                    val targetX = side * amp
+                    side = -side
+                    targetX - x
+                }
+                PathStyle.DOUBLE_STEP -> {
+                    // Iconic ASMR Double-Tap Stairs: 2 quick taps on left, big arc across to 2 taps on right!
+                    val pairSide = if (((i + 1) / 2) % 2 == 0) 1f else -1f
+                    val stepInPair = (i + 1) % 2
+                    val targetX = pairSide * (0.84f + stepInPair * 0.44f)
+                    dy = if (stepInPair == 1) -0.58f else -0.84f
+                    targetX - x
+                }
+                PathStyle.PINBALL_BOUNCE -> {
+                    // Sharp wall-to-wall pinball ricochet with sudden center bumper hits!
+                    val targetX = when ((i + 1) % 5) {
+                        0 -> -1.36f
+                        1 -> 1.36f
+                        2 -> -0.22f
+                        3 -> 1.24f
+                        else -> -1.18f
+                    }
+                    targetX - x
+                }
+                else -> {
+                    // FREE_FLOW: organic deterministic studio bounce
+                    val targetX = (nextRand() * 2.5f - 1.25f)
+                    if (abs(targetX - x) < 0.50f) (if (x > 0f) -0.85f else 0.85f) else (targetX - x)
+                }
             }
-            val nx = (x + dx).coerceIn(-1.36f, 1.36f)
+
+            val nx = (x + dx).coerceIn(-1.40f, 1.40f)
             val realDx = nx - x
-            // Guarantee minimum 3D separation >= 1.24 units (tubes are 0.78 -> generous 0.46 clearance, medium scroll pace!)
             if (hypot(realDx, dy) < 1.24f) {
-                dy = -sqrt((1.24f * 1.24f - realDx * realDx).coerceAtLeast(0.44f))
+                dy = -sqrt((1.24f * 1.24f - realDx * realDx).coerceAtLeast(0.46f))
             }
             x = nx
             y += dy
@@ -686,19 +772,30 @@ class FilamentStage(
             BackgroundId.STUDIO_WALL, BackgroundId.SPEAKER_WALL, BackgroundId.TOY_WALL -> 3f
             BackgroundId.NEON_GRID -> 4f
             BackgroundId.MARBLE -> 5f
+            BackgroundId.WOOD_SLATS -> 10f
+            BackgroundId.HEX_HONEYCOMB -> 11f
+            BackgroundId.TERRAZZO -> 12f
+            BackgroundId.CYBER_CHEVRON -> 13f
             else -> 6f
         }
         val wallRough = when (activeBg) {
             BackgroundId.PURPLE_TILES, BackgroundId.TILES -> 0.34f
             BackgroundId.MARBLE -> 0.22f
+            BackgroundId.WOOD_SLATS -> 0.52f
+            BackgroundId.HEX_HONEYCOMB, BackgroundId.CYBER_CHEVRON -> 0.34f
+            BackgroundId.TERRAZZO -> 0.72f
             BackgroundId.STUDIO_WALL, BackgroundId.SPEAKER_WALL, BackgroundId.TOY_WALL -> 0.78f
             BackgroundId.CONCRETE_GRID -> 0.84f
             else -> 0.65f
         }
-        val wallClearCoat = if (activeBg in listOf(BackgroundId.PURPLE_TILES, BackgroundId.MARBLE)) 0.35f else 0.0f
+        val wallClearCoat = if (activeBg in listOf(BackgroundId.PURPLE_TILES, BackgroundId.MARBLE, BackgroundId.HEX_HONEYCOMB)) 0.38f else 0.0f
         val groutColor = if (activeBg == BackgroundId.PURPLE_TILES || activeBg == BackgroundId.TILES) 0xffeef0f8.toInt() else accent
         val patScale = when (activeBg) {
             BackgroundId.CONCRETE_GRID -> 32f
+            BackgroundId.WOOD_SLATS -> 36f
+            BackgroundId.HEX_HONEYCOMB -> 28f
+            BackgroundId.TERRAZZO -> 30f
+            BackgroundId.CYBER_CHEVRON -> 24f
             BackgroundId.PURPLE_TILES, BackgroundId.TILES, BackgroundId.NEON_GRID -> 48f
             else -> 24f
         }
@@ -819,12 +916,20 @@ class FilamentStage(
             val flash = if (age >= 0.0) (exp(-age * 4.8) * strength).toFloat() else 0f
 
             val inst = score?.hits?.getOrNull(i)?.instrument
+            val secGroup = (i / 12) % 4
             val shape = when (inst) {
                 Instrument.WOOD -> PadShape.PIANO_BAR
                 Instrument.STEEL -> PadShape.PIANO_BAR
                 Instrument.GLASS -> PadShape.DRUM_DISC
                 Instrument.TUBE -> PadShape.NEON_CYLINDER
-                null -> theme.pad.shape
+                null -> if (!wallBounce || secGroup == 0) {
+                    theme.pad.shape
+                } else {
+                    // Mix complementary 3D machine elements inside the same template (bars -> discs -> tubes -> cylinders)!
+                    val mix = arrayOf(theme.pad.shape, PadShape.PIANO_BAR, PadShape.DRUM_DISC, PadShape.NEON_CYLINDER)
+                    val candidate = mix[secGroup]
+                    if (candidate == theme.pad.shape) PadShape.BOOMWHACKER else candidate
+                }
             }
             ensurePadMesh(slot, shape)
 
@@ -1024,13 +1129,32 @@ class FilamentStage(
                     pinIdx++
                 }
             }
-            // Stepped ladder rungs!
+            // Mix 3 distinct premium 3D Ladder styles across sections:
+            // Style 0: Wide Xylophone Stepped Rungs | Style 1: Glowing Neon Accent Rungs | Style 2: Cantilevered Floating Steps
             if (motion == Motion.LADDER) {
-                for (r in 1..5) {
+                val ladderVariant = (i / 8) % 3
+                val rungCount = if (ladderVariant == 2) 4 else 5
+                val rungRadius = when (ladderVariant) {
+                    0 -> 0.052f
+                    1 -> 0.042f
+                    else -> 0.062f
+                }
+                val rungHalfW = if (ladderVariant == 0) 0.28f else 0.23f
+                for (r in 1..rungCount) {
                     if (segIdx >= RAIL_SEG_POOL) break
-                    val u = r / 6f
+                    val u = r.toFloat() / (rungCount + 1)
                     val rx = ax + dx * u; val ry = ay + dy * u
-                    placeTubeSegment(segIdx++, rx - nx * 0.25f, ry - ny * 0.25f, Z_PAD_FRONT, rx + nx * 0.25f, ry + ny * 0.25f, Z_PAD_FRONT, 0.045f, isPipe = false)
+                    val rz = if (ladderVariant == 2) Z_PAD_FRONT + 0.06f * (r % 2) else Z_PAD_FRONT
+                    val matOverride = if (ladderVariant == 1) {
+                        val m = railSegMats[segIdx]
+                        m?.setLit(
+                            accent, accent, 0xffffffff.toInt(),
+                            metallic = 0.25f, roughness = 0.24f, clearCoat = 0.8f,
+                            emissiveColor = accent, emissiveStrength = if (i == bi) 2.2f else 0.65f
+                        )
+                        m
+                    } else null
+                    placeTubeSegment(segIdx++, rx - nx * rungHalfW, ry - ny * rungHalfW, rz, rx + nx * rungHalfW, ry + ny * rungHalfW, rz, rungRadius, isPipe = false, customMat = matOverride)
                 }
             }
         }
@@ -1044,12 +1168,15 @@ class FilamentStage(
         }
     }
 
-    private fun placeTubeSegment(idx: Int, x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float, radius: Float, isPipe: Boolean) {
+    private fun placeTubeSegment(idx: Int, x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float, radius: Float, isPipe: Boolean, customMat: MaterialInstance? = null) {
         val e = railSegEntities[idx]
-        if (railSegIsPipe[idx] != isPipe) {
+        val rm = engine.renderableManager
+        val inst = rm.getInstance(e)
+        if (customMat != null) {
+            railSegIsPipe[idx] = false
+            if (inst != 0) rm.setMaterialInstanceAt(inst, 0, customMat)
+        } else if (railSegIsPipe[idx] != isPipe) {
             railSegIsPipe[idx] = isPipe
-            val rm = engine.renderableManager
-            val inst = rm.getInstance(e)
             if (inst != 0) rm.setMaterialInstanceAt(inst, 0, if (isPipe) pipeGlassMat else chromeRailMat)
         }
         val mx = (x0 + x1) * 0.5f; val my = (y0 + y1) * 0.5f; val mz = (z0 + z1) * 0.5f

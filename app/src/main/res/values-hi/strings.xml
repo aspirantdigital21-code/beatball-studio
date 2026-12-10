@@ -141,4 +141,16 @@
 <string name="bg_channel_desc">बैकग्राउंड में 60fps MP4 वीडियो बनते समय लाइव प्रगति दिखाता है</string>
 <string name="bg_playback">बैकग्राउंड में ऑडियो चालू रखें</string>
 <string name="export_cancelled">एक्सपोर्ट रद्द किया गया।</string>
+<string name="bg_wood_slats">वुड स्लैट्स वॉल</string>
+<string name="bg_hex_honeycomb">3डी हनीकॉम्ब</string>
+<string name="bg_terrazzo">पेस्टल टेराज़ो</string>
+<string name="bg_cyber_chevron">साइबर शेवरॉन</string>
+<string name="path_pendulum">पेंडुलम स्विंग</string>
+<string name="path_double_step">डबल-टैप सीढ़ी</string>
+<string name="path_pinball_bounce">पिनबॉल रिकोशे</string>
+<string name="theme_acoustic_walnut">अकॉस्टिक वॉलनट</string>
+<string name="theme_honeycomb_gold">हनीकॉम्ब गोल्ड</string>
+<string name="theme_pastel_terrazzo">पेस्टल टेराज़ो</string>
+<string name="theme_cyber_chevron">साइबर शेवरॉन</string>
+<string name="theme_crystal_aqua">क्रिस्टल एक्वा</string>
 </resources>

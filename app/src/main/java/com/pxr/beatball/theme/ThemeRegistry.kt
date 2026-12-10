@@ -14,6 +14,12 @@ object ThemeRegistry {
         StudioThemes.sageGlassTiles,
         StudioThemes.blushMarimba,
         StudioThemes.popToyStudio,
+        // 5 New Premium Studio Templates
+        StudioThemes.acousticWalnut,
+        StudioThemes.honeycombGold,
+        StudioThemes.pastelTerrazzo,
+        StudioThemes.cyberChevron,
+        StudioThemes.crystalAqua,
         // Original & Studio Bonus Themes
         Diwali.theme,
         Love.theme,

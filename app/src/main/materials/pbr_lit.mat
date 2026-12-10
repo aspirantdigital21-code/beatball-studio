@@ -134,6 +134,63 @@ fragment {
             roughness = 0.25;
         }
 
+        // Mode 10: Acoustic Wood Slats Studio Wall (warm walnut/oak vertical slats over dark felt)
+        else if (mode >= 9.5 && mode < 10.5) {
+            vec2 g = uv * scale;
+            float fx = fract(g.x * 2.2);
+            float isSlat = smoothstep(0.18, 0.24, fx) * (1.0 - smoothstep(0.84, 0.90, fx));
+            float grain = 0.92 + 0.08 * sin(g.y * 14.0 + sin(g.x * 9.0) * 2.5);
+            float bevel = 0.88 + 0.16 * smoothstep(0.24, 0.42, fx) * (1.0 - smoothstep(0.70, 0.84, fx));
+            vec3 wood = mix(materialParams.baseColor.rgb, materialParams.colorB.rgb, 0.35 + 0.25 * sin(floor(g.x * 2.2) * 1.7)) * grain * bevel;
+            vec3 felt = materialParams.colorB.rgb * 0.16;
+            col = mix(felt, wood, isSlat);
+            roughness = mix(0.95, 0.48, isSlat);
+            clearCoat = mix(0.0, 0.22, isSlat);
+        }
+        // Mode 11: 3D Beveled Hexagonal Honeycomb Wall with subtle beat accent rim
+        else if (mode >= 10.5 && mode < 11.5) {
+            vec2 p = uv * scale;
+            vec2 r = vec2(1.0, 1.73205);
+            vec2 h = r * 0.5;
+            vec2 a = mod(p, r) - h;
+            vec2 b = mod(p - h, r) - h;
+            vec2 gv = (dot(a, a) < dot(b, b)) ? a : b;
+            vec2 q = abs(gv);
+            float hexDist = max(q.x * 0.866025 + q.y * 0.5, q.y);
+            float groove = smoothstep(0.42, 0.47, hexDist);
+            float shade = 0.90 + 0.15 * (0.5 - gv.y);
+            col = mix(materialParams.baseColor.rgb * shade, materialParams.colorB.rgb * 0.35, groove);
+            em += materialParams.accentColor.rgb * groove * (0.28 + pulse * 0.75);
+            roughness = mix(0.32, 0.85, groove);
+            clearCoat = mix(0.45, 0.0, groove);
+        }
+        // Mode 12: Minimalist Architectural Terrazzo Studio Wall
+        else if (mode >= 11.5 && mode < 12.5) {
+            vec2 g = uv * scale * 1.4;
+            vec2 cell = floor(g);
+            vec2 f = fract(g) - 0.5;
+            float h1 = fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453);
+            float h2 = fract(sin(dot(cell, vec2(269.5, 183.3))) * 43758.5453);
+            vec2 off = vec2(h1 - 0.5, h2 - 0.5) * 0.48;
+            float d = length(f - off);
+            float chip = 1.0 - smoothstep(0.08 + h1 * 0.09, 0.11 + h1 * 0.09, d);
+            vec3 chipCol = (h2 > 0.66) ? materialParams.accentColor.rgb : ((h2 > 0.33) ? materialParams.colorB.rgb : materialParams.baseColor.rgb * 0.72);
+            col = mix(materialParams.baseColor.rgb, chipCol, chip * 0.78);
+            roughness = mix(0.76, 0.42, chip);
+        }
+        // Mode 13: Brushed Metallic Cyber Chevron Wall
+        else if (mode >= 12.5 && mode < 13.5) {
+            vec2 g = uv * scale;
+            float zig = fract(g.y + abs(fract(g.x * 0.5) - 0.5) * 1.6);
+            float seam = 1.0 - smoothstep(0.02, 0.06, min(zig, 1.0 - zig));
+            float band = step(0.5, zig);
+            col = mix(materialParams.baseColor.rgb, materialParams.colorB.rgb, band * 0.55);
+            col = mix(col, materialParams.colorB.rgb * 0.30, seam);
+            em += materialParams.accentColor.rgb * seam * (0.22 + pulse * 0.85);
+            metallic = 0.52;
+            roughness = mix(0.30, 0.65, seam);
+        }
+
         // Saturated neon pop on impact: preserves rich tube/bar color without washing out to white/pastel!
         if (flash > 0.005) {
             vec3 richPop = max(col * 1.35, materialParams.accentColor.rgb * 0.65);

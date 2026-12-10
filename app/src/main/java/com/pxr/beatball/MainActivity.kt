@@ -375,7 +375,7 @@ class MainActivity : AppCompatActivity() {
         }
         syncPage.addView(bgAudioCheck, LinearLayout.LayoutParams(-1, -2))
         val backgroundIds=BackgroundId.values()
-        val backgroundNames=intArrayOf(R.string.bg_auto,R.string.bg_tiles,R.string.bg_marble,R.string.bg_grid,R.string.bg_stars,R.string.bg_waves,R.string.bg_rangoli,R.string.bg_bubbles,R.string.bg_studio_wall,R.string.bg_purple_tiles,R.string.bg_speaker_wall,R.string.bg_concrete_grid,R.string.bg_toy_wall)
+        val backgroundNames=intArrayOf(R.string.bg_auto,R.string.bg_tiles,R.string.bg_marble,R.string.bg_grid,R.string.bg_stars,R.string.bg_waves,R.string.bg_rangoli,R.string.bg_bubbles,R.string.bg_studio_wall,R.string.bg_purple_tiles,R.string.bg_speaker_wall,R.string.bg_concrete_grid,R.string.bg_toy_wall,R.string.bg_wood_slats,R.string.bg_hex_honeycomb,R.string.bg_terrazzo,R.string.bg_cyber_chevron)
         val backgroundRow=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
         lookPage.addView(backgroundRow)
         backgroundRow.addView(TextView(this).apply{setText(R.string.background)},LinearLayout.LayoutParams(dp(105),-2))
@@ -394,7 +394,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         val paths=PathStyle.values()
-        val pathLabels=intArrayOf(R.string.path_classic,R.string.path_auto,R.string.path_zigzag,R.string.path_circle,R.string.path_spiral,R.string.path_wave,R.string.path_free,R.string.path_switchback,R.string.path_braid,R.string.path_fall,R.string.path_cascade,R.string.path_orbit_drop)
+        val pathLabels=intArrayOf(R.string.path_classic,R.string.path_auto,R.string.path_zigzag,R.string.path_circle,R.string.path_spiral,R.string.path_wave,R.string.path_free,R.string.path_switchback,R.string.path_braid,R.string.path_fall,R.string.path_cascade,R.string.path_orbit_drop,R.string.path_pendulum,R.string.path_double_step,R.string.path_pinball_bounce)
         val pathRow=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
         lookPage.addView(pathRow)
         val titleInput = EditText(this).apply {
