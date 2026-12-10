@@ -1,0 +1,69 @@
+package com.pxr.beatball
+
+import android.os.Bundle
+import android.content.Intent
+import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
+import android.view.Gravity
+import android.view.View
+import android.view.WindowManager
+import android.widget.*
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.lifecycleScope
+import com.pxr.beatball.audio.*
+import com.pxr.beatball.engine.Timeline
+import com.pxr.beatball.render.BeatView
+import kotlinx.coroutines.*
+
+class MainActivity : AppCompatActivity() {
+    private lateinit var player: PlayerController
+    private lateinit var beatView: BeatView
+    private lateinit var play: Button
+    private lateinit var restart: Button
+    private lateinit var info: TextView
+    private var analysis: BeatDetector.Analysis? = null
+    private var job: Job? = null
+    private var sensitivity = 1.1
+    private var ready = false
+    private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            job?.cancel(); player.release(); ready=false; analysis=null; sync()
+            beatView.setTimeline(Timeline(doubleArrayOf())); info.setText(R.string.decoding)
+            job = lifecycleScope.launch {
+                try {
+                    val a = withContext(Dispatchers.Default) {
+                        val pcm=AudioDecoder.decode(this@MainActivity,uri); BeatDetector.analyze(pcm.samples,pcm.sampleRate)
+                    }
+                    analysis=a; repick(); player.load(uri)
+                } catch(e: CancellationException){throw e} catch(e: Exception){ready=false; player.release(); sync(); info.setText(R.string.decode_error)}
+            }
+        }
+    }
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window,false)
+        WindowInsetsControllerCompat(window,window.decorView).apply { hide(WindowInsetsCompat.Type.systemBars()); systemBarsBehavior=WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE }
+        player=PlayerController(this){sync()}
+        val root=FrameLayout(this); beatView=BeatView(this,{player.time},{player.playing},{player.started}); root.addView(beatView,FrameLayout.LayoutParams(-1,-1))
+        val controls=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(12),dp(10),dp(12),dp(10)); background=GradientDrawable().apply { setColor(0xe610121a.toInt()); cornerRadius=dp(22).toFloat(); setStroke(dp(1),0x22ffffff) } }
+        val params=FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM).apply { setMargins(dp(8),0,dp(8),dp(20)) }; root.addView(controls,params)
+        val row=LinearLayout(this); controls.addView(row)
+        fun button(label: Int,action: ()->Unit): Button = Button(this).apply { setText(label); setOnClickListener{action()}; row.addView(this,LinearLayout.LayoutParams(0,-2,1f)) }
+        button(R.string.pick_song){picker.launch(arrayOf("audio/*"))}; play=button(R.string.play){if(ready)player.toggle()}; restart=button(R.string.restart){if(ready)player.restart()}
+        controls.addView(TextView(this).apply { setText(R.string.diwali); setTextColor(0xffffaa28.toInt()) })
+        fun slider(label: Int,max: Int,initial: Int,changed:(Int)->Unit) { val r=LinearLayout(this); controls.addView(r); r.gravity=Gravity.CENTER_VERTICAL; r.addView(TextView(this).apply { setText(label) },LinearLayout.LayoutParams(dp(105),-2)); r.addView(SeekBar(this).apply { this.max=max; progress=initial; setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener { override fun onProgressChanged(bar:SeekBar?,value:Int,fromUser:Boolean){if(fromUser)changed(value)}; override fun onStartTrackingTouch(bar:SeekBar?){}; override fun onStopTrackingTouch(bar:SeekBar?){} }) },LinearLayout.LayoutParams(0,-2,1f)) }
+        slider(R.string.sensitivity,60,22){sensitivity=it*.05; repick()}; slider(R.string.offset,80,40){beatView.offset=(it-40)*.005}
+        info=TextView(this).apply { setText(R.string.empty); setTextColor(Color.LTGRAY) }; controls.addView(info)
+        beatView.setOnClickListener { controls.visibility=if(controls.visibility==View.VISIBLE) View.GONE else View.VISIBLE }
+        setContentView(root); sync()
+    }
+    private fun repick() { val a=analysis?:return; player.reset(); val result=BeatDetector.pick(a,sensitivity); ready=result.beats.size>=2; beatView.setTimeline(Timeline(result.beats)); info.text=if(ready)getString(R.string.stats,result.beats.size,result.bpm) else getString(R.string.not_enough); sync() }
+    private fun sync(){ if(!::play.isInitialized)return; play.setText(if(player.playing)R.string.pause else R.string.play); play.isEnabled=ready; restart.isEnabled=ready; if(player.playing)window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); beatView.invalidate() }
+    private fun dp(n:Int)=(n*resources.displayMetrics.density+.5f).toInt()
+    override fun onStop(){super.onStop(); player.pause()}
+    override fun onDestroy(){job?.cancel(); player.release(); super.onDestroy()}
+}

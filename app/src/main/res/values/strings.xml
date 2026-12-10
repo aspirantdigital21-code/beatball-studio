@@ -1,0 +1,3 @@
+<resources>
+<string name="app_name">BeatBall Studio</string><string name="pick_song">Pick song</string><string name="play">Play</string><string name="pause">Pause</string><string name="restart">Restart</string><string name="empty">Pick a local song to begin.</string><string name="decoding">Analyzing song…</string><string name="decode_error">Could not decode this song.</string><string name="not_enough">Not enough beats. Try a rhythmic song.</string><string name="stats">%1$d beats | ~%2$d BPM</string><string name="diwali">Diwali</string><string name="sensitivity">Sensitivity</string><string name="offset">Offset ms</string>
+</resources>
