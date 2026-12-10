@@ -489,16 +489,67 @@ class FilamentStage(
         val wallBounce = !isCeramicFloor
         val scaleX = if (wallBounce) WORLD_SCALE_X else WORLD_SCALE
         val scaleY = if (wallBounce) WORLD_SCALE_Y else WORLD_SCALE
-        val bounceLift = (ballPos.z * scaleY * 0.54f).toFloat()
+        // Ensure ALL path styles fall naturally DOWNWARD (-Y in 3D) in wall-mounted mode!
+        val isDownwardLayout = timeline.pathStyle in listOf(PathStyle.FALL_ZIGZAG, PathStyle.CASCADE, PathStyle.ORBIT_DROP)
+        val ySign = if (wallBounce && !isDownwardLayout) 1f else -1f
 
-        val bx = (ballPos.x * scaleX).toFloat()
-        val by = (-ballPos.y * scaleY).toFloat() + if (wallBounce) bounceLift else 0f
-        val bz = if (wallBounce) Z_PAD_FRONT else (Z_PAD_FRONT * 0.78f + bounceLift)
-        // Blend camera smoothly toward actual ball position so the ball & nearby stands NEVER vanish off-screen
+        val bx: Float
+        val by: Float
+        val bz: Float
+        val baseBallY: Float
+
+        if (wallBounce) {
+            if (bi < 0) {
+                val u = max(0.0, (t - (timeline.beats[0] - 0.9)) / 0.9).toFloat()
+                bx = (timeline.pads[0].x * scaleX).toFloat()
+                baseBallY = (timeline.pads[0].y * scaleY * ySign).toFloat()
+                by = baseBallY + 2.4f * (1f - u) * (1f - u)
+            } else if (bi >= timeline.pads.lastIndex) {
+                bx = (timeline.pads[bi].x * scaleX).toFloat()
+                baseBallY = (timeline.pads[bi].y * scaleY * ySign).toFloat()
+                by = baseBallY
+            } else {
+                val dt = (timeline.beats[bi + 1] - timeline.beats[bi]).coerceAtLeast(0.04)
+                val u = ((t - timeline.beats[bi]) / dt).coerceIn(0.0, 1.0).toFloat()
+                val a = timeline.pads[bi]
+                val b = timeline.pads[bi + 1]
+                val x0 = (a.x * scaleX).toFloat(); val y0 = (a.y * scaleY * ySign).toFloat()
+                val x1 = (b.x * scaleX).toFloat(); val y1 = (b.y * scaleY * ySign).toFloat()
+                if (timeline.hasRailAfter(bi)) {
+                    // Smooth curved wire-rail glide (only on genuine pauses > 1.15s)
+                    val dx = x1 - x0; val dy = y1 - y0
+                    val dist = hypot(dx, dy).coerceAtLeast(0.01f)
+                    val bend = (timeline.railBend(bi) * scaleY).toFloat()
+                    val curve = 4f * bend * u * (1f - u) / dist
+                    bx = x0 + dx * u - dy * curve
+                    baseBallY = y0 + dy * u + dx * curve
+                    by = baseBallY
+                } else {
+                    // TRUE GRAVITY PROJECTILE ARC: guaranteed upward launch (vy0 > 0), visible apex hang-time, downward impact (vy1 < 0)!
+                    val dy = y1 - y0
+                    val minApex = (dt * 1.55).coerceIn(0.42, 1.25).toFloat()
+                    val s1 = sqrt(abs(dy) + minApex)
+                    val s2 = sqrt(minApex)
+                    val arcH = ((s1 + s2) * (s1 + s2)) * 0.25f
+                    bx = x0 + (x1 - x0) * u
+                    baseBallY = y0 + dy * u
+                    by = baseBallY + 4f * arcH * u * (1f - u)
+                }
+            }
+            bz = Z_PAD_FRONT
+        } else {
+            val bounceLift = (ballPos.z * scaleY * 0.82f).toFloat()
+            bx = (ballPos.x * scaleX).toFloat()
+            baseBallY = (ballPos.y * scaleY * ySign).toFloat()
+            by = baseBallY
+            bz = Z_PAD_FRONT * 0.78f + bounceLift
+        }
+
+        // Smooth camera tracking slightly ahead of the falling marble so current bounce + next 4 stands stay centered
         val rawCx = (camPos.x * scaleX).toFloat()
-        val rawCy = (-camPos.y * scaleY).toFloat()
-        val cx = rawCx * 0.58f + bx * 0.42f
-        val cy = rawCy * 0.58f + ((-ballPos.y * scaleY).toFloat()) * 0.42f
+        val rawCy = (camPos.y * scaleY * ySign).toFloat()
+        val cx = rawCx * 0.65f + bx * 0.35f
+        val cy = rawCy * 0.65f + baseBallY * 0.35f
 
         val camStyle = shot.camera ?: theme.camera
         val framing = if (shot == ShotMode.THEME) plannedScene?.framing?.scale ?: 1f else shot.scale
@@ -568,21 +619,22 @@ class FilamentStage(
         }
         setBallVisible(chosenBall)
 
-        val squash = (1f - 0.18f * compression.toFloat())
-        val stretch = (1f + 0.09f * compression.toFloat())
-        val spinDeg = ((bx + by) * 145f) % 360f
+        val squash = (1f - 0.16f * compression.toFloat())
+        val stretch = (1f + 0.08f * compression.toFloat())
+        // Gentle, natural physical rolling spin proportional to horizontal motion (no frantic 3-axis tumbling!)
+        val rollDeg = (-bx * 48f) % 360f
         if (wallBounce) {
             setTransform(
                 chosenBall,
                 bx, by, bz,
-                spinDeg * 0.4f, spinDeg * 0.6f, -spinDeg,
+                0f, 0f, rollDeg,
                 ballRadius * stretch, ballRadius * squash, ballRadius * stretch
             )
         } else {
             setTransform(
                 chosenBall,
                 bx, by, bz + ballRadius * squash,
-                spinDeg * 0.7f, spinDeg, 0f,
+                ((by * 42f) % 360f), ((-bx * 42f) % 360f), 0f,
                 ballRadius * stretch, ballRadius * stretch, ballRadius * squash
             )
         }
@@ -639,7 +691,7 @@ class FilamentStage(
             if (slotIdx >= PAD_POOL) break
             val pad = timeline.pads[i]
             val px = (pad.x * scaleX).toFloat()
-            val py = (-pad.y * scaleY).toFloat()
+            val py = (pad.y * scaleY * ySign).toFloat()
             if (abs(px - cx) > 9.5f || abs(py - cy) > 13.0f) continue
 
             val slot = padSlots[slotIdx++]
@@ -769,13 +821,13 @@ class FilamentStage(
         }
 
         // Update 3D Chrome Wire Rails, Frosted Translucent Glass Pipes & Stepped Ladders
-        updateRails3D(first, last, bi, accent, scaleX, scaleY, wallBounce, ballRadius)
+        updateRails3D(first, last, bi, accent, scaleX, scaleY, ySign, wallBounce, ballRadius)
 
         // Update 3D Background Props (Beat-Reactive Speakers or Sculpted Figurines on Floating Shelves)
         updateProps3D(cx, cy, activeBg, pulse)
 
         // Update 3D Glowing Trail & 3D Impact Particles
-        updateTrailAndParticles3D(t, bi, started, accent, wallBounce, scaleX, scaleY)
+        updateTrailAndParticles3D(t, bi, started, accent, wallBounce, scaleX, scaleY, ySign)
     }
 
     private fun ensurePadMesh(slot: PadSlot, shape: PadShape) {
@@ -808,7 +860,7 @@ class FilamentStage(
         }
     }
 
-    private fun updateRails3D(first: Int, last: Int, bi: Int, accent: Int, scaleX: Float, scaleY: Float, wallBounce: Boolean, ballRadius: Float) {
+    private fun updateRails3D(first: Int, last: Int, bi: Int, accent: Int, scaleX: Float, scaleY: Float, ySign: Float, wallBounce: Boolean, ballRadius: Float) {
         var segIdx = 0
         var pinIdx = 0
         val railDropY = if (wallBounce) (ballRadius + 0.03f) else 0f
@@ -817,8 +869,8 @@ class FilamentStage(
             if (motion == Motion.BOUNCE) continue
             val a = timeline.pads[i]
             val b = timeline.pads[i + 1]
-            val ax = (a.x * scaleX).toFloat(); val ay = (-a.y * scaleY).toFloat() - railDropY
-            val bx = (b.x * scaleX).toFloat(); val by = (-b.y * scaleY).toFloat() - railDropY
+            val ax = (a.x * scaleX).toFloat(); val ay = (a.y * scaleY * ySign).toFloat() - railDropY
+            val bx = (b.x * scaleX).toFloat(); val by = (b.y * scaleY * ySign).toFloat() - railDropY
             val dx = bx - ax; val dy = by - ay
             val dist = hypot(dx, dy).coerceAtLeast(0.01f)
             val nx = -dy / dist; val ny = dx / dist
@@ -953,7 +1005,7 @@ class FilamentStage(
         }
     }
 
-    private fun updateTrailAndParticles3D(t: Double, bi: Int, started: Boolean, accent: Int, wallBounce: Boolean, scaleX: Float, scaleY: Float) {
+    private fun updateTrailAndParticles3D(t: Double, bi: Int, started: Boolean, accent: Int, wallBounce: Boolean, scaleX: Float, scaleY: Float, ySign: Float) {
         val showTrail = started && trailLength > 4 && theme.trail.additive &&
             theme.ball.material in listOf(BallMaterial.FLAME, BallMaterial.LAVA, BallMaterial.MOLTEN, BallMaterial.NEON)
         val count = if (showTrail) min(TRAIL_POOL, trailLength / 2) else 0
@@ -963,7 +1015,7 @@ class FilamentStage(
                 val f = 1f - k.toFloat() / count
                 val lift = (samplePos.z * scaleY * 0.88f).toFloat()
                 val sx = (samplePos.x * scaleX).toFloat()
-                val sy = (-samplePos.y * scaleY).toFloat() + if (wallBounce) lift else 0f
+                val sy = (samplePos.y * scaleY * ySign).toFloat() + if (wallBounce) lift else 0f
                 val sz = if (wallBounce) (Z_PAD_FRONT - 0.06f) else (Z_PAD_FRONT * 0.78f + lift + 0.06f)
                 val r = (0.13f * f * f).coerceAtLeast(0.015f)
                 val col = theme.trail.colors.getOrElse((k * theme.trail.colors.size) / count) { accent }
@@ -989,7 +1041,7 @@ class FilamentStage(
             if (age in 0.0..life) {
                 val pad = timeline.pads[bi]
                 val px = (pad.x * scaleX).toFloat()
-                val py = (-pad.y * scaleY).toFloat()
+                val py = (pad.y * scaleY * ySign).toFloat()
                 val burst = min(14, theme.particle.count)
                 val fade = (1.0 - age / life).toFloat().coerceIn(0f, 1f)
                 for (k in 0 until burst) {
