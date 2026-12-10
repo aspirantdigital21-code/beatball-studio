@@ -10,7 +10,8 @@ class GeneratedScore private constructor(
     val seed: Long,
     val hits: List<Hit>,
     val bpm: Int,
-    val sections: Int
+    val sections: Int,
+    val plan: RunPlan?
 ) {
     data class Hit(
         val sample: Int, val midi: Int, val velocity: Double,
@@ -36,15 +37,16 @@ class GeneratedScore private constructor(
             intArrayOf(0, 2, 5, 7)
         )
 
-        fun create(seconds: Int, sectionSeconds: Int, seed: Long): GeneratedScore {
+        fun create(seconds: Int, sectionSeconds: Int, seed: Long, plan: RunPlan? = null): GeneratedScore {
             require(seconds in 8..180 && sectionSeconds in 3..120)
             val random = Random(seed)
-            val bpm = random.nextInt(93, 129)
+            val bpm = plan?.bpm ?: random.nextInt(93, 129)
             val step = 30.0 / bpm
-            val key = random.nextInt(55, 64)
-            val scale = scales.random(random)
+            val key = plan?.rootMidi ?: random.nextInt(55, 64)
+            val scale = plan?.let { scales[it.scale.ordinal] } ?: scales.random(random)
             val hits = mutableListOf<Hit>()
             val sections = (seconds + sectionSeconds - 1) / sectionSeconds
+            require(plan == null || plan.scenes.size == sections)
             var instruments = Instrument.entries.shuffled(random)
             var previousInstrument: Instrument? = null
             for (section in 0 until sections) {
@@ -55,11 +57,13 @@ class GeneratedScore private constructor(
                     instruments = Instrument.entries.shuffled(random)
                     if (instruments.first() == previousInstrument) instruments = instruments.drop(1) + instruments.first()
                 }
-                val instrument = instruments[section % instruments.size]
+                val scene = plan?.scenes?.get(section)
+                val sceneRandom = if (plan == null) random else Random(seed xor (section * 0x517cc1b727220a95L))
+                val instrument = scene?.instrument ?: instruments[section % instruments.size]
                 previousInstrument = instrument
-                val rhythm = rhythms.random(random)
-                val motif = IntArray(rhythm.size) { random.nextInt(scale.size) }
-                val chord = intArrayOf(0, 5, -3, 7)[section % 4]
+                val rhythm = scene?.let { rhythms[it.rhythm.ordinal] } ?: rhythms.random(random)
+                val motif = IntArray(rhythm.size) { sceneRandom.nextInt(scale.size) }
+                val chord = scene?.transpose ?: intArrayOf(0, 5, -3, 7)[section % 4]
                 var bar = 0
                 while (start + bar * 8 * step < end) {
                     for (slot in rhythm.indices) {
@@ -67,13 +71,13 @@ class GeneratedScore private constructor(
                         if (time >= end) break
                         val degree = (motif[slot] + if (bar % 2 == 1 && slot == motif.lastIndex) 1 else 0) % scale.size
                         val pitch = key + chord + scale[degree] - if (instrument == Instrument.TUBE) 12 else 0
-                        val velocity = if (slot == 0) .95 else .55 + random.nextDouble() * .25
+                        val velocity = if (slot == 0) .95 else .55 + sceneRandom.nextDouble() * .25
                         hits += Hit((time * SAMPLE_RATE).roundToInt(), pitch, velocity, instrument, section)
                     }
                     bar++
                 }
             }
-            return GeneratedScore(seconds, seed, hits, bpm, hits.last().section + 1)
+            return GeneratedScore(seconds, seed, hits, bpm, hits.last().section + 1, plan)
         }
     }
 }

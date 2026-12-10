@@ -84,7 +84,9 @@ class Renderer {
         if(fixed!=null)backgrounds[order.indexOf(fixed)].draw(c,i0,i1,j0,j1)
         else if (score != null) {
             val section = score.hits[max(0, bi)].section
-            backgrounds[section % backgrounds.size].draw(c,i0,i1,j0,j1)
+            val floor = score.plan?.scenes?.get(section)?.floor
+            val chosen = if (floor == null) section % backgrounds.size else order.indexOf(BackgroundId.valueOf(floor.name))
+            backgrounds[chosen].draw(c,i0,i1,j0,j1)
         } else {
             val section=BackgroundSequence.section(bi)
             val index=BackgroundSequence.index(section,backgrounds.size)

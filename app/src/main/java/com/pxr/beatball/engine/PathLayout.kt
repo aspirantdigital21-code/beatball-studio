@@ -37,7 +37,7 @@ internal object PathLayout {
                 continue
             }
             val instrument = if (mode == PathStyle.AUTO) score?.hits?.get(i)?.instrument else null
-            val profile = when (instrument) {
+            val profile = (if (mode == PathStyle.AUTO && score != null) score.plan?.scenes?.get(score.hits[i].section)?.path else null) ?: when (instrument) {
                 Instrument.WOOD -> PathStyle.ZIGZAG
                 Instrument.STEEL -> PathStyle.WAVE
                 Instrument.GLASS -> PathStyle.BRAID

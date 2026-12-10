@@ -8,6 +8,22 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GeneratedScoreTest {
+    @Test fun plannedInstrumentsAndTempoDriveTheTimeline() {
+        val first = PlannedScene(Instrument.GLASS, Rhythm.EVEN, PathStyle.WAVE, SceneFloor.MARBLE, 0)
+        val second = PlannedScene(Instrument.TUBE, Rhythm.SPACED, PathStyle.SPIRAL, SceneFloor.STARFIELD, -4)
+        val plan = RunPlan("Orbit", 108, 60, MusicalScale.MINOR, listOf(first, second))
+        val score = GeneratedScore.create(16, 8, 11, plan)
+        assertEquals(108, score.bpm)
+        assertEquals(2, score.sections)
+        assertEquals(plan, score.timeline(PathStyle.AUTO).score?.plan)
+        assertTrue(score.hits.all { it.instrument == plan.scenes[it.section].instrument })
+
+        val edited = plan.copy(scenes = listOf(first, second.copy(rhythm = Rhythm.BUSY)))
+        val revision = GeneratedScore.create(16, 8, 11, edited)
+        assertEquals(score.hits.filter { it.section == 0 }, revision.hits.filter { it.section == 0 })
+        assertNotEquals(score.hits.filter { it.section == 1 }, revision.hits.filter { it.section == 1 })
+    }
+
     @Test fun audioAndMarbleUseTheSameImpactFrames() {
         val score = GeneratedScore.create(15, 4, 82)
         val timeline = score.timeline(PathStyle.AUTO)

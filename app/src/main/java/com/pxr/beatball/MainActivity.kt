@@ -18,6 +18,11 @@ import com.pxr.beatball.audio.*
 import com.pxr.beatball.engine.Timeline
 import com.pxr.beatball.engine.PathStyle
 import com.pxr.beatball.engine.GeneratedScore
+import com.pxr.beatball.engine.RunPlan
+import com.pxr.beatball.ai.GeminiPlanner
+import com.pxr.beatball.ai.GeminiSettings
+import androidx.appcompat.app.AlertDialog
+import android.text.InputType
 import android.net.Uri
 import java.io.File
 import kotlin.random.Random
@@ -46,6 +51,12 @@ class MainActivity : AppCompatActivity() {
     private var generatedAudio: File? = null
     private var duration = 30
     private var sceneLength = 8
+    private lateinit var gemini: GeminiSettings
+    private var aiJob: Job? = null
+    private var activePlan: RunPlan? = null
+    private var planDuration = 30
+    private var planInterval = 8
+    private var planSeed = 0L
     private lateinit var settings: SettingsStore
     private var sensitivity = 1.1
     private var result: BeatDetector.Result? = null
@@ -68,6 +79,7 @@ class MainActivity : AppCompatActivity() {
         super.onCreate(savedInstanceState)
         WindowCompat.setDecorFitsSystemWindows(window,false)
         WindowInsetsControllerCompat(window,window.decorView).apply { hide(WindowInsetsCompat.Type.systemBars()); systemBarsBehavior=WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE }
+        gemini = GeminiSettings(this)
         settings=SettingsStore(this); sensitivity=settings.sensitivity*.05
         player=PlayerController(this){sync()}
         val root=FrameLayout(this); beatView=BeatView(this,{player.time},{player.playing},{player.started}); root.addView(beatView,FrameLayout.LayoutParams(-1,-1))
@@ -105,6 +117,19 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { generateRun() }
         }
         controls.addView(generate, LinearLayout.LayoutParams(-1, -2))
+        val aiRow = LinearLayout(this)
+        controls.addView(aiRow)
+        for ((label, action) in listOf(
+            R.string.ai_describe to { showPrompt() },
+            R.string.ai_settings to { showAiSettings() }
+        )) {
+            aiRow.addView(MaterialButton(this).apply {
+                setText(label)
+                cornerRadius = dp(12)
+                tinted.add(this)
+                setOnClickListener { action() }
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+        }
         info = TextView(this).apply {
             setText(R.string.empty)
             setTextColor(Color.LTGRAY)
@@ -200,6 +225,7 @@ class MainActivity : AppCompatActivity() {
         setContentView(root); sync()
     }
     private fun clearSource() {
+        aiJob?.cancel()
         job?.cancel()
         layoutJob?.cancel()
         player.release()
@@ -213,12 +239,13 @@ class MainActivity : AppCompatActivity() {
         sync()
     }
 
-    private fun generateRun() {
+    private fun generateRun(
+        plan: RunPlan? = null, seconds: Int = duration, sectionSeconds: Int = sceneLength,
+        seed: Long = Random.nextLong()
+    ) {
         clearSource()
         info.setText(R.string.generating_run)
-        val seconds = duration
-        val sectionSeconds = sceneLength
-        val path = settings.path
+        val path = if (plan == null) settings.path else PathStyle.AUTO
         job = lifecycleScope.launch {
             var audio: File? = null
             try {
@@ -226,7 +253,7 @@ class MainActivity : AppCompatActivity() {
                 audio = file
                 val (generated, timeline) = withContext(Dispatchers.Default) {
                     val context = currentCoroutineContext()
-                    val generated = GeneratedScore.create(seconds, sectionSeconds, Random.nextLong())
+                    val generated = GeneratedScore.create(seconds, sectionSeconds, seed, plan)
                     ScoreAudio.write(generated, file) { context.ensureActive() }
                     generated to generated.timeline(path)
                 }
@@ -235,7 +262,14 @@ class MainActivity : AppCompatActivity() {
                 score = generated
                 beatView.setTimeline(timeline)
                 ready = true
-                info.text = getString(R.string.generated_stats, generated.seconds, generated.sections, generated.bpm)
+                val stats = getString(R.string.generated_stats, generated.seconds, generated.sections, generated.bpm)
+                info.text = if (plan == null) stats else "${plan.title}\n$stats"
+                if (plan != null) {
+                    activePlan = plan
+                    planDuration = seconds
+                    planInterval = sectionSeconds
+                    planSeed = seed
+                }
                 sync()
             } catch (e: CancellationException) {
                 throw e
@@ -248,6 +282,154 @@ class MainActivity : AppCompatActivity() {
                 if (audio != generatedAudio) audio?.delete()
             }
         }
+    }
+
+    private fun showPrompt() {
+        if (!gemini.hasKey) {
+            showAiSettings()
+            return
+        }
+        if (aiJob?.isActive == true) {
+            info.setText(R.string.ai_working)
+            return
+        }
+        val field = EditText(this).apply {
+            setHint(R.string.ai_prompt_hint)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minLines = 3
+            filters = arrayOf(android.text.InputFilter.LengthFilter(2000))
+        }
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(R.string.ai_describe)
+            .setMessage(R.string.ai_prompt_privacy)
+            .setView(field)
+            .setPositiveButton(R.string.ai_create, null)
+            .setNegativeButton(android.R.string.cancel, null)
+        if (activePlan != null) dialog.setNeutralButton(R.string.ai_revise, null)
+        val shown = dialog.show()
+        fun submit(revise: Boolean) {
+            val prompt = field.text.toString().trim()
+            if (prompt.isEmpty()) { field.error = getString(R.string.ai_prompt_required); return }
+            shown.dismiss()
+            requestPlan(prompt, revise)
+        }
+        shown.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { submit(false) }
+        if (activePlan != null) shown.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { submit(true) }
+    }
+
+    private fun requestPlan(prompt: String, revise: Boolean) {
+        val previous = if (revise) activePlan else null
+        val seconds = if (previous == null) duration else planDuration
+        val interval = if (previous == null) sceneLength else planInterval
+        val seed = if (previous == null) Random.nextLong() else planSeed
+        val count = (seconds + interval - 1) / interval
+        info.setText(R.string.ai_working)
+        aiJob = lifecycleScope.launch {
+            try {
+                val plan = withContext(Dispatchers.IO) {
+                    val key = gemini.readKey() ?: throw GeminiPlanner.RequestError(GeminiPlanner.Failure.KEY)
+                    GeminiPlanner.plan(key, gemini.model, prompt, seconds, count, previous)
+                }
+                aiJob = null
+                generateRun(plan, seconds, interval, seed)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                info.setText(aiError(e))
+            }
+        }
+    }
+
+    private fun showAiSettings() {
+        val fields = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(6), dp(22), 0)
+        }
+        val status = TextView(this).apply { setText(if (gemini.hasKey) R.string.ai_key_saved else R.string.ai_key_missing) }
+        val key = EditText(this).apply {
+            setHint(R.string.ai_key_hint)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            isSingleLine = true
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            isSaveEnabled = false
+        }
+        val model = EditText(this).apply {
+            setHint(R.string.ai_model_hint)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            isSingleLine = true
+            setText(gemini.model)
+        }
+        val test = MaterialButton(this).apply { setText(R.string.ai_test) }
+        fields.addView(status)
+        fields.addView(key)
+        fields.addView(model)
+        fields.addView(test)
+        val dialog = AlertDialog.Builder(this).setTitle(R.string.ai_settings).setView(fields)
+            .setPositiveButton(R.string.ai_save, null).setNeutralButton(R.string.ai_clear, null)
+            .setNegativeButton(android.R.string.cancel, null).show()
+        val saveButton = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+        val clearButton = dialog.getButton(AlertDialog.BUTTON_NEUTRAL)
+        fun changeSettings(close: Boolean = false, action: suspend () -> Int) {
+            saveButton.isEnabled = false
+            clearButton.isEnabled = false
+            test.isEnabled = false
+            lifecycleScope.launch {
+                try {
+                    val message = withContext(Dispatchers.IO) { action() }
+                    if (dialog.isShowing) {
+                        if (close) dialog.dismiss() else status.setText(message)
+                    }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (dialog.isShowing) status.setText(aiError(e))
+                } finally {
+                    saveButton.isEnabled = true
+                    clearButton.isEnabled = true
+                    test.isEnabled = true
+                }
+            }
+        }
+        fun modelName(): String? {
+            val value = model.text.toString().trim().removePrefix("models/")
+            if (GeminiSettings.MODEL_PATTERN.matches(value)) return value
+            model.error = getString(R.string.ai_bad_model)
+            return null
+        }
+        saveButton.setOnClickListener {
+            val name = modelName() ?: return@setOnClickListener
+            val replacement = key.text.toString().trim()
+            changeSettings(close = true) { gemini.save(name, replacement); R.string.ai_key_saved }
+        }
+        clearButton.setOnClickListener {
+            key.text.clear()
+            changeSettings {
+                gemini.clearKey()
+                R.string.ai_key_missing
+            }
+        }
+        test.setOnClickListener {
+            val name = modelName() ?: return@setOnClickListener
+            val typed = key.text.toString().trim()
+            status.setText(R.string.ai_testing)
+            changeSettings {
+                val candidate = typed.ifEmpty { gemini.readKey().orEmpty() }
+                if (candidate.isEmpty()) throw GeminiPlanner.RequestError(GeminiPlanner.Failure.KEY)
+                GeminiPlanner.test(candidate, name)
+                R.string.ai_test_success
+            }
+        }
+        dialog.setOnDismissListener { key.text.clear() }
+    }
+
+    private fun aiError(e: Exception): Int = when ((e as? GeminiPlanner.RequestError)?.failure) {
+        GeminiPlanner.Failure.KEY -> R.string.ai_bad_key
+        GeminiPlanner.Failure.QUOTA -> R.string.ai_quota
+        GeminiPlanner.Failure.MODEL -> R.string.ai_bad_model
+        GeminiPlanner.Failure.NETWORK -> R.string.ai_network
+        GeminiPlanner.Failure.RESPONSE -> R.string.ai_response
+        GeminiPlanner.Failure.SERVICE -> R.string.ai_service
+        null -> R.string.ai_settings_error
     }
 
     private fun repick() {
@@ -290,5 +472,5 @@ class MainActivity : AppCompatActivity() {
     private fun sync(){ if(!::play.isInitialized)return; play.setText(if(player.playing)R.string.pause else R.string.play); play.isEnabled=ready && player.isReady; restart.isEnabled=play.isEnabled; if(player.playing)window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); beatView.invalidate() }
     private fun dp(n:Int)=(n*resources.displayMetrics.density+.5f).toInt()
     override fun onStop(){super.onStop(); player.pause()}
-    override fun onDestroy(){job?.cancel(); layoutJob?.cancel(); player.release(); generatedAudio?.delete(); super.onDestroy()}
+    override fun onDestroy(){aiJob?.cancel(); job?.cancel(); layoutJob?.cancel(); player.release(); generatedAudio?.delete(); super.onDestroy()}
 }
