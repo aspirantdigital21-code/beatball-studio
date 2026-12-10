@@ -44,6 +44,9 @@ class SettingsStore(context: Context) {
     var zoom: Int
         get() = prefs.getInt("zoom", 25).coerceIn(0,50)
         set(value) { prefs.edit().putInt("zoom", value).apply() }
+    var overlayTitle: String
+        get() = prefs.getString("overlayTitle", "") ?: ""
+        set(value) { prefs.edit().putString("overlayTitle", value).apply() }
     var trail: Int
         get() = prefs.getInt("trail", 46).coerceIn(0,46)
         set(value) { prefs.edit().putInt("trail", value).apply() }

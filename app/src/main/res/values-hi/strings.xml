@@ -109,4 +109,10 @@
 <string name="save_marble">मार्बल मटेरियल प्रीसेट (.json)</string>
 <string name="save_track">ट्रैक और लैडर प्रीसेट (.json)</string>
 <string name="save_camera">कैमरा फ्रेमिंग प्रीसेट (.json)</string>
+<string name="path_fall">गिरता ज़िगज़ैग</string>
+<string name="export_mp4">60fps MP4 सेव करें</string>
+<string name="exporting">60fps MP4 बन रहा है… %1$d%%</string>
+<string name="exported">Movies/BeatBall में 60fps MP4 सेव हुआ</string>
+<string name="export_error">एक्सपोर्ट विफल: %1$s</string>
+<string name="overlay_hint">ऊपर का टाइटल (जैसे 01 Faded)</string>
 </resources>

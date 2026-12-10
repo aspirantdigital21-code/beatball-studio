@@ -2,7 +2,7 @@ package com.pxr.beatball.engine
 
 import kotlin.math.*
 
-enum class PathStyle { CLASSIC, AUTO, ZIGZAG, CIRCULAR, SPIRAL, WAVE, FREE_FLOW, SWITCHBACK, BRAID }
+enum class PathStyle { CLASSIC, AUTO, ZIGZAG, CIRCULAR, SPIRAL, WAVE, FREE_FLOW, SWITCHBACK, BRAID, FALL_ZIGZAG }
 
 /** Work in world and projected ground coordinates; camera roll preserves projected distances. */
 internal object PathLayout {
@@ -19,7 +19,7 @@ internal object PathLayout {
             return seed / 4294967296.0
         }
         val pads = ArrayList<Timeline.Pad>(beats.size)
-        var x = 0.0; var y = 0.0; var angle = -PI / 2
+        var x = 0.0; var y = 0.0; var angle = if (mode == PathStyle.FALL_ZIGZAG) PI / 2 else -PI / 2
         val phase = (if (score == null) initialSeed - 12345L else initialSeed and 0xffff).toDouble() * .37
         for (i in beats.indices) {
             val rotation = (random() - .5) * 1.2
@@ -36,6 +36,21 @@ internal object PathLayout {
                 x+=cos(angle)*distance;y+=sin(angle)*distance
                 continue
             }
+            if (mode == PathStyle.FALL_ZIGZAG) {
+                val heading = PI / 2 + if (i % 2 == 0) 0.50 else -0.50
+                val ux = cos(heading); val uy = sin(heading)
+                val minStep = max(WORLD_GAP, max(NEAR_GAP / hypot(ux, TILT * uy), OTHER_GAP / (2.0 * TILT * abs(uy))))
+                val step = max(distance, minStep + 4.0)
+                val nx = x + ux * step; val ny = y + uy * step
+                val inX = cos(angle); val inY = sin(angle)
+                val bisX = ux - inX; val bisY = uy - inY
+                val padRot = if (i == 0 || hypot(bisX, bisY) < 1e-4) {
+                    if (i % 2 == 0) 0.35 else -0.35
+                } else atan2(bisY, bisX) + PI / 2
+                pads.add(Timeline.Pad(x, y, padRot, color))
+                x = nx; y = ny; angle = heading
+                continue
+            }
             val instrument = if (mode == PathStyle.AUTO) score?.hits?.get(i)?.instrument else null
             val scene = if (mode == PathStyle.AUTO && score != null) score.plan?.scenes?.get(score.hits[i].section) else null
             val profile = scene?.path ?: when (instrument) {
@@ -49,6 +64,7 @@ internal object PathLayout {
                 -PI / 2 + if (i % 2 == 0) .23 else -.23
             } else when(profile) {
                 PathStyle.ZIGZAG -> -PI/2 + if(i%2==0) .47 else -.47
+                PathStyle.FALL_ZIGZAG -> PI/2 + if(i%2==0) .50 else -.50
                 PathStyle.SWITCHBACK -> -PI/2 + if ((i / 3) % 2 == 0) .88 else -.88
                 PathStyle.BRAID -> -PI/2 + .82*sin(i*.7+phase)
                 PathStyle.WAVE -> -PI/2 + .56*sin(i*.38+phase)

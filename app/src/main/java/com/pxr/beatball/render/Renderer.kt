@@ -45,6 +45,9 @@ class Renderer {
     var zoom=1f
     var trailLength=46
     var smoothPlayback = true
+    private val overlay = OverlayRenderer()
+    var overlayConfig = OverlayConfig()
+    var totalDuration = 0.0
     private var vignette:RadialGradient?=null
     fun resize(w:Int,h:Int){if(h>0&&w>0)vignette=RadialGradient(w/2f,h/2f,h*.78f,intArrayOf(0,0,0xa5000000.toInt()),floatArrayOf(0f,.35f,1f),Shader.TileMode.CLAMP)}
     fun setTheme(value:Theme){
@@ -130,10 +133,8 @@ class Renderer {
             while(j>0&&timeline.pads[drawOrder[j-1]].y>pad.y){drawOrder[j]=drawOrder[j-1];opacity[j]=opacity[j-1];j--}
             drawOrder[j]=i;opacity[j]=fade;n++
         }
-        if (score != null) {
-            for (i in first until last) {
-                if (timeline.motionAfter(i) != Motion.BOUNCE) rails.draw(c, timeline, i)
-            }
+        for (i in first until last) {
+            if (timeline.motionAfter(i) != Motion.BOUNCE) rails.draw(c, timeline, i)
         }
         for (j in 0 until n) {
             val i = drawOrder[j]
@@ -155,7 +156,7 @@ class Renderer {
         c.restore()
         val marble = look?.marble ?: if (score == null) sphere else builtInBall
         marble.shadow(c, ball, s, ox, oy)
-        if (started && score == null) {
+        if (started) {
             trail.draw(c,timeline,t,ball,s,ox,oy,if (smoothPlayback) min(trailLength, 24) else trailLength)
             if (bi >= 0) particles.draw(c,timeline,t,bi,s,ox,oy,if (smoothPlayback) 28 else 120)
         }
@@ -163,5 +164,9 @@ class Renderer {
         marble.draw(c, ball, pulse, s, ox, oy, t, spin, compression)
         c.restore()
         p.shader=vignette;c.drawRect(0f,0f,w.toFloat(),h.toFloat(),p);p.shader=null
+        val effectiveTitle = overlayConfig.title.ifBlank { score?.plan?.title.orEmpty() }
+        val activeAccent = score?.plan?.scenes?.getOrNull(section)?.palette?.accent ?: theme.accent
+        val dur = if (totalDuration > 0.0) totalDuration else (timeline.beats.lastOrNull() ?: 0.0) + 1.5
+        overlay.draw(c, w, h, t, dur, bi, pulse, activeAccent, overlayConfig.copy(title = effectiveTitle))
     }
 }

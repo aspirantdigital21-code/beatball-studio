@@ -15,7 +15,13 @@ class Timeline(input: DoubleArray, val pathStyle: PathStyle = PathStyle.CLASSIC,
     }
 
     fun motionAfter(index: Int): Motion {
-        val hits = score?.hits ?: return Motion.BOUNCE
+        val hits = score?.hits
+        if (hits == null) {
+            if (pathStyle != PathStyle.CLASSIC && index in 0 until beats.lastIndex && beats[index + 1] - beats[index] > 0.75) {
+                return Motion.RAIL
+            }
+            return Motion.BOUNCE
+        }
         if (index !in 0 until hits.lastIndex) return Motion.BOUNCE
         val section = hits[index].section
         if (section != hits[index + 1].section) return Motion.RAIL

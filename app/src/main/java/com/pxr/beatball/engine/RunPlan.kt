@@ -26,7 +26,9 @@ data class PlannedScene(
     val palette: ScenePalette = ScenePalette.WORKSHOP,
     val marble: MarbleLook = MarbleLook.CHROME,
     val framing: Framing = Framing.FOLLOW,
-    val melody: MelodyContour = MelodyContour.WAVE
+    val melody: MelodyContour = MelodyContour.WAVE,
+    val notes: List<Int> = emptyList(),
+    val chords: List<Int> = emptyList()
 ) {
     init { require(transpose in -7..7 && path != PathStyle.CLASSIC) }
 }

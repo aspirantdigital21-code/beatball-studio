@@ -109,4 +109,10 @@
 <string name="save_marble">Marble material preset (.json)</string>
 <string name="save_track">Track and ladder preset (.json)</string>
 <string name="save_camera">Camera framing preset (.json)</string>
+<string name="path_fall">Falling zigzag</string>
+<string name="export_mp4">Export 60fps MP4</string>
+<string name="exporting">Exporting 60fps MP4… %1$d%%</string>
+<string name="exported">Saved 60fps MP4 to Movies/BeatBall</string>
+<string name="export_error">Export failed: %1$s</string>
+<string name="overlay_hint">Top title overlay (e.g. 01 Faded)</string>
 </resources>

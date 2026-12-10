@@ -41,7 +41,11 @@ import com.google.android.material.tabs.TabLayout
 import com.google.android.material.textfield.TextInputEditText
 import com.google.android.material.textfield.TextInputLayout
 import kotlin.math.roundToInt
+import android.text.Editable
+import android.text.TextWatcher
+import com.pxr.beatball.export.VideoExporter
 import com.pxr.beatball.render.BeatView
+import com.pxr.beatball.render.OverlayConfig
 import com.pxr.beatball.render.SceneFilter
 import com.pxr.beatball.render.ShotMode
 import kotlinx.coroutines.*
@@ -67,6 +71,12 @@ class MainActivity : AppCompatActivity() {
     private var planSeed = 0L
     private var savedRun: SavedRun? = null
     private lateinit var exportButton: Button
+    private lateinit var exportMp4Button: Button
+    private var currentAudioUri: Uri? = null
+    private var currentTimeline: Timeline = Timeline(doubleArrayOf())
+    private var currentDurationSec = 0.0
+    private var exportJob: Job? = null
+    private var exporting = false
     private lateinit var cameraChoice: Spinner
     private lateinit var backgroundChoice: Spinner
     private lateinit var pathChoice: Spinner
@@ -108,11 +118,42 @@ class MainActivity : AppCompatActivity() {
             clearSource()
             info.setText(R.string.decoding)
             job = lifecycleScope.launch {
+                var audio: File? = null
                 try {
-                    val a = withContext(Dispatchers.Default) {
-                        val pcm=AudioDecoder.decode(this@MainActivity,uri); BeatDetector.analyze(pcm.samples,pcm.sampleRate)
+                    if (MidiParser.isMidi(this@MainActivity, uri)) {
+                        val file = File.createTempFile("beatball-midi-", ".wav", cacheDir)
+                        audio = file
+                        val (generated, timeline) = withContext(Dispatchers.Default) {
+                            val ctx = currentCoroutineContext()
+                            val parsed = MidiParser.parse(this@MainActivity, uri)
+                            val gen = GeneratedScore.fromMidi(parsed, settings.seed)
+                            ScoreAudio.write(gen, file) { ctx.ensureActive() }
+                            gen to gen.timeline(settings.path)
+                        }
+                        val fileUri = Uri.fromFile(file)
+                        player.load(fileUri)
+                        generatedAudio = file
+                        currentAudioUri = fileUri
+                        currentDurationSec = generated.seconds.toDouble()
+                        score = generated
+                        currentTimeline = timeline
+                        beatView.totalDuration = currentDurationSec
+                        beatView.setTimeline(timeline)
+                        ready = true
+                        info.text = getString(R.string.generated_stats, generated.seconds, generated.sections, generated.bpm)
+                        sync()
+                    } else {
+                        val (pcm, a) = withContext(Dispatchers.Default) {
+                            val decoded = AudioDecoder.decode(this@MainActivity, uri)
+                            decoded to BeatDetector.analyze(decoded.samples, decoded.sampleRate)
+                        }
+                        currentAudioUri = uri
+                        currentDurationSec = pcm.samples.size.toDouble() / pcm.sampleRate
+                        beatView.totalDuration = currentDurationSec
+                        analysis = a
+                        repick()
+                        player.load(uri)
                     }
-                    analysis=a; repick(); player.load(uri)
                 } catch(e: CancellationException){throw e} catch(e: Exception){ready=false; player.release(); sync(); info.setText(R.string.decode_error)}
             }
         }
@@ -126,6 +167,7 @@ class MainActivity : AppCompatActivity() {
         player=PlayerController(this){sync()}
         val root=FrameLayout(this); beatView=BeatView(this,{player.time},{player.playing},{player.started}); root.addView(beatView,FrameLayout.LayoutParams(-1,-1))
         beatView.offset=(settings.offset-40)*.005; beatView.zoom=.75f+settings.zoom*.01f; beatView.trailLength=settings.trail
+        beatView.overlayConfig = OverlayConfig(title = settings.overlayTitle, showCounter = settings.overlayTitle.isNotBlank())
         beatView.setTheme(ThemeRegistry.find(settings.themeId))
         val controls=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(16),dp(12),dp(16),dp(14)); background=GradientDrawable().apply { setColor(0xf7191b25.toInt()); cornerRadius=dp(28).toFloat(); setStroke(dp(1),0xff383b4d.toInt()) } }
         val params=FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM).apply { setMargins(dp(8),0,dp(8),dp(20)) }
@@ -158,7 +200,7 @@ class MainActivity : AppCompatActivity() {
             for(s in sliders){s.thumbTintList=ColorStateList.valueOf(color);s.progressTintList=ColorStateList.valueOf(color)}
         }
         fun button(label: Int,action: ()->Unit): Button = MaterialButton(this).apply { cornerRadius=dp(14);tinted.add(this);setText(label); setOnClickListener{action()}; row.addView(this,LinearLayout.LayoutParams(0,-2,1f).apply { if (row.childCount > 0) marginStart=dp(6) }) }
-        button(R.string.pick_song){picker.launch(arrayOf("audio/*"))}; play=button(R.string.play){if(ready)player.toggle()}; restart=button(R.string.restart){if(ready)player.restart()}
+        button(R.string.pick_song){picker.launch(arrayOf("audio/*", "audio/midi", "audio/x-midi", "application/octet-stream"))}; play=button(R.string.play){if(ready)player.toggle()}; restart=button(R.string.restart){if(ready)player.restart()}
         val tabs = TabLayout(this)
         controls.addView(tabs, LinearLayout.LayoutParams(-1, dp(46)))
         val pages = Array(3) {
@@ -191,6 +233,13 @@ class MainActivity : AppCompatActivity() {
         }
         createPage.addView(generate, LinearLayout.LayoutParams(-1, -2))
         val files = LinearLayout(this)
+        exportMp4Button = MaterialButton(this).apply {
+            setText(R.string.export_mp4)
+            cornerRadius = dp(12)
+            tinted.add(this)
+            setOnClickListener { startMp4Export() }
+        }
+        createPage.addView(exportMp4Button, LinearLayout.LayoutParams(-1, -2))
         createPage.addView(files)
         exportButton = MaterialButton(this).apply {
             setText(R.string.save_assets)
@@ -296,9 +345,26 @@ class MainActivity : AppCompatActivity() {
             }
         }
         val paths=PathStyle.values()
-        val pathLabels=intArrayOf(R.string.path_classic,R.string.path_auto,R.string.path_zigzag,R.string.path_circle,R.string.path_spiral,R.string.path_wave,R.string.path_free,R.string.path_switchback,R.string.path_braid)
+        val pathLabels=intArrayOf(R.string.path_classic,R.string.path_auto,R.string.path_zigzag,R.string.path_circle,R.string.path_spiral,R.string.path_wave,R.string.path_free,R.string.path_switchback,R.string.path_braid,R.string.path_fall)
         val pathRow=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
         lookPage.addView(pathRow)
+        val titleInput = EditText(this).apply {
+            setHint(R.string.overlay_hint)
+            setText(settings.overlayTitle)
+            setTextColor(Color.WHITE)
+            setHintTextColor(0x88cccccc.toInt())
+            isSingleLine = true
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+                override fun afterTextChanged(s: Editable?) {
+                    val txt = s?.toString().orEmpty()
+                    settings.overlayTitle = txt
+                    beatView.overlayConfig = OverlayConfig(title = txt, showCounter = txt.isNotBlank())
+                }
+            })
+        }
+        lookPage.addView(titleInput, LinearLayout.LayoutParams(-1, -2))
         pathRow.addView(TextView(this).apply { setText(R.string.path_style) },LinearLayout.LayoutParams(dp(105),-2))
         val spinner=Spinner(this).apply {
             adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,pathLabels.map { getString(it) })
@@ -735,6 +801,7 @@ class MainActivity : AppCompatActivity() {
                     Timeline(r.beats, path, seed, strengths)
                 }
             }
+            currentTimeline = timeline
             beatView.setTimeline(timeline)
             ready = timeline.beats.size >= 2
             if (r != null) {
@@ -743,8 +810,48 @@ class MainActivity : AppCompatActivity() {
             sync()
         }
     }
-    private fun sync(){ if(!::play.isInitialized)return; play.setText(if(player.playing)R.string.pause else R.string.play); play.isEnabled=ready && player.isReady; if (::exportButton.isInitialized) exportButton.isEnabled = savedRun != null; restart.isEnabled=play.isEnabled; if(player.playing)window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); beatView.invalidate() }
+    private fun startMp4Export() {
+        if (!ready || exporting) return
+        player.pause()
+        exporting = true
+        sync()
+        val bgOverride = BackgroundId.values().firstOrNull { it.name == settings.backgroundId }
+        val dur = currentDurationSec.coerceAtLeast((currentTimeline.beats.lastOrNull() ?: 0.0) + 1.5)
+        val req = VideoExporter.Request(
+            timeline = currentTimeline,
+            theme = ThemeRegistry.find(settings.themeId),
+            backgroundOverride = bgOverride,
+            shot = settings.shot,
+            filter = settings.filter,
+            zoom = beatView.zoom,
+            trailLength = beatView.trailLength,
+            offset = beatView.offset,
+            overlayConfig = beatView.overlayConfig,
+            audioUri = currentAudioUri,
+            durationSec = dur
+        )
+        exportJob = lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.Default) {
+                    VideoExporter.export(this@MainActivity, req) { progress ->
+                        runOnUiThread { info.text = getString(R.string.exporting, (progress * 100).roundToInt()) }
+                    }
+                }
+                info.setText(R.string.exported)
+                Toast.makeText(this@MainActivity, R.string.exported, Toast.LENGTH_LONG).show()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                info.text = getString(R.string.export_error, e.message ?: "error")
+            } finally {
+                exporting = false
+                sync()
+            }
+        }
+    }
+
+    private fun sync(){ if(!::play.isInitialized)return; play.setText(if(player.playing)R.string.pause else R.string.play); play.isEnabled=ready && player.isReady && !exporting; if (::exportButton.isInitialized) exportButton.isEnabled = savedRun != null && !exporting; if (::exportMp4Button.isInitialized) exportMp4Button.isEnabled = ready && !exporting; restart.isEnabled=play.isEnabled; if(player.playing || exporting)window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); beatView.invalidate() }
     private fun dp(n:Int)=(n*resources.displayMetrics.density+.5f).toInt()
     override fun onStop(){super.onStop(); player.pause()}
-    override fun onDestroy(){aiJob?.cancel(); job?.cancel(); layoutJob?.cancel(); player.release(); generatedAudio?.delete(); super.onDestroy()}
+    override fun onDestroy(){aiJob?.cancel(); job?.cancel(); exportJob?.cancel(); layoutJob?.cancel(); player.release(); generatedAudio?.delete(); super.onDestroy()}
 }
