@@ -67,6 +67,9 @@ class MainActivity : AppCompatActivity() {
     private var planSeed = 0L
     private var savedRun: SavedRun? = null
     private lateinit var exportButton: Button
+    private lateinit var cameraChoice: Spinner
+    private lateinit var backgroundChoice: Spinner
+    private lateinit var pathChoice: Spinner
 
     private enum class Export(
         val title: Int,
@@ -227,11 +230,11 @@ class MainActivity : AppCompatActivity() {
         }
         controls.addView(info, 2)
         lookPage.addView(ThemeChipsAdapter(this,settings.themeId){theme -> settings.themeId=theme.id;beatView.setTheme(theme);accent(theme.accent)})
-        fun <T> option(page: LinearLayout, label: Int, values: List<T>, labels: List<Int>, selected: T, change: (T) -> Unit) {
+        fun <T> option(page: LinearLayout, label: Int, values: List<T>, labels: List<Int>, selected: T, change: (T) -> Unit): Spinner {
             val optionRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
             page.addView(optionRow)
             optionRow.addView(TextView(this).apply { setText(label); setTextColor(0xffd1d5e7.toInt()) }, LinearLayout.LayoutParams(dp(116), -2))
-            optionRow.addView(Spinner(this).apply {
+            val spin = Spinner(this).apply {
                 adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
                     labels.map { getString(it) })
                 setSelection(values.indexOf(selected))
@@ -241,7 +244,9 @@ class MainActivity : AppCompatActivity() {
                         change(values[position])
                     }
                 }
-            }, LinearLayout.LayoutParams(0, dp(44), 1f))
+            }
+            optionRow.addView(spin, LinearLayout.LayoutParams(0, dp(44), 1f))
+            return spin
         }
         option(createPage, R.string.run_length, listOf(15, 30, 60, 120, 180),
             listOf(R.string.seconds_15, R.string.seconds_30, R.string.seconds_60, R.string.seconds_120, R.string.seconds_180), duration) {
@@ -261,7 +266,7 @@ class MainActivity : AppCompatActivity() {
                 beatView.setSmoothPlayback(it)
             }
         }
-        option(lookPage, R.string.shot, ShotMode.entries, ShotMode.entries.map { it.label }, settings.shot) {
+        cameraChoice = option(lookPage, R.string.shot, ShotMode.entries, ShotMode.entries.map { it.label }, settings.shot) {
             if (settings.shot != it) { settings.shot = it; beatView.setShot(it) }
         }
         option(lookPage, R.string.filter, SceneFilter.entries, SceneFilter.entries.map { it.label }, settings.filter) {
@@ -280,6 +285,7 @@ class MainActivity : AppCompatActivity() {
             adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,backgroundNames.map{getString(it)})
             setSelection(backgroundIds.indexOfFirst{it.name==settings.backgroundId}+1)
         }
+        backgroundChoice = backgroundSpinner
         backgroundRow.addView(backgroundSpinner,LinearLayout.LayoutParams(0,-2,1f))
         beatView.setBackground(backgroundIds.firstOrNull{it.name==settings.backgroundId})
         backgroundSpinner.onItemSelectedListener=object:AdapterView.OnItemSelectedListener{
@@ -298,6 +304,7 @@ class MainActivity : AppCompatActivity() {
             adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,pathLabels.map { getString(it) })
             setSelection(paths.indexOf(settings.path))
         }
+        pathChoice = spinner
         pathRow.addView(spinner,LinearLayout.LayoutParams(0,-2,1f))
         spinner.onItemSelectedListener=object:AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent:AdapterView<*>?) {}
@@ -337,6 +344,17 @@ class MainActivity : AppCompatActivity() {
         path: PathStyle = if (plan == null) settings.path else PathStyle.AUTO
     ) {
         clearSource()
+        if (plan != null) {
+            // Start an AI run in the plan's look, even after inspecting a manual look.
+            settings.shot = ShotMode.THEME
+            settings.backgroundId = "AUTO"
+            settings.path = path
+            beatView.setShot(ShotMode.THEME)
+            beatView.setBackground(null)
+            cameraChoice.setSelection(ShotMode.THEME.ordinal)
+            backgroundChoice.setSelection(0)
+            pathChoice.setSelection(path.ordinal)
+        }
         info.setText(R.string.generating_run)
         job = lifecycleScope.launch {
             var audio: File? = null
