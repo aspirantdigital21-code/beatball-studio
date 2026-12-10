@@ -152,6 +152,10 @@ class FilamentStage(
     var smoothPlayback: Boolean = false
     var totalDuration: Double = 0.0
 
+    private var wallPadsX = FloatArray(0)
+    private var wallPadsY = FloatArray(0)
+    private var wallTilts = FloatArray(0)
+
     private var viewportW = 1
     private var viewportH = 1
     private val ballPos = Timeline.Position()
@@ -391,6 +395,69 @@ class FilamentStage(
     fun setTimeline(value: Timeline) {
         timeline = value
         cameraCtrl = CameraController(value, shot.camera ?: theme.camera)
+        buildWallLayout(value)
+    }
+
+    /**
+     * Generates a strictly downward, non-overlapping 3D wall-mounted course for wall themes:
+     * - Guaranteed 3D clearance >= 1.32 units (tubes are 0.78 units long -> ZERO overlap/clipping)
+     * - Strictly downward gravity (-Y) on every beat (no inverted upward climbing)
+     * - Bounded horizontally in [-1.52, +1.52] so 5-7 stands stay framed on screen (no empty wall gaps!)
+     */
+    private fun buildWallLayout(tl: Timeline) {
+        val n = tl.beats.size
+        val xs = FloatArray(n)
+        val ys = FloatArray(n)
+        val tilts = FloatArray(n)
+        if (n == 0) {
+            wallPadsX = xs; wallPadsY = ys; wallTilts = tilts
+            return
+        }
+        var x = 0f
+        var y = 0f
+        var side = if ((tl.seed and 1L) == 0L) 1f else -1f
+        for (i in 0 until n) {
+            xs[i] = x
+            ys[i] = y
+            if (i == n - 1) break
+            val dt = (tl.beats[i + 1] - tl.beats[i]).coerceIn(0.08, 1.35).toFloat()
+            var dy = -(0.74f + min(0.62f, dt * 0.88f))
+            val dx = when (tl.pathStyle) {
+                PathStyle.CASCADE, PathStyle.SWITCHBACK -> {
+                    val s = if ((i / 3) % 2 == 0) 1f else -1f
+                    s * (0.78f + min(0.32f, dt * 0.40f))
+                }
+                PathStyle.ORBIT_DROP, PathStyle.WAVE, PathStyle.BRAID -> {
+                    val targetX = 1.38f * sin((i + 1) * 0.88f)
+                    val delta = targetX - x
+                    if (abs(delta) < 0.58f) (if (delta >= 0f) 0.78f else -0.78f) else delta
+                }
+                else -> {
+                    // Alternating crisp left-right zigzag across screen width
+                    val mag = 1.02f + min(0.46f, dt * 0.52f)
+                    val targetX = side * mag
+                    side = -side
+                    targetX - x
+                }
+            }
+            val nx = (x + dx).coerceIn(-1.52f, 1.52f)
+            val realDx = nx - x
+            // Guarantee minimum 3D separation >= 1.32 units so 0.78-unit tubes/bars NEVER touch or fuse!
+            if (hypot(realDx, dy) < 1.32f) {
+                dy = -sqrt((1.32f * 1.32f - realDx * realDx).coerceAtLeast(0.52f))
+            }
+            x = nx
+            y += dy
+        }
+        for (i in 0 until n) {
+            tilts[i] = if (i < n - 1) {
+                val dxNext = xs[i + 1] - xs[i]
+                (-dxNext * 9.5f).coerceIn(-22f, 22f)
+            } else 0f
+        }
+        wallPadsX = xs
+        wallPadsY = ys
+        wallTilts = tilts
     }
 
     fun setBackground(id: BackgroundId?) { backgroundOverride = id }
@@ -500,36 +567,34 @@ class FilamentStage(
         val bz: Float
         val baseBallY: Float
 
-        if (wallBounce) {
+        if (wallBounce && wallPadsX.size == timeline.beats.size) {
             if (bi < 0) {
                 val u = max(0.0, (t - (timeline.beats[0] - 0.9)) / 0.9).toFloat()
-                bx = (timeline.pads[0].x * scaleX).toFloat()
-                baseBallY = (timeline.pads[0].y * scaleY * ySign).toFloat()
-                by = baseBallY + 2.4f * (1f - u) * (1f - u)
-            } else if (bi >= timeline.pads.lastIndex) {
-                bx = (timeline.pads[bi].x * scaleX).toFloat()
-                baseBallY = (timeline.pads[bi].y * scaleY * ySign).toFloat()
+                bx = wallPadsX[0]
+                baseBallY = wallPadsY[0]
+                by = baseBallY + 2.1f * (1f - u) * (1f - u)
+            } else if (bi >= wallPadsX.lastIndex) {
+                bx = wallPadsX[bi]
+                baseBallY = wallPadsY[bi]
                 by = baseBallY
             } else {
                 val dt = (timeline.beats[bi + 1] - timeline.beats[bi]).coerceAtLeast(0.04)
                 val hold = timeline.contactDuration(bi)
                 val u = ((t - timeline.beats[bi] - hold) / (dt - hold).coerceAtLeast(0.02)).coerceIn(0.0, 1.0).toFloat()
-                val a = timeline.pads[bi]
-                val b = timeline.pads[bi + 1]
-                val x0 = (a.x * scaleX).toFloat(); val y0 = (a.y * scaleY * ySign).toFloat()
-                val x1 = (b.x * scaleX).toFloat(); val y1 = (b.y * scaleY * ySign).toFloat()
+                val x0 = wallPadsX[bi]; val y0 = wallPadsY[bi]
+                val x1 = wallPadsX[bi + 1]; val y1 = wallPadsY[bi + 1]
                 if (timeline.hasRailAfter(bi)) {
                     val dx = x1 - x0; val dy = y1 - y0
                     val dist = hypot(dx, dy).coerceAtLeast(0.01f)
-                    val bend = (timeline.railBend(bi) * scaleY).toFloat()
+                    val bend = if (bi % 2 == 0) 0.28f else -0.28f
                     val curve = 4f * bend * u * (1f - u) / dist
                     bx = x0 + dx * u - dy * curve
                     baseBallY = y0 + dy * u + dx * curve
                     by = baseBallY
                 } else {
-                    // Crisp, beat-locked gravity arc (compact apex so impact reads dead-on the beat just like 2D!)
+                    // Crisp, gravity-accurate parabolic drop with clear apex above pad[bi] so ball NEVER clips corners!
                     val dy = y1 - y0
-                    val minApex = (dt * 0.76).coerceIn(0.24, 0.78).toFloat()
+                    val minApex = (dt * 0.92).coerceIn(0.32, 0.85).toFloat()
                     val s1 = sqrt(abs(dy) + minApex)
                     val s2 = sqrt(minApex)
                     val arcH = ((s1 + s2) * (s1 + s2)) * 0.25f
@@ -547,11 +612,19 @@ class FilamentStage(
             bz = Z_PAD_FRONT * 0.78f + bounceLift
         }
 
-        // Smooth camera tracking slightly ahead of the falling marble so current bounce + next 4 stands stay centered
-        val rawCx = (camPos.x * scaleX).toFloat()
-        val rawCy = (camPos.y * scaleY * ySign).toFloat()
-        val cx = rawCx * 0.65f + bx * 0.35f
-        val cy = rawCy * 0.65f + baseBallY * 0.35f
+        // Rock-steady studio camera: in wall mode keep X gently centered near 0 so full left-right zigzag stays framed,
+        // and track Y smoothly slightly below the ball so the upcoming 5-7 stands are ALWAYS visible!
+        val cx: Float
+        val cy: Float
+        if (wallBounce && wallPadsX.size == timeline.beats.size) {
+            cx = bx * 0.28f
+            cy = baseBallY - 0.55f
+        } else {
+            val rawCx = (camPos.x * scaleX).toFloat()
+            val rawCy = (camPos.y * scaleY * ySign).toFloat()
+            cx = rawCx * 0.65f + bx * 0.35f
+            cy = rawCy * 0.65f + baseBallY * 0.35f
+        }
 
         val camStyle = shot.camera ?: theme.camera
         val framing = if (shot == ShotMode.THEME) plannedScene?.framing?.scale ?: 1f else shot.scale
@@ -591,7 +664,11 @@ class FilamentStage(
         }
         val wallClearCoat = if (activeBg in listOf(BackgroundId.PURPLE_TILES, BackgroundId.MARBLE)) 0.35f else 0.0f
         val groutColor = if (activeBg == BackgroundId.PURPLE_TILES || activeBg == BackgroundId.TILES) 0xffeef0f8.toInt() else accent
-        val patScale = if (activeBg in listOf(BackgroundId.PURPLE_TILES, BackgroundId.TILES, BackgroundId.CONCRETE_GRID, BackgroundId.NEON_GRID)) 48f else 24f
+        val patScale = when (activeBg) {
+            BackgroundId.CONCRETE_GRID -> 32f
+            BackgroundId.PURPLE_TILES, BackgroundId.TILES, BackgroundId.NEON_GRID -> 48f
+            else -> 24f
+        }
         wallMat.setLit(
             tileA, tileB, groutColor,
             metallic = 0.02f, roughness = wallRough, clearCoat = wallClearCoat, reflectance = 0.38f,
@@ -692,9 +769,9 @@ class FilamentStage(
         for (i in first..last) {
             if (slotIdx >= PAD_POOL) break
             val pad = timeline.pads[i]
-            val px = (pad.x * scaleX).toFloat()
-            val py = (pad.y * scaleY * ySign).toFloat()
-            if (abs(px - cx) > 9.5f || abs(py - cy) > 13.0f) continue
+            val px = if (wallBounce && i < wallPadsX.size) wallPadsX[i] else (pad.x * scaleX).toFloat()
+            val py = if (wallBounce && i < wallPadsY.size) wallPadsY[i] else (pad.y * scaleY * ySign).toFloat()
+            if (abs(px - cx) > 8.5f || abs(py - cy) > 12.0f) continue
 
             val slot = padSlots[slotIdx++]
             val age = t - timeline.beats[i]
@@ -713,26 +790,23 @@ class FilamentStage(
             }
             ensurePadMesh(slot, shape)
 
-            // Compute natural physical bounce tilt from next pad direction (clamped to +-22 deg so top surface always faces UP!)
-            val rotDeg = if (wallBounce) {
-                val nextPad = timeline.pads.getOrNull(i + 1)
-                val dxNext = if (nextPad != null) ((nextPad.x - pad.x) * scaleX).toFloat() else 0f
-                (-dxNext * 11f).coerceIn(-22f, 22f)
+            val rotDeg = if (wallBounce && i < wallTilts.size) {
+                wallTilts[i]
             } else {
                 (-pad.rotation * 180.0 / PI).toFloat()
             }
             val palette = theme.pad.colors
             val padCol = palette[Math.floorMod(pad.colorIndex, palette.size)]
-            val recoil = (sp * 0.075).toFloat()
+            val recoil = (sp * 0.065).toFloat()
 
-            // Half-thickness of the stand along its local UP normal (+Y) so ball bottom kisses the exact playable top face!
+            // Exact half-thickness matching compact 3D meshes so ball kisses the TOP EDGE with zero clipping!
             val padHalfThick = when (shape) {
-                PadShape.PIANO_BAR -> 0.105f
-                PadShape.DRUM_DISC, PadShape.PLATE -> 0.065f
-                PadShape.NEON_CYLINDER -> 0.22f
-                PadShape.BOOMWHACKER, PadShape.TUBE -> 0.21f
+                PadShape.PIANO_BAR -> 0.092f
+                PadShape.DRUM_DISC, PadShape.PLATE -> 0.062f
+                PadShape.NEON_CYLINDER -> 0.185f
+                PadShape.BOOMWHACKER, PadShape.TUBE -> 0.162f
                 PadShape.MECHANICAL -> 0.095f
-                else -> 0.14f
+                else -> 0.13f
             }
             val rad = Math.toRadians(rotDeg.toDouble())
             val nUpX = (-sin(rad)).toFloat()
@@ -744,15 +818,14 @@ class FilamentStage(
 
             when (shape) {
                 PadShape.PIANO_BAR -> {
-                    // Cantilevered horizontal piano bar protruding straight OUT from the wall (Z = 0.15..1.38) with flat playable top!
-                    setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT + recoilZ, 0f, 0f, rotDeg, 0.88f, 0.92f, 1.15f)
+                    setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT + recoilZ, 0f, 0f, rotDeg, 0.70f, 0.80f, 0.92f)
                     slot.padMat.setLit(
                         padCol, padCol, theme.pad.edge,
                         metallic = 0.62f, roughness = 0.22f, clearCoat = 0.60f, reflectance = 0.68f,
-                        emissiveColor = padCol, emissiveStrength = flash * 2.6f,
+                        emissiveColor = padCol, emissiveStrength = flash * 2.2f,
                         flash = flash, pulse = pulse.toFloat()
                     )
-                    placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0.26f, rodLen = Z_PAD_FRONT * 0.72f, twin = true)
+                    placeMountingPair(slot, mpx, mpy - 0.05f, rotDeg, spread = 0.22f, rodLen = Z_PAD_FRONT, twin = true)
                 }
                 PadShape.DRUM_DISC, PadShape.PLATE -> {
                     // Horizontal cantilevered drum/cymbal paddle (rx = 90 deg puts circular flat face UP +Y!) sticking out from wall!
@@ -783,14 +856,14 @@ class FilamentStage(
                     setTransform(slot.sockB, mpx, mpy, -10f, 0f, 0f, 0f, 0.001f, 0.001f, 0.001f)
                 }
                 PadShape.BOOMWHACKER, PadShape.TUBE -> {
-                    // Hollow open-ended plastic tube mounted at Z_PAD_FRONT with rear chrome rod going straight into wall!
-                    setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT + recoilZ, 0f, 0f, rotDeg, 1.02f, 0.96f, 0.96f)
+                    // Compact hollow plastic Boomwhacker tube (length 0.79 vs min gap 1.32 -> ZERO overlap!) with twin visible wall rods & flanges!
+                    setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT + recoilZ, 0f, 0f, rotDeg, 0.68f, 0.72f, 0.72f)
                     slot.padMat.setLit(
-                        padCol, padCol, 0xffffffff.toInt(),
-                        metallic = 0.06f, roughness = 0.22f, clearCoat = 0.80f,
-                        flash = flash * 0.85f, pulse = pulse.toFloat()
+                        padCol, padCol, padCol,
+                        metallic = 0.06f, roughness = 0.22f, clearCoat = 0.82f,
+                        flash = flash * 0.75f, pulse = pulse.toFloat()
                     )
-                    placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0f, rodLen = Z_PAD_FRONT - 0.14f, twin = false)
+                    placeMountingPair(slot, mpx, mpy - 0.12f, rotDeg, spread = 0.20f, rodLen = Z_PAD_FRONT, twin = true)
                 }
                 PadShape.MECHANICAL -> {
                     if (wallBounce) {
@@ -851,11 +924,11 @@ class FilamentStage(
         val dx = (cos(rad) * spread).toFloat()
         val dy = (sin(rad) * spread).toFloat()
         val len = rodLen.coerceAtLeast(0.15f)
-        setTransform(slot.rodA, px - dx, py - dy, len * 0.5f, 0f, 0f, 0f, 0.042f, 0.042f, len)
-        setTransform(slot.sockA, px - dx, py - dy, 0.03f, 0f, 0f, 0f, 0.105f, 0.105f, 0.06f)
+        setTransform(slot.rodA, px - dx, py - dy, len * 0.5f, 0f, 0f, 0f, 0.048f, 0.048f, len)
+        setTransform(slot.sockA, px - dx, py - dy, 0.035f, 0f, 0f, 0f, 0.145f, 0.145f, 0.07f)
         if (twin) {
-            setTransform(slot.rodB, px + dx, py + dy, len * 0.5f, 0f, 0f, 0f, 0.042f, 0.042f, len)
-            setTransform(slot.sockB, px + dx, py + dy, 0.03f, 0f, 0f, 0f, 0.105f, 0.105f, 0.06f)
+            setTransform(slot.rodB, px + dx, py + dy, len * 0.5f, 0f, 0f, 0f, 0.048f, 0.048f, len)
+            setTransform(slot.sockB, px + dx, py + dy, 0.035f, 0f, 0f, 0f, 0.145f, 0.145f, 0.07f)
         } else {
             setTransform(slot.rodB, px, py, -10f, 0f, 0f, 0f, 0.001f, 0.001f, 0.001f)
             setTransform(slot.sockB, px, py, -10f, 0f, 0f, 0f, 0.001f, 0.001f, 0.001f)
@@ -871,8 +944,10 @@ class FilamentStage(
             if (motion == Motion.BOUNCE) continue
             val a = timeline.pads[i]
             val b = timeline.pads[i + 1]
-            val ax = (a.x * scaleX).toFloat(); val ay = (a.y * scaleY * ySign).toFloat() - railDropY
-            val bx = (b.x * scaleX).toFloat(); val by = (b.y * scaleY * ySign).toFloat() - railDropY
+            val ax = if (wallBounce && i < wallPadsX.size) wallPadsX[i] else (a.x * scaleX).toFloat()
+            val ay = (if (wallBounce && i < wallPadsY.size) wallPadsY[i] else (a.y * scaleY * ySign).toFloat()) - railDropY
+            val bx = if (wallBounce && i + 1 < wallPadsX.size) wallPadsX[i + 1] else (b.x * scaleX).toFloat()
+            val by = (if (wallBounce && i + 1 < wallPadsY.size) wallPadsY[i + 1] else (b.y * scaleY * ySign).toFloat()) - railDropY
             val dx = bx - ax; val dy = by - ay
             val dist = hypot(dx, dy).coerceAtLeast(0.01f)
             val nx = -dy / dist; val ny = dx / dist
@@ -1042,8 +1117,8 @@ class FilamentStage(
             val life = theme.particle.lifetime
             if (age in 0.0..life) {
                 val pad = timeline.pads[bi]
-                val px = (pad.x * scaleX).toFloat()
-                val py = (pad.y * scaleY * ySign).toFloat()
+                val px = if (wallBounce && bi < wallPadsX.size) wallPadsX[bi] else (pad.x * scaleX).toFloat()
+                val py = if (wallBounce && bi < wallPadsY.size) wallPadsY[bi] else (pad.y * scaleY * ySign).toFloat()
                 val burst = min(14, theme.particle.count)
                 val fade = (1.0 - age / life).toFloat().coerceIn(0f, 1f)
                 for (k in 0 until burst) {

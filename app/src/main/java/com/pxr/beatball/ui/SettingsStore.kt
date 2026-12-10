@@ -13,7 +13,7 @@ class SettingsStore(context: Context) {
         enumValues<T>().firstOrNull { it.name == prefs.getString(key, null) } ?: default
 
     var hitMode: HitMode
-        get() = option("hitMode", HitMode.BALANCED)
+        get() = option("hitMode", HitMode.MELODY)
         set(value) { prefs.edit().putString("hitMode", value.name).apply() }
     var shot: ShotMode
         get() = option("shot", ShotMode.THEME)

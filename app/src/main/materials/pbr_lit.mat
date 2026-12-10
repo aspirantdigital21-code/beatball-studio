@@ -47,17 +47,18 @@ fragment {
             roughness = mix(roughness, 0.88, grout);
             clearCoat = mix(clearCoat, 0.0, grout);
         }
-        // Mode 2: Architectural Concrete Panel Grid (Video 6 Boomwhackers)
+        // Mode 2: Architectural Concrete Panel Grid (crisp H + V recessed panel seams + bevel highlight)
         else if (mode >= 1.5 && mode < 2.5) {
             vec2 g = uv * scale;
             vec2 f = fract(g);
-            float seam = 1.0 - smoothstep(0.008, 0.018, min(f.x, f.y));
-            float hi = smoothstep(0.018, 0.028, min(f.x, f.y)) * (1.0 - smoothstep(0.028, 0.044, min(f.x, f.y)));
-            float grad = 0.94 + 0.08 * (1.0 - f.x * 0.55);
+            float dEdge = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y));
+            float seam = 1.0 - smoothstep(0.018, 0.036, dEdge);
+            float hi = smoothstep(0.032, 0.048, min(f.x, f.y)) * (1.0 - smoothstep(0.048, 0.075, min(f.x, f.y)));
+            float grad = 0.92 + 0.10 * (1.0 - f.x * 0.45 - f.y * 0.35);
             col = materialParams.baseColor.rgb * grad;
-            col = mix(col, materialParams.colorB.rgb * 0.52, seam);
-            col += vec3(0.05) * hi;
-            roughness = mix(roughness, 0.94, seam);
+            col = mix(col, materialParams.colorB.rgb * 0.45, seam * 0.88);
+            col += vec3(0.075) * hi;
+            roughness = mix(roughness, 0.96, seam);
         }
         // Mode 3: Studio Wall with Soft Lighting & Vertical Panel Seam (Videos 1-5)
         else if (mode >= 2.5 && mode < 3.5) {
@@ -133,11 +134,11 @@ fragment {
             roughness = 0.25;
         }
 
-        // Smooth musical colored neon pulse on impact (no harsh flat grey/white strobe!)
+        // Saturated neon pop on impact: preserves rich tube/bar color without washing out to white/pastel!
         if (flash > 0.005) {
-            vec3 glowTint = mix(materialParams.accentColor.rgb, vec3(1.0), 0.18);
-            col = mix(col, glowTint, clamp(flash * 0.58, 0.0, 0.68));
-            em += glowTint * (flash * 2.15);
+            vec3 richPop = max(col * 1.35, materialParams.accentColor.rgb * 0.65);
+            col = mix(col, richPop, clamp(flash * 0.45, 0.0, 0.48));
+            em += col * (flash * 1.95) + materialParams.accentColor.rgb * (flash * 0.45);
         }
 
         material.baseColor = vec4(col, 1.0);
