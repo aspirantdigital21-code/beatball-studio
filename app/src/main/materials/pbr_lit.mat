@@ -133,10 +133,11 @@ fragment {
             roughness = 0.25;
         }
 
-        // Crisp HDR white + neon flash on bounce impact
+        // Smooth musical colored neon pulse on impact (no harsh flat grey/white strobe!)
         if (flash > 0.005) {
-            col = mix(col, vec3(1.0), clamp(flash * 0.78, 0.0, 0.94));
-            em += mix(materialParams.accentColor.rgb, vec3(1.0), 0.52) * (flash * 3.0);
+            vec3 glowTint = mix(materialParams.accentColor.rgb, vec3(1.0), 0.18);
+            col = mix(col, glowTint, clamp(flash * 0.58, 0.0, 0.68));
+            em += glowTint * (flash * 2.15);
         }
 
         material.baseColor = vec4(col, 1.0);

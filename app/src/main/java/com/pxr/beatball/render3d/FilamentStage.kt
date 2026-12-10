@@ -46,11 +46,11 @@ class FilamentStage(
             }
         }
 
-        private const val WORLD_SCALE = 0.0132f
-        private const val WORLD_SCALE_X = 0.0205f
-        private const val WORLD_SCALE_Y = 0.0132f
-        private const val Z_PAD_FRONT = 1.05f
-        private const val PAD_POOL = 20
+        private const val WORLD_SCALE = 0.0112f
+        private const val WORLD_SCALE_X = 0.0112f
+        private const val WORLD_SCALE_Y = 0.0112f
+        private const val Z_PAD_FRONT = 0.96f
+        private const val PAD_POOL = 26
         private const val RAIL_SEG_POOL = 64
         private const val RAIL_PIN_POOL = 36
         private const val PROP_POOL = 10
@@ -489,27 +489,29 @@ class FilamentStage(
         val wallBounce = !isCeramicFloor
         val scaleX = if (wallBounce) WORLD_SCALE_X else WORLD_SCALE
         val scaleY = if (wallBounce) WORLD_SCALE_Y else WORLD_SCALE
-        val bounceLift = (ballPos.z * scaleY * 0.88f).toFloat()
+        val bounceLift = (ballPos.z * scaleY * 0.54f).toFloat()
 
         val bx = (ballPos.x * scaleX).toFloat()
-        // Wall-mounted mode: ball moves in Z = Z_PAD_FRONT plane & bounces naturally UP (+Y) off cantilevered top surfaces!
         val by = (-ballPos.y * scaleY).toFloat() + if (wallBounce) bounceLift else 0f
         val bz = if (wallBounce) Z_PAD_FRONT else (Z_PAD_FRONT * 0.78f + bounceLift)
-        val cx = (camPos.x * scaleX).toFloat()
-        val cy = (-camPos.y * scaleY).toFloat()
+        // Blend camera smoothly toward actual ball position so the ball & nearby stands NEVER vanish off-screen
+        val rawCx = (camPos.x * scaleX).toFloat()
+        val rawCy = (-camPos.y * scaleY).toFloat()
+        val cx = rawCx * 0.58f + bx * 0.42f
+        val cy = rawCy * 0.58f + ((-ballPos.y * scaleY).toFloat()) * 0.42f
 
         val camStyle = shot.camera ?: theme.camera
         val framing = if (shot == ShotMode.THEME) plannedScene?.framing?.scale ?: 1f else shot.scale
-        val dist = (10.6f / (zoom * framing * (1f + (camStyle.zoomPunch * pulse).toFloat()))).coerceIn(5.4f, 22f)
-        val shake = if (started) (sin(t * 137.0) * camStyle.shake * pulse * 0.012).toFloat() else 0f
+        val dist = (11.4f / (zoom * framing * (1f + (camStyle.zoomPunch * 0.45 * pulse).toFloat()))).coerceIn(6.2f, 22f)
+        val shake = if (started) (sin(t * 95.0) * camStyle.shake * pulse * 0.005).toFloat() else 0f
 
-        // Oblique cinematic 3/4 side angle (camera offset left-front looking across the wall) so every cantilevered stand & rod shows true 3D depth!
-        val eyeX = cx + shake + if (isCeramicFloor) 0.65f else -3.85f
-        val eyeY = cy + if (isCeramicFloor) -4.4f else 0.55f
-        val eyeZ = dist * if (isCeramicFloor) 1.0f else 0.94f
+        // Balanced 3/4 cinematic studio angle: clear wall-mounted depth & visible mounting flanges without dizzy panning
+        val eyeX = cx + shake + if (isCeramicFloor) 0.65f else -2.35f
+        val eyeY = cy + if (isCeramicFloor) -4.4f else -0.65f
+        val eyeZ = dist * if (isCeramicFloor) 1.0f else 0.96f
         camera.lookAt(
             eyeX.toDouble(), eyeY.toDouble(), eyeZ.toDouble(),
-            (cx + shake + if (wallBounce) 0.20f else 0f).toDouble(), cy.toDouble(), 0.58,
+            (cx + shake).toDouble(), cy.toDouble(), 0.52,
             0.0, 1.0, 0.0
         )
 
@@ -630,21 +632,22 @@ class FilamentStage(
         }
 
         // Update Visible 3D Pads + Wall-Mounted Rear Rods + Flush Wall Sockets
-        val first = max(0, max(bi, 0) - 4)
-        val last = min(timeline.beats.lastIndex, max(bi, 0) + 12)
+        val first = max(0, max(bi, 0) - 6)
+        val last = min(timeline.beats.lastIndex, max(bi, 0) + 16)
         var slotIdx = 0
         for (i in first..last) {
             if (slotIdx >= PAD_POOL) break
             val pad = timeline.pads[i]
             val px = (pad.x * scaleX).toFloat()
             val py = (-pad.y * scaleY).toFloat()
-            if (abs(px - cx) > 8.5f || abs(py - cy) > 11.5f) continue
+            if (abs(px - cx) > 9.5f || abs(py - cy) > 13.0f) continue
 
             val slot = padSlots[slotIdx++]
             val age = t - timeline.beats[i]
             val strength = timeline.impactAt(i)
-            val sp = if (age >= 0.0 && age < 0.45) exp(-age * 9.0) * cos(age * 28.0) * strength else 0.0
-            val flash = if (age >= 0.0) (exp(-age * 7.5) * strength).toFloat() else 0f
+            val sp = if (age >= 0.0 && age < 0.42) exp(-age * 9.5) * cos(age * 24.0) * strength else 0.0
+            // Smooth musical decay instead of rapid harsh strobe
+            val flash = if (age >= 0.0) (exp(-age * 4.8) * strength).toFloat() else 0f
 
             val inst = score?.hits?.getOrNull(i)?.instrument
             val shape = when (inst) {
@@ -710,16 +713,20 @@ class FilamentStage(
                     placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0f, rodLen = Z_PAD_FRONT - 0.18f, twin = false)
                 }
                 PadShape.NEON_CYLINDER -> {
-                    // Sleek cylinder jutting straight OUT from the wall along Z; ball bounces on its upper barrel!
-                    setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT * 0.62f + recoilZ, 0f, 0f, rotDeg, 0.22f, 0.22f, Z_PAD_FRONT * 1.18f)
-                    val idleDark = 0xff161a24.toInt()
+                    // Wall-mounted neon cylinder with visible rear stem + wide steel wall flange bolted to Z=0!
+                    setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT * 0.86f + recoilZ, 0f, 0f, rotDeg, 0.20f, 0.20f, 0.56f)
+                    val idleDark = 0xff181d28.toInt()
                     slot.padMat.setLit(
                         idleDark, padCol, padCol,
-                        metallic = 0.24f, roughness = 0.32f, clearCoat = 0.70f,
-                        emissiveColor = padCol, emissiveStrength = 0.24f + flash * 4.0f,
-                        flash = flash * 0.65f, pulse = pulse.toFloat()
+                        metallic = 0.32f, roughness = 0.28f, clearCoat = 0.78f,
+                        emissiveColor = padCol, emissiveStrength = 0.14f + flash * 2.4f,
+                        flash = flash * 0.55f, pulse = pulse.toFloat()
                     )
-                    placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0f, rodLen = Z_PAD_FRONT * 0.25f, twin = false)
+                    // Visible chrome mounting rod behind cylinder + wide bolted wall flange ring at Z=0
+                    setTransform(slot.rodA, mpx, mpy, Z_PAD_FRONT * 0.34f, 0f, 0f, 0f, 0.065f, 0.065f, Z_PAD_FRONT * 0.68f)
+                    setTransform(slot.sockA, mpx, mpy, 0.035f, 0f, 0f, 0f, 0.26f, 0.26f, 0.07f)
+                    setTransform(slot.rodB, mpx, mpy, -10f, 0f, 0f, 0f, 0.001f, 0.001f, 0.001f)
+                    setTransform(slot.sockB, mpx, mpy, -10f, 0f, 0f, 0f, 0.001f, 0.001f, 0.001f)
                 }
                 PadShape.BOOMWHACKER, PadShape.TUBE -> {
                     // Hollow open-ended plastic tube mounted at Z_PAD_FRONT with rear chrome rod going straight into wall!
@@ -983,25 +990,25 @@ class FilamentStage(
                 val pad = timeline.pads[bi]
                 val px = (pad.x * scaleX).toFloat()
                 val py = (-pad.y * scaleY).toFloat()
-                val burst = min(PARTICLE_POOL, theme.particle.count * 2)
+                val burst = min(14, theme.particle.count)
                 val fade = (1.0 - age / life).toFloat().coerceIn(0f, 1f)
                 for (k in 0 until burst) {
                     val seed = 12345 + bi * 197 + k * 17
                     val ang = hash01(seed) * 2.0 * PI
-                    val spd = (0.9 + hash01(seed + 1) * 1.9).toFloat()
-                    val vz = (1.2 + hash01(seed + 2) * 2.0).toFloat()
+                    val spd = (0.55 + hash01(seed + 1) * 1.1).toFloat()
+                    val vz = (0.6 + hash01(seed + 2) * 1.0).toFloat()
                     val x = px + (cos(ang) * spd * age).toFloat()
                     val y = py + (sin(ang) * spd * age).toFloat()
-                    val z = Z_PAD_FRONT + max(0.05f, (vz * age - 2.6 * age * age).toFloat())
-                    val r = (0.048f * fade).coerceAtLeast(0.008f)
+                    val z = Z_PAD_FRONT + max(0.02f, (vz * age - 1.8 * age * age).toFloat())
+                    val r = (0.022f * fade).coerceAtLeast(0.005f)
                     val col = theme.particle.colors[k % theme.particle.colors.size]
                     setTransform(particleEntities[pIdx], x, y, z, 0f, 0f, 0f, r, r, r)
                     particleMats[pIdx]?.setParameter(
                         "baseColor",
-                        srgb(Color.red(col)) * fade * 1.4f,
-                        srgb(Color.green(col)) * fade * 1.4f,
-                        srgb(Color.blue(col)) * fade * 1.4f,
-                        fade
+                        srgb(Color.red(col)) * fade * 0.95f,
+                        srgb(Color.green(col)) * fade * 0.95f,
+                        srgb(Color.blue(col)) * fade * 0.95f,
+                        fade * 0.72f
                     )
                     if (!particleInScene[pIdx]) { scene.addEntity(particleEntities[pIdx]); particleInScene[pIdx] = true }
                     pIdx++
