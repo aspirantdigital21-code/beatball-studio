@@ -41,7 +41,15 @@ internal object MeshFactory3D {
         }
 
         fun tri(a: Int, b: Int, c: Int) {
-            idx.add(a); idx.add(b); idx.add(c)
+            val ax=pos[a*3]; val ay=pos[a*3+1]; val az=pos[a*3+2]
+            val ux=pos[b*3]-ax; val uy=pos[b*3+1]-ay; val uz=pos[b*3+2]-az
+            val vx=pos[c*3]-ax; val vy=pos[c*3+1]-ay; val vz=pos[c*3+2]-az
+            val nx=nrm[a*3]+nrm[b*3]+nrm[c*3]
+            val ny=nrm[a*3+1]+nrm[b*3+1]+nrm[c*3+1]
+            val nz=nrm[a*3+2]+nrm[b*3+2]+nrm[c*3+2]
+            val dot=(uy*vz-uz*vy)*nx+(uz*vx-ux*vz)*ny+(ux*vy-uy*vx)*nz
+            idx.add(a)
+            if(dot<0f){idx.add(c);idx.add(b)}else{idx.add(b);idx.add(c)}
         }
 
         fun quad(a: Int, b: Int, c: Int, d: Int) {
