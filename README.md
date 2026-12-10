@@ -9,7 +9,7 @@ Offline native Android port of the supplied BeatBall web prototype. The JVM DSP/
 - render/backgrounds/: initial Tiles implementation.
 - theme/themes/: original Diwali palette; full style interfaces and registry are deferred to Phase 1b.
 - app/src/test/: JUnit click track, silence, exact contact and camera seek checks.
-- .github/workflows/android.yml: Gradle 8.7 CI, JDK 17, APK artifact.
+- .github/workflows/android.yml: Gradle 8.7 CI, JDK 17, private debug release APK.
 - tools/termux/: install and status helpers.
 
 ## Reference parity decisions
@@ -20,5 +20,5 @@ Run gradle testDebugUnitTest assembleDebug --stacktrace.
 
 The committed debug key is for development only. Do not use it for production releases. Preserve the same key for later debug updates.
 
-## APK distribution fallback
-CI first attempts the standard BeatBall-debug Actions artifact (14-day retention). If GitHub refuses artifact storage, the successful build publishes app-debug.apk in a private prerelease tagged ci-debug-<run-id>. It verifies a nonempty release asset; the workflow fails if both distribution methods fail. These debug tags are not milestone tags. Releases do not inherit the artifact's 14-day expiry; remove obsolete debug releases manually if desired. tools/termux/get_apk.sh accepts an optional run ID and tries both download paths. No extra tokens or billing changes are required; CI uses the ephemeral GitHub token with repository contents write permission.
+## APK distribution
+CI runs unit tests and assembles the signed debug APK, then publishes it as a private GitHub prerelease tagged ci-debug-<run-id>. Actions artifact upload is disabled to avoid storage quota failures. The workflow verifies a nonempty APK asset and fails if build, tests or release delivery fails. Debug release tags are not milestone tags. Releases do not expire automatically; remove obsolete debug releases manually if desired. tools/termux/get_apk.sh accepts an optional run ID and downloads the corresponding release APK. CI uses its ephemeral GitHub token with repository contents write permission.

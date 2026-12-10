@@ -7,9 +7,7 @@ test -n "$id"
 gh run watch "$id" -R "$repo" --exit-status
 rm -rf "$dir"
 mkdir -p "$dir"
-if ! gh run download "$id" -R "$repo" -n BeatBall-debug -D "$dir"; then
-    gh release download "ci-debug-$id" -R "$repo" -p app-debug.apk -D "$dir" --clobber
-fi
+gh release download "ci-debug-$id" -R "$repo" -p app-debug.apk -D "$dir" --clobber
 apk=$(find "$dir" -name '*.apk' -print -quit)
 test -n "$apk" && test -s "$apk"
 termux-open "$apk"
