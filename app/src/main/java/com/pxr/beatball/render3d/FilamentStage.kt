@@ -141,6 +141,7 @@ class FilamentStage(
     private var theme: Theme = ThemeRegistry.default
     private var timeline: Timeline = Timeline(doubleArrayOf())
     private var cameraCtrl: CameraController = CameraController(timeline, theme.camera)
+    private var routeSpacing = 1f
     private var backgroundOverride: BackgroundId? = null
     private var shot: ShotMode = ShotMode.THEME
     private var filter: SceneFilter = SceneFilter.ORIGINAL
@@ -383,11 +384,13 @@ class FilamentStage(
     fun setTheme(value: Theme) {
         theme = value
         cameraCtrl = CameraController(timeline, shot.camera ?: theme.camera)
+        rebuildSpacing()
     }
 
     fun setTimeline(value: Timeline) {
         timeline = value
         cameraCtrl = CameraController(value, shot.camera ?: theme.camera)
+        rebuildSpacing()
     }
 
     fun setBackground(id: BackgroundId?) { backgroundOverride = id }
@@ -614,14 +617,7 @@ class FilamentStage(
             val sp = if (age >= 0.0 && age < 0.45) exp(-age * 9.0) * cos(age * 28.0) * strength else 0.0
             val flash = if (age >= 0.0) (exp(-age * 7.5) * strength).toFloat() else 0f
 
-            val inst = score?.hits?.getOrNull(i)?.instrument
-            val shape = when (inst) {
-                Instrument.WOOD -> PadShape.PIANO_BAR
-                Instrument.STEEL -> PadShape.PIANO_BAR
-                Instrument.GLASS -> PadShape.DRUM_DISC
-                Instrument.TUBE -> PadShape.NEON_CYLINDER
-                null -> theme.pad.shape
-            }
+            val shape = shapeAt(i)
             ensurePadMesh(slot, shape)
 
             val rotDeg = padAngle(i)
@@ -721,13 +717,43 @@ class FilamentStage(
 
     private fun wallDirection():Float=WallTrack3D.direction(
         timeline.pads.firstOrNull()?.y?:0.0,timeline.pads.lastOrNull()?.y?:0.0)
-    private fun wallX(x:Double)=WallTrack3D.x(x)
-    private fun wallY(y:Double)=WallTrack3D.y(y,wallDirection())
+    private fun wallX(x:Double)=WallTrack3D.x(x)*routeSpacing
+    private fun wallY(y:Double)=WallTrack3D.y(y,wallDirection())*routeSpacing
+    private fun shapeAt(index:Int):PadShape=when(timeline.score?.hits?.getOrNull(index)?.instrument){
+        Instrument.WOOD,Instrument.STEEL->PadShape.PIANO_BAR
+        Instrument.GLASS->PadShape.DRUM_DISC
+        Instrument.TUBE->PadShape.NEON_CYLINDER
+        null->theme.pad.shape
+    }
+    private fun rebuildSpacing(){
+        val direction=wallDirection()
+        val radius=physicalBallRadius()
+        val keys=timeline.pads.mapIndexed { i,pad ->
+            val shape=shapeAt(i)
+            val mesh=padMesh(shape)
+            val key=Contact3D.key(shape).withMeshBounds(mesh.minZ,mesh.maxZ)
+            val halfWidth=when(shape){
+                PadShape.PIANO_BAR,PadShape.ROUNDED,PadShape.PILL->InstrumentGeometry.BAR_HALF_LENGTH
+                PadShape.BOOMWHACKER,PadShape.TUBE->.58f
+                PadShape.MECHANICAL,PadShape.PETAL->.46f
+                else->1f
+            }*key.sx
+            val mount=when(shape){
+                PadShape.PIANO_BAR->.445f
+                PadShape.MECHANICAL->.385f
+                else->.105f
+            }
+            WallSpacing3D.footprint(WallTrack3D.x(pad.x).toDouble(),
+                WallTrack3D.y(pad.y,direction).toDouble(),padAngle(i),radius,
+                max(halfWidth,mount),key.upper,key.lower)
+        }
+        routeSpacing=WallSpacing3D.scale(keys).toFloat()
+    }
     private fun padAngle(index:Int):Float {
         val p=timeline.pads[index]
         val prev=timeline.pads.getOrNull(index-1)?:p
         val next=timeline.pads.getOrNull(index+1)?:p
-        return WallTrack3D.tilt(wallX(p.x-prev.x),wallX(next.x-p.x))
+        return WallTrack3D.tilt(WallTrack3D.x(p.x-prev.x),WallTrack3D.x(next.x-p.x))
     }
     private fun marblePose(time:Double,position:Timeline.Position,out:Timeline.Position) {
         val i=timeline.beatIndex(time)
@@ -736,7 +762,7 @@ class FilamentStage(
         val recoil=if(i>=0 && i==timeline.beats.lastIndex && age<=timeline.contactDuration(i))padRecoil(i,age) else 0f
         val angle=if(i>=0)padAngle(i) else 0f
         out.x=(wallX(position.x)-WallTrack3D.nx(angle)*recoil).toDouble()
-        out.y=(wallY(position.y)+WallTrack3D.lift(position.z)-WallTrack3D.ny(angle)*recoil).toDouble()
+        out.y=(wallY(position.y)+WallTrack3D.lift(position.z)*routeSpacing-WallTrack3D.ny(angle)*recoil).toDouble()
         out.z=WallTrack3D.DEPTH.toDouble()
     }
 
