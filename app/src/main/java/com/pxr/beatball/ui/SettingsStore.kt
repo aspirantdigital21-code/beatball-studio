@@ -5,6 +5,9 @@ import com.pxr.beatball.engine.PathStyle
 
 class SettingsStore(context: Context) {
     private val prefs = context.getSharedPreferences("beatball", Context.MODE_PRIVATE)
+    var backgroundId: String
+        get() = prefs.getString("background", "AUTO") ?: "AUTO"
+        set(value) { prefs.edit().putString("background",value).apply() }
     var themeId: String
         get() = prefs.getString("theme", "diwali") ?: "diwali"
         set(value) { prefs.edit().putString("theme",value).apply() }

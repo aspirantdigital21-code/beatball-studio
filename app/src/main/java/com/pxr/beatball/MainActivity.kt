@@ -20,6 +20,9 @@ import com.pxr.beatball.engine.PathStyle
 import com.pxr.beatball.ui.SettingsStore
 import com.pxr.beatball.ui.ThemeChipsAdapter
 import com.pxr.beatball.theme.ThemeRegistry
+import com.pxr.beatball.theme.BackgroundId
+import android.content.res.ColorStateList
+import com.google.android.material.button.MaterialButton
 import kotlin.math.roundToInt
 import com.pxr.beatball.render.BeatView
 import kotlinx.coroutines.*
@@ -64,9 +67,34 @@ class MainActivity : AppCompatActivity() {
         val scroll=ScrollView(this).apply{isFillViewport=false;isVerticalScrollBarEnabled=false;addView(controls)}
         root.addView(scroll,params)
         val row=LinearLayout(this); controls.addView(row)
-        fun button(label: Int,action: ()->Unit): Button = Button(this).apply { setText(label); setOnClickListener{action()}; row.addView(this,LinearLayout.LayoutParams(0,-2,1f)) }
+        val tinted=mutableListOf<Button>()
+        val sliders=mutableListOf<SeekBar>()
+        fun accent(color:Int){
+            val disabled=0xff48454e.toInt()
+            for(b in tinted){b.backgroundTintList=ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf()),intArrayOf(disabled,color));b.setTextColor(0xff16151b.toInt())}
+            for(s in sliders){s.thumbTintList=ColorStateList.valueOf(color);s.progressTintList=ColorStateList.valueOf(color)}
+        }
+        fun button(label: Int,action: ()->Unit): Button = MaterialButton(this).apply { cornerRadius=dp(12);tinted.add(this);setText(label); setOnClickListener{action()}; row.addView(this,LinearLayout.LayoutParams(0,-2,1f)) }
         button(R.string.pick_song){picker.launch(arrayOf("audio/*"))}; play=button(R.string.play){if(ready)player.toggle()}; restart=button(R.string.restart){if(ready)player.restart()}
-        controls.addView(ThemeChipsAdapter(this,settings.themeId){theme -> settings.themeId=theme.id;beatView.setTheme(theme)})
+        controls.addView(ThemeChipsAdapter(this,settings.themeId){theme -> settings.themeId=theme.id;beatView.setTheme(theme);accent(theme.accent)})
+        val backgroundIds=BackgroundId.values()
+        val backgroundNames=intArrayOf(R.string.bg_auto,R.string.bg_tiles,R.string.bg_marble,R.string.bg_grid,R.string.bg_stars,R.string.bg_waves,R.string.bg_rangoli,R.string.bg_bubbles)
+        val backgroundRow=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
+        controls.addView(backgroundRow)
+        backgroundRow.addView(TextView(this).apply{setText(R.string.background)},LinearLayout.LayoutParams(dp(105),-2))
+        val backgroundSpinner=Spinner(this).apply{
+            adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,backgroundNames.map{getString(it)})
+            setSelection(backgroundIds.indexOfFirst{it.name==settings.backgroundId}+1)
+        }
+        backgroundRow.addView(backgroundSpinner,LinearLayout.LayoutParams(0,-2,1f))
+        beatView.setBackground(backgroundIds.firstOrNull{it.name==settings.backgroundId})
+        backgroundSpinner.onItemSelectedListener=object:AdapterView.OnItemSelectedListener{
+            override fun onNothingSelected(parent:AdapterView<*>?){}
+            override fun onItemSelected(parent:AdapterView<*>?,v:View?,position:Int,id:Long){
+                val selected=backgroundIds.getOrNull(position-1)
+                settings.backgroundId=selected?.name?:"AUTO";beatView.setBackground(selected)
+            }
+        }
         val paths=PathStyle.values()
         val pathLabels=intArrayOf(R.string.path_classic,R.string.path_auto,R.string.path_zigzag,R.string.path_circle,R.string.path_spiral,R.string.path_wave,R.string.path_free)
         val pathRow=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
@@ -84,11 +112,12 @@ class MainActivity : AppCompatActivity() {
             }
         }
         pathRow.addView(Button(this).apply { setText(R.string.new_path); setOnClickListener { settings.seed=(settings.seed+1) and 0xffffffffL; rebuildTimeline() } })
-        fun slider(label: Int,max: Int,initial: Int,changed:(Int)->Unit) { val r=LinearLayout(this); controls.addView(r); r.gravity=Gravity.CENTER_VERTICAL; r.addView(TextView(this).apply { setText(label) },LinearLayout.LayoutParams(dp(105),-2)); r.addView(SeekBar(this).apply { this.max=max; progress=initial; setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener { override fun onProgressChanged(bar:SeekBar?,value:Int,fromUser:Boolean){if(fromUser)changed(value)}; override fun onStartTrackingTouch(bar:SeekBar?){}; override fun onStopTrackingTouch(bar:SeekBar?){} }) },LinearLayout.LayoutParams(0,-2,1f)) }
+        fun slider(label: Int,max: Int,initial: Int,changed:(Int)->Unit) { val r=LinearLayout(this); controls.addView(r); r.gravity=Gravity.CENTER_VERTICAL; r.addView(TextView(this).apply { setText(label) },LinearLayout.LayoutParams(dp(105),-2)); r.addView(SeekBar(this).apply { sliders.add(this);this.max=max; progress=initial; setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener { override fun onProgressChanged(bar:SeekBar?,value:Int,fromUser:Boolean){if(fromUser)changed(value)}; override fun onStartTrackingTouch(bar:SeekBar?){}; override fun onStopTrackingTouch(bar:SeekBar?){} }) },LinearLayout.LayoutParams(0,-2,1f)) }
         slider(R.string.sensitivity,60,settings.sensitivity){settings.sensitivity=it; sensitivity=it*.05; repick()}
         slider(R.string.offset,80,settings.offset){settings.offset=it; beatView.offset=(it-40)*.005}
         slider(R.string.zoom,50,settings.zoom){settings.zoom=it; beatView.zoom=.75f+it*.01f}
         slider(R.string.trail_length,46,settings.trail){settings.trail=it; beatView.trailLength=it}
+        accent(ThemeRegistry.find(settings.themeId).accent)
         info=TextView(this).apply { setText(R.string.empty); setTextColor(Color.LTGRAY) }; controls.addView(info)
         beatView.setOnClickListener { scroll.visibility=if(scroll.visibility==View.VISIBLE) View.GONE else View.VISIBLE }
         setContentView(root); sync()

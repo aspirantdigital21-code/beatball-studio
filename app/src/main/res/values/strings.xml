@@ -11,4 +11,17 @@
 <string name="new_path">New</string>
 <string name="zoom">Zoom</string>
 <string name="trail_length">Trail</string>
+<string name="theme_love">Love</string>
+<string name="theme_bubble">Bubble Dream</string>
+<string name="theme_action">Action</string>
+<string name="theme_lava">Fire Lava</string>
+<string name="background">Background</string>
+<string name="bg_auto">Auto • every 16 beats</string>
+<string name="bg_tiles">Mixed tiles</string>
+<string name="bg_marble">Marble</string>
+<string name="bg_grid">Neon grid</string>
+<string name="bg_stars">Starfield</string>
+<string name="bg_waves">Soft waves</string>
+<string name="bg_rangoli">Rangoli</string>
+<string name="bg_bubbles">Bubble field</string>
 </resources>

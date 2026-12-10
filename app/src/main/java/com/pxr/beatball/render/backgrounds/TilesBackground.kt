@@ -23,8 +23,9 @@ class TilesBackground(theme:Theme=ThemeRegistry.default):Background {
             c.drawRoundRect(x+1.5f,y+1.5f,x+SIZE-1.5f,y+SIZE-1.5f,5f,5f,p);p.shader=null
             matrix.setScale(SIZE*.70f,SIZE*.82f);matrix.postTranslate(x+SIZE*.3f,y+SIZE*.25f);light.setLocalMatrix(matrix)
             p.shader=light;c.drawRoundRect(x+2,y+2,x+SIZE-2,y+SIZE-2,4f,4f,p);p.shader=null
-            p.style=Paint.Style.STROKE;p.strokeWidth=1.4f;p.color=0x37ffffff
+            p.style=Paint.Style.STROKE;p.strokeWidth=1.4f;p.color=0x25ffffff
             c.drawRoundRect(x+2,y+2,x+SIZE-2,y+SIZE-2,4f,4f,p)
+            if(((i*31+j*17) and 3)==0){p.color=0x28ffffff;c.drawLine(x+3,y+SIZE*.5f,x+SIZE-3,y+SIZE*.5f,p)}
         }
         p.style=Paint.Style.FILL
     }

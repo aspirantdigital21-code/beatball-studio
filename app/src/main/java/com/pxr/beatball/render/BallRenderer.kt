@@ -38,13 +38,13 @@ class BallRenderer(private val style: BallStyle = ThemeRegistry.default.ball) {
         val y=oy+(ball.y*.6-ball.z*.9).toFloat()*s-r
         c.save();c.translate(x,y);c.scale(r,r)
         p.style=Paint.Style.FILL;p.color=Color.WHITE
-        if(pulse>.02 || style.material==BallMaterial.FLAME || style.material==BallMaterial.NEON) {
+        if(pulse>.02 || style.material==BallMaterial.FLAME || style.material==BallMaterial.NEON || style.material==BallMaterial.LAVA || style.material==BallMaterial.MOLTEN) {
             val g=style.glowRadius
             matrix.setScale(g,g);halo.setLocalMatrix(matrix);p.shader=halo;p.xfermode=add
             p.alpha=(12+48*pulse).toInt();c.drawCircle(0f,0f,g,p);p.xfermode=null;p.shader=null
         }
         p.color=Color.WHITE;p.shader=sphere
-        if(style.material==BallMaterial.GLASS)p.alpha=135
+        if(style.material==BallMaterial.GLASS)p.alpha=100
         if(style.material==BallMaterial.NEON){p.style=Paint.Style.STROKE;p.strokeWidth=.16f}
         shape(c);p.shader=null;p.style=Paint.Style.FILL
         if(style.material==BallMaterial.FLAME && style.shape==BallShape.CIRCLE) {
@@ -56,8 +56,18 @@ class BallRenderer(private val style: BallStyle = ThemeRegistry.default.ball) {
             c.drawPath(path,p);p.strokeWidth=.055f;p.color=0xbafff2b0.toInt();c.drawPath(path,p)
             c.restore();p.style=Paint.Style.FILL
         }
-        p.color=Color.WHITE;p.shader=rim;p.style=Paint.Style.STROKE;p.strokeWidth=.045f;shape(c)
-        p.style=Paint.Style.FILL;p.shader=shine;p.alpha=if(style.material==BallMaterial.GLASS)230 else 180
+        if(style.material==BallMaterial.LAVA || style.material==BallMaterial.MOLTEN){
+            c.save();c.rotate((t*70%360).toFloat())
+            p.style=Paint.Style.STROKE;p.strokeJoin=Paint.Join.ROUND;p.strokeCap=Paint.Cap.ROUND
+            path.reset();path.moveTo(-.78f,-.30f);path.lineTo(-.35f,-.44f);path.lineTo(-.12f,-.12f);path.lineTo(.35f,-.23f);path.lineTo(.75f,.18f)
+            path.moveTo(-.12f,-.12f);path.lineTo(-.34f,.28f);path.lineTo(.10f,.60f)
+            path.moveTo(.35f,-.23f);path.lineTo(.43f,-.64f)
+            p.color=style.glow;p.strokeWidth=if(style.material==BallMaterial.LAVA).14f else .20f;c.drawPath(path,p)
+            p.color=0xffffda86.toInt();p.strokeWidth=.048f;c.drawPath(path,p)
+            c.restore();p.style=Paint.Style.FILL
+        }
+        p.color=Color.WHITE;p.shader=rim;p.style=Paint.Style.STROKE;p.strokeWidth=if(style.material==BallMaterial.GLASS).065f else .045f;shape(c)
+        p.style=Paint.Style.FILL;p.shader=shine;p.alpha=if(style.material==BallMaterial.GLASS)135 else if(style.material==BallMaterial.LAVA)75 else 180
         if(style.material!=BallMaterial.NEON)shape(c)
         p.shader=null;p.color=0x9affffff.toInt()
         if(style.shape==BallShape.CIRCLE)c.drawOval(-.52f,-.65f,-.32f,-.49f,p)

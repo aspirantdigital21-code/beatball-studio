@@ -11,4 +11,17 @@
 <string name="new_path">नया</string>
 <string name="zoom">ज़ूम</string>
 <string name="trail_length">ट्रेल</string>
+<string name="theme_love">प्रेम</string>
+<string name="theme_bubble">बबल ड्रीम</string>
+<string name="theme_action">एक्शन</string>
+<string name="theme_lava">फायर लावा</string>
+<string name="background">पृष्ठभूमि</string>
+<string name="bg_auto">ऑटो • हर 16 बीट</string>
+<string name="bg_tiles">मिक्स टाइल</string>
+<string name="bg_marble">मार्बल</string>
+<string name="bg_grid">निऑन ग्रिड</string>
+<string name="bg_stars">तारों का आकाश</string>
+<string name="bg_waves">नरम लहरें</string>
+<string name="bg_rangoli">रंगोली</string>
+<string name="bg_bubbles">बुलबुले</string>
 </resources>

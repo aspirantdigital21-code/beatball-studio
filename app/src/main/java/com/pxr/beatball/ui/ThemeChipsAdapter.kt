@@ -16,9 +16,10 @@ class ThemeChipsAdapter(context: Context, selected: String, onSelect: (Theme)->U
         for(theme in ThemeRegistry.all){
             val chip=Chip(context).apply{
                 id=android.view.View.generateViewId()
-                text=context.getString(theme.nameRes)
+                text=theme.icon+"  "+context.getString(theme.nameRes)
                 isCheckable=true
                 chipStrokeColor=ColorStateList.valueOf(theme.accent)
+                chipBackgroundColor=ColorStateList(arrayOf(intArrayOf(android.R.attr.state_checked),intArrayOf()),intArrayOf((theme.accent and 0x00ffffff) or 0x44000000,0xff252831.toInt()))
                 chipStrokeWidth=context.resources.displayMetrics.density
                 isChecked=theme.id==selected
                 setOnClickListener{onSelect(theme)}

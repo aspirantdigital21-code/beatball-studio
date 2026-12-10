@@ -11,7 +11,10 @@ class Renderer {
     private var timeline=Timeline(doubleArrayOf())
     private var camera=CameraController(timeline,theme.camera)
     private val ball=Timeline.Position();private val center=Timeline.Position()
-    private var background:Background=TilesBackground(theme)
+    private var order=BackgroundSequence.order(theme.background)
+    private var backgrounds=Array(order.size){BackgroundRegistry.create(order[it],theme)}
+    private var backgroundOverride:BackgroundId?=null
+    fun setBackground(id:BackgroundId?){backgroundOverride=id}
     private var pads=PadRenderer(theme.pad);private var trail=TrailRenderer(theme.trail,theme.ball.radius)
     private var particles=ParticleSystem(theme.particle);private var sphere=BallRenderer(theme.ball)
     private val p=Paint(Paint.ANTI_ALIAS_FLAG)
@@ -23,7 +26,8 @@ class Renderer {
     fun resize(w:Int,h:Int){if(h>0&&w>0)vignette=RadialGradient(w/2f,h/2f,h*.78f,intArrayOf(0,0,0xa5000000.toInt()),floatArrayOf(0f,.35f,1f),Shader.TileMode.CLAMP)}
     fun setTheme(value:Theme){
         theme=value;camera=CameraController(timeline,theme.camera)
-        background=when(theme.background){BackgroundId.TILES->TilesBackground(theme)}
+        order=BackgroundSequence.order(theme.background)
+        backgrounds=Array(order.size){BackgroundRegistry.create(order[it],theme)}
         pads=PadRenderer(theme.pad);trail=TrailRenderer(theme.trail,theme.ball.radius)
         particles=ParticleSystem(theme.particle);sphere=BallRenderer(theme.ball)
     }
@@ -41,7 +45,22 @@ class Renderer {
         val hw=(w/2+h*.10)/s+tile;val hh=(h/2+w*.10)/(s*.6)+tile
         c.save();c.rotate(center.z.toFloat(),w/2f,h*.49f)
         c.save();c.translate(ox,oy);c.scale(s,s*.6f)
-        background.draw(c,floor((center.x-hw)/tile).toInt(),ceil((center.x+hw)/tile).toInt(),floor((center.y-hh)/tile).toInt(),ceil((center.y+hh)/tile).toInt())
+        val i0=floor((center.x-hw)/tile).toInt();val i1=ceil((center.x+hw)/tile).toInt()
+        val j0=floor((center.y-hh)/tile).toInt();val j1=ceil((center.y+hh)/tile).toInt()
+        val fixed=backgroundOverride
+        if(fixed!=null)backgrounds[order.indexOf(fixed)].draw(c,i0,i1,j0,j1)
+        else {
+            val section=BackgroundSequence.section(bi)
+            val index=BackgroundSequence.index(section,backgrounds.size)
+            // Crossfade for 280 ms on a section boundary, based only on audio time.
+            val boundary=section*BackgroundSequence.SECTION_BEATS
+            val mix=if(section>0) ((t-timeline.beats[boundary])/.28).coerceIn(0.0,1.0).toFloat() else 1f
+            if(mix<1f){
+                backgrounds[BackgroundSequence.index(section-1,backgrounds.size)].draw(c,i0,i1,j0,j1)
+                val layer=c.saveLayerAlpha(i0*tile,j0*tile,(i1+1)*tile,(j1+1)*tile,(255*mix*mix*(3-2*mix)).toInt())
+                backgrounds[index].draw(c,i0,i1,j0,j1);c.restoreToCount(layer)
+            }else backgrounds[index].draw(c,i0,i1,j0,j1)
+        }
         val phase=if(bi>=0&&bi<timeline.beats.lastIndex)((t-timeline.beats[bi])/(timeline.beats[bi+1]-timeline.beats[bi])).coerceIn(0.0,1.0) else 0.0
         val cursor=max(0,bi)+phase
         val first=max(0,max(bi,0)-3);val last=min(timeline.beats.lastIndex,max(bi,0)+8)

@@ -27,7 +27,7 @@ class TrailRenderer(private val style:TrailStyle=ThemeRegistry.default.trail,pri
         p.xfermode=if(style.additive)add else null
         for(layer in 0..2) for(k in n downTo 1){
             val f=(1-(k-1)/n.toFloat()).pow(1.25f)
-            p.color=if(layer==2)0xfffff6db.toInt() else colors[((k-1)*45/n).coerceIn(0,45)]
+            p.color=if(layer==2)style.colors.first() else colors[((k-1)*45/n).coerceIn(0,45)]
             p.alpha=(f*(if(layer==0)12 else if(layer==1)58 else 100)).toInt()
             p.strokeWidth=max(.65f,f*style.width*s*(if(layer==0)1.9f else if(layer==1).7f else .19f))
             if(style.kind==TrailKind.SPARKLE){if(k%3==0)c.drawCircle(xs[k],ys[k],p.strokeWidth*.45f,p)}
