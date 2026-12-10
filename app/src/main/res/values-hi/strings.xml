@@ -1,3 +1,14 @@
 <resources>
 <string name="app_name">बीटबॉल स्टूडियो</string><string name="pick_song">गाना चुनें</string><string name="play">चलाएँ</string><string name="pause">रोकें</string><string name="restart">फिर से</string><string name="empty">शुरू करने के लिए गाना चुनें।</string><string name="decoding">गाने का विश्लेषण हो रहा है…</string><string name="decode_error">यह गाना पढ़ा नहीं जा सका।</string><string name="not_enough">पर्याप्त बीट नहीं मिले। ताल वाला गाना चुनें।</string><string name="stats">%1$d बीट | ~%2$d BPM</string><string name="diwali">दिवाली</string><string name="sensitivity">संवेदनशीलता</string><string name="offset">ऑफसेट ms</string>
+<string name="path_classic">क्लासिक ऊपर</string>
+<string name="path_auto">ऑटो</string>
+<string name="path_zigzag">ज़िगज़ैग</string>
+<string name="path_circle">गोलाकार</string>
+<string name="path_spiral">सर्पिल</string>
+<string name="path_wave">लहर</string>
+<string name="path_free">मुक्त दिशा</string>
+<string name="path_style">रास्ता</string>
+<string name="new_path">नया</string>
+<string name="zoom">ज़ूम</string>
+<string name="trail_length">ट्रेल</string>
 </resources>

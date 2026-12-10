@@ -2,7 +2,7 @@ package com.pxr.beatball.engine
 
 import kotlin.math.*
 
-class Timeline(input: DoubleArray) {
+class Timeline(input: DoubleArray, val pathStyle: PathStyle = PathStyle.CLASSIC, val seed: Long = 12345L, strengths: DoubleArray? = null) {
     val beats = input.copyOf()
     data class Pad(val x: Double, val y: Double, val rotation: Double, val colorIndex: Int)
     class Position(var x: Double = 0.0, var y: Double = 0.0, var z: Double = 0.0)
@@ -11,22 +11,11 @@ class Timeline(input: DoubleArray) {
     init {
         require(beats.all { it.isFinite() })
         require((1 until beats.size).all { beats[it] > beats[it - 1] })
-        var seed = 12345L
-        fun random(): Double {
-            seed = (seed * 1664525L + 1013904223L) and 0xffffffffL
-            return seed / 4294967296.0
-        }
-        var x = 0.0; var y = 0.0; var angle = -PI / 2
-        pads = Array(beats.size) { i ->
-            val pad = Pad(x, y, (random() - 0.5) * 1.2, (random() * 50).toInt())
-            val dt = if (i + 1 < beats.size) beats[i + 1] - beats[i] else 0.4
-            val distance = (dt * 300).coerceIn(110.0, 380.0)
-            // Preserve both the reference's 1.2-radian turn and absolute heading clamp.
-            angle = (angle + (random() - 0.5) * 2.4).coerceIn(-PI / 2 - 1.1, -PI / 2 + 1.1)
-            x += cos(angle) * distance; y += sin(angle) * distance
-            pad
-        }
+        pads = PathLayout.build(beats, pathStyle, seed)
     }
+
+    private val impacts = DoubleArray(beats.size) { i -> strengths?.getOrNull(i)?.coerceIn(.25, 1.0) ?: 1.0 }
+    fun impactAt(index: Int): Double = if (index in impacts.indices) impacts[index] else 0.0
 
     fun beatIndex(time: Double): Int {
         if (beats.isEmpty() || time < beats[0]) return -1
