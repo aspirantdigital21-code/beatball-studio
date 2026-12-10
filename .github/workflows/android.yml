@@ -19,21 +19,39 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
+      - name: Enforce permanent debug signing key
+        run: test "$(git hash-object debug.keystore)" = "1a561c7be50038688071e1558ca6fa8a8a849d16"
       - run: gradle testDebugUnitTest assembleDebug --stacktrace
-      - name: Publish signed APK to private debug release
+      - name: Verify APK signature and checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd app/build/outputs/apk/debug
+          test -s app-debug.apk
+          signer=$(find "${ANDROID_HOME:?}/build-tools" -type f -name apksigner | sort -V | tail -n 1)
+          test -x "$signer"
+          "$signer" verify --verbose --print-certs app-debug.apk | tee signing.txt
+          expected=$(keytool -exportcert -keystore "$GITHUB_WORKSPACE/debug.keystore" -storepass android -alias androiddebugkey | sha256sum | cut -d' ' -f1)
+          actual=$(sed -n 's/^Signer #1 certificate SHA-256 digest: //p' signing.txt)
+          test -n "$actual" && test "$expected" = "$actual"
+          sha256sum app-debug.apk > SHA256SUMS
+          printf 'Build: %s\nRun: %s\nCommit: %s\nSigner SHA-256: %s\n' "$GITHUB_RUN_NUMBER" "$GITHUB_RUN_ID" "$GITHUB_SHA" "$actual" > build-info.txt
+          cat build-info.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish verified APK to private debug release
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
           tag="ci-debug-$GITHUB_RUN_ID"
-          apk=app/build/outputs/apk/debug/app-debug.apk
-          test -s "$apk"
+          cd app/build/outputs/apk/debug
+          assets=(app-debug.apk SHA256SUMS signing.txt build-info.txt)
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$tag" "$apk" --clobber --repo "$GITHUB_REPOSITORY"
+            gh release upload "$tag" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"
           else
-            gh release create "$tag" "$apk" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Debug build $GITHUB_RUN_NUMBER" --notes "CI run $GITHUB_RUN_ID; Debug only."
+            gh release create "$tag" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Debug build $GITHUB_RUN_NUMBER" --notes "Verified signed debug APK. CI run $GITHUB_RUN_ID."
           fi
-          gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq '.assets[] | select(.name == "app-debug.apk") | .size' | grep -E '^[1-9][0-9]*$'
-          echo "::notice::Signed APK published to private pre-release $tag."
+          for asset in "${assets[@]}"; do
+            gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq ".assets[] | select(.name == \"$asset\") | .size" | grep -E '^[1-9][0-9]*$'
+          done
           echo "APK distribution: private pre-release $tag" >> "$GITHUB_STEP_SUMMARY"

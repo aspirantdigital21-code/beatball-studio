@@ -20,5 +20,7 @@ Run gradle testDebugUnitTest assembleDebug --stacktrace.
 
 The committed debug key is for development only. Do not use it for production releases. Preserve the same key for later debug updates.
 
-## APK distribution
-CI runs unit tests and assembles the signed debug APK, then publishes it as a private GitHub prerelease tagged ci-debug-<run-id>. Actions artifact upload is disabled to avoid storage quota failures. The workflow verifies a nonempty APK asset and fails if build, tests or release delivery fails. Debug release tags are not milestone tags. Releases do not expire automatically; remove obsolete debug releases manually if desired. tools/termux/get_apk.sh accepts an optional run ID and downloads the corresponding release APK. CI uses its ephemeral GitHub token with repository contents write permission.
+## APK distribution and permanent development signing
+CI uses the original committed development-only debug keystore, checks its Git blob hash, verifies the APK signature with Android SDK apksigner, and compares the actual signer certificate SHA-256 to the fixed key certificate. CI sets versionCode to the workflow run number (local builds default to 1). Keep applicationId and this key unchanged for updates. This is not a production release signing key.
+
+CI publishes app-debug.apk, SHA256SUMS, signing.txt and build-info.txt as private prerelease ci-debug-<run-id>. No Actions artifacts. Releases do not expire automatically. Build #4 and later support the verified Termux helper: bash tools/termux/get_apk.sh [build-number] (omit number for newest main run). It checks CI success, downloads into a temporary directory, verifies SHA-256, optionally verifies the signature locally if apksigner is installed, then saves in /storage/emulated/0/Download/BeatBall/APK/Build-<number>/ and opens Android installer. Previous builds are not deleted. Build #2 and #3 predate checksum assets.
