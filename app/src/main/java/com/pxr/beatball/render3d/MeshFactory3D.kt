@@ -371,6 +371,43 @@ internal object MeshFactory3D {
         return b.build(engine)
     }
 
+    /** True open-ended hollow glass pipe along Z (-0.5..+0.5) with outer + inner barrel and annular rims (zero end-caps!). */
+    fun createHollowPipeZ(engine: Engine, outerR: Float = 1.0f, innerR: Float = 0.78f, segments: Int = 24): Mesh3D {
+        val b = Builder()
+        val hz = 0.5f
+        for (i in 0 until segments) {
+            val a0 = 2.0 * PI * i / segments
+            val a1 = 2.0 * PI * (i + 1) / segments
+            val c0 = cos(a0).toFloat(); val s0 = sin(a0).toFloat()
+            val c1 = cos(a1).toFloat(); val s1 = sin(a1).toFloat()
+            // Outer wall (outward normals)
+            val o0 = b.addVertex(c0 * outerR, s0 * outerR, hz, c0, s0, 0f, i.toFloat() / segments, 1f)
+            val o1 = b.addVertex(c0 * outerR, s0 * outerR, -hz, c0, s0, 0f, i.toFloat() / segments, 0f)
+            val o2 = b.addVertex(c1 * outerR, s1 * outerR, -hz, c1, s1, 0f, (i + 1f) / segments, 0f)
+            val o3 = b.addVertex(c1 * outerR, s1 * outerR, hz, c1, s1, 0f, (i + 1f) / segments, 1f)
+            b.quad(o0, o1, o2, o3)
+            // Inner wall (inward normals so marble is visible inside!)
+            val i0 = b.addVertex(c0 * innerR, s0 * innerR, hz, -c0, -s0, 0f, i.toFloat() / segments, 1f)
+            val i1 = b.addVertex(c0 * innerR, s0 * innerR, -hz, -c0, -s0, 0f, i.toFloat() / segments, 0f)
+            val i2 = b.addVertex(c1 * innerR, s1 * innerR, -hz, -c1, -s1, 0f, (i + 1f) / segments, 0f)
+            val i3 = b.addVertex(c1 * innerR, s1 * innerR, hz, -c1, -s1, 0f, (i + 1f) / segments, 1f)
+            b.quad(i0, i3, i2, i1)
+            // +Z open mouth annular rim
+            val f0 = b.addVertex(c0 * innerR, s0 * innerR, hz, 0f, 0f, 1f, 0f, 0f)
+            val f1 = b.addVertex(c0 * outerR, s0 * outerR, hz, 0f, 0f, 1f, 1f, 0f)
+            val f2 = b.addVertex(c1 * outerR, s1 * outerR, hz, 0f, 0f, 1f, 1f, 1f)
+            val f3 = b.addVertex(c1 * innerR, s1 * innerR, hz, 0f, 0f, 1f, 0f, 1f)
+            b.quad(f0, f1, f2, f3)
+            // -Z open mouth annular rim
+            val b0 = b.addVertex(c0 * innerR, s0 * innerR, -hz, 0f, 0f, -1f, 0f, 0f)
+            val b1 = b.addVertex(c0 * outerR, s0 * outerR, -hz, 0f, 0f, -1f, 1f, 0f)
+            val b2 = b.addVertex(c1 * outerR, s1 * outerR, -hz, 0f, 0f, -1f, 1f, 1f)
+            val b3 = b.addVertex(c1 * innerR, s1 * innerR, -hz, 0f, 0f, -1f, 0f, 1f)
+            b.quad(b0, b3, b2, b1)
+        }
+        return b.build(engine)
+    }
+
     /** 6-sided extruded hexagonal prism along Z (Action / FireLava / Orbit pads). */
     fun createHexPrismZ(engine: Engine): Mesh3D = createCylinderZ(engine, segments = 6)
 

@@ -86,6 +86,7 @@ class FilamentStage(
     private val meshKey: Mesh3D
     private val meshCyl: Mesh3D
     private val meshTube: Mesh3D
+    private val meshPipe: Mesh3D
     private val meshHex: Mesh3D
     private val meshToy: Mesh3D
 
@@ -254,6 +255,7 @@ class FilamentStage(
         meshKey = MeshFactory3D.createCurvedKey(engine)
         meshCyl = MeshFactory3D.createCylinderZ(engine, 24)
         meshTube = MeshFactory3D.createHollowTubeX(engine)
+        meshPipe = MeshFactory3D.createHollowPipeZ(engine)
         meshHex = MeshFactory3D.createHexPrismZ(engine)
         meshToy = MeshFactory3D.createSculptedFigurine(engine)
 
@@ -775,7 +777,7 @@ class FilamentStage(
 
         // Elegant 3/4 studio dolly angle: clear 3D wall depth & brackets without any camera wobble
         val eyeX = cx + shake + if (isCeramicFloor) 0.65f else -2.25f
-        val eyeY = cy + if (isCeramicFloor) -4.4f else 2.50f
+        val eyeY = cy + if (isCeramicFloor) -4.4f else 3.35f
         val eyeZ = dist * if (isCeramicFloor) 1.0f else 0.96f
         camera.lookAt(
             eyeX.toDouble(), eyeY.toDouble(), eyeZ.toDouble(),
@@ -1098,16 +1100,29 @@ class FilamentStage(
     private fun updateRails3D(first: Int, last: Int, bi: Int, accent: Int, scaleX: Float, scaleY: Float, ySign: Float, wallBounce: Boolean, ballRadius: Float) {
         var segIdx = 0
         var pinIdx = 0
-        val railDropY = if (wallBounce) (ballRadius + 0.03f) else 0f
         for (i in first until last) {
             val motion = timeline.motionAfter(i)
             if (motion == Motion.BOUNCE) continue
             val a = timeline.pads[i]
             val b = timeline.pads[i + 1]
-            val ax = if (wallBounce && i < wallPadsX.size) wallPadsX[i] else (a.x * scaleX).toFloat()
-            val ay = (if (wallBounce && i < wallPadsY.size) wallPadsY[i] else (a.y * scaleY * ySign).toFloat()) - railDropY
-            val bx = if (wallBounce && i + 1 < wallPadsX.size) wallPadsX[i + 1] else (b.x * scaleX).toFloat()
-            val by = (if (wallBounce && i + 1 < wallPadsY.size) wallPadsY[i + 1] else (b.y * scaleY * ySign).toFloat()) - railDropY
+            val rawAx = if (wallBounce && i < wallPadsX.size) wallPadsX[i] else (a.x * scaleX).toFloat()
+            val rawAy = if (wallBounce && i < wallPadsY.size) wallPadsY[i] else (a.y * scaleY * ySign).toFloat()
+            val rawBx = if (wallBounce && i + 1 < wallPadsX.size) wallPadsX[i + 1] else (b.x * scaleX).toFloat()
+            val rawBy = if (wallBounce && i + 1 < wallPadsY.size) wallPadsY[i + 1] else (b.y * scaleY * ySign).toFloat()
+            val rawDx = rawBx - rawAx; val rawDy = rawBy - rawAy
+            val rawDist = hypot(rawDx, rawDy).coerceAtLeast(0.01f)
+            // Compute exact downward perpendicular normal beneath the slope so ball NEVER clips ladder rungs!
+            var pnx = -rawDy / rawDist; var pny = rawDx / rawDist
+            if (pny > 0f) { pnx = -pnx; pny = -pny }
+            val perpDrop = if (!wallBounce) 0f else when (motion) {
+                Motion.CHUTE -> 0f // Hollow glass pipe wraps cleanly around the marble's exact path!
+                Motion.LADDER -> ballRadius + 0.052f + 0.028f // Exact ball + rung radius + clearance!
+                else -> ballRadius + 0.036f // Twin chrome wires sit right beneath the rolling marble!
+            }
+            val ax = rawAx + pnx * perpDrop
+            val ay = rawAy + pny * perpDrop
+            val bx = rawBx + pnx * perpDrop
+            val by = rawBy + pny * perpDrop
             val dx = bx - ax; val dy = by - ay
             val dist = hypot(dx, dy).coerceAtLeast(0.01f)
             val nx = -dy / dist; val ny = dx / dist
@@ -1127,7 +1142,8 @@ class FilamentStage(
 
                 if (motion == Motion.CHUTE) {
                     if (segIdx < RAIL_SEG_POOL) {
-                        placeTubeSegment(segIdx++, x0, y0, Z_PAD_FRONT + 0.14f, x1, y1, Z_PAD_FRONT + 0.14f, 0.28f, isPipe = true)
+                        // True open-ended hollow glass pipe centered right on Z_PAD_FRONT so marble enters open top mouth & exits open bottom mouth!
+                        placeTubeSegment(segIdx++, x0, y0, Z_PAD_FRONT, x1, y1, Z_PAD_FRONT, 0.245f, isPipe = true)
                     }
                 } else {
                     val railOffset = if (motion == Motion.LADDER) 0.22f else 0.105f
@@ -1142,10 +1158,11 @@ class FilamentStage(
                         }
                     }
                 }
-                // Wall mounting pins extending cleanly back into the wall at Z=0!
+                // Wall mounting pins stop behind hollow pipes so they NEVER poke inside the glass tube!
                 if (s % 2 == 1 && pinIdx < RAIL_PIN_POOL) {
                     val pe = railPinEntities[pinIdx]
-                    setTransform(pe, x0, y0, Z_PAD_FRONT * 0.5f, 0f, 0f, 0f, 0.024f, 0.024f, Z_PAD_FRONT)
+                    val pinLen = if (motion == Motion.CHUTE) (Z_PAD_FRONT - 0.23f).coerceAtLeast(0.2f) else Z_PAD_FRONT
+                    setTransform(pe, x0, y0, pinLen * 0.5f, 0f, 0f, 0f, 0.024f, 0.024f, pinLen)
                     if (!railPinInScene[pinIdx]) { scene.addEntity(pe); railPinInScene[pinIdx] = true }
                     pinIdx++
                 }
@@ -1197,11 +1214,17 @@ class FilamentStage(
         val rm = engine.renderableManager
         val inst = rm.getInstance(e)
         if (customMat != null) {
-            railSegIsPipe[idx] = false
-            if (inst != 0) rm.setMaterialInstanceAt(inst, 0, customMat)
+            if (railSegIsPipe[idx]) {
+                railSegIsPipe[idx] = false
+                swapEntityMesh(e, meshCyl, customMat)
+            } else if (inst != 0) {
+                rm.setMaterialInstanceAt(inst, 0, customMat)
+            }
         } else if (railSegIsPipe[idx] != isPipe) {
             railSegIsPipe[idx] = isPipe
-            if (inst != 0) rm.setMaterialInstanceAt(inst, 0, if (isPipe) pipeGlassMat else chromeRailMat)
+            swapEntityMesh(e, if (isPipe) meshPipe else meshCyl, if (isPipe) pipeGlassMat else chromeRailMat)
+        } else if (inst != 0 && !isPipe) {
+            rm.setMaterialInstanceAt(inst, 0, chromeRailMat)
         }
         val mx = (x0 + x1) * 0.5f; val my = (y0 + y1) * 0.5f; val mz = (z0 + z1) * 0.5f
         val dx = x1 - x0; val dy = y1 - y0; val dz = z1 - z0
@@ -1463,7 +1486,7 @@ class FilamentStage(
         engine.destroyMaterial(matLit); engine.destroyMaterial(matGlass); engine.destroyMaterial(matGlow)
         meshWall.destroy(engine); meshSphere.destroy(engine); meshCrystal.destroy(engine)
         meshBox.destroy(engine); meshBar.destroy(engine); meshKey.destroy(engine)
-        meshCyl.destroy(engine); meshTube.destroy(engine); meshHex.destroy(engine); meshToy.destroy(engine)
+        meshCyl.destroy(engine); meshTube.destroy(engine); meshPipe.destroy(engine); meshHex.destroy(engine); meshToy.destroy(engine)
 
         engine.destroyIndirectLight(iblBundle.indirectLight)
         engine.destroyTexture(iblBundle.reflections)
