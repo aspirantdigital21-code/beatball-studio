@@ -70,7 +70,8 @@ internal object GeminiPlanner {
         if (model != null && !GeminiSettings.MODEL_PATTERN.matches(model)) throw RequestError(Failure.MODEL)
         if (!GeminiSettings.KEY_PATTERN.matches(key)) throw RequestError(Failure.KEY)
         val action = if (method == "POST") ":generateContent" else ""
-        val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$model$action")
+        val resource = if (model == null) "models" else "models/$model$action"
+        val url = URL("https://generativelanguage.googleapis.com/v1beta/$resource$query")
         val connection = url.openConnection() as HttpsURLConnection
         try {
             connection.requestMethod = method
