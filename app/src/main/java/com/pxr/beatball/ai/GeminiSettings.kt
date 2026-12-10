@@ -32,7 +32,7 @@ internal class GeminiSettings(context: Context) {
 
     fun save(model: String, replacement: String) {
         require(MODEL_PATTERN.matches(model))
-        if (replacement.isNotEmpty() && !KEY_PATTERN.matches(replacement)) {
+        if (replacement.isNotEmpty() && !canSendKey(replacement)) {
             throw GeminiPlanner.RequestError(GeminiPlanner.Failure.FORMAT)
         }
         val editor = prefs.edit().putString("model", model)
@@ -66,7 +66,9 @@ internal class GeminiSettings(context: Context) {
             .filterNot { it.isWhitespace() || it in '\u200B'..'\u200F' || it == '\uFEFF' }
             .removeSurrounding("\"").removeSurrounding("'")
 
-        val KEY_PATTERN = Regex("[A-Za-z0-9_-]{20,160}")
+        // Let Google validate the credential format. Only enforce safe HTTP header characters here.
+        fun canSendKey(value: String): Boolean =
+            value.isNotEmpty() && value.length <= 4096 && value.all { it in '!'..'~' }
         val MODEL_PATTERN = Regex("gemini-[a-z0-9][a-z0-9.-]{1,79}")
         private const val ALIAS = "beatball-gemini-api"
     }

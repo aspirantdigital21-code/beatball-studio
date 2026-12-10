@@ -73,7 +73,7 @@ internal object GeminiPlanner {
     private fun request(key: String, model: String?, method: String, body: JSONObject?, query: String = ""): JSONObject {
         if (model != null && !GeminiSettings.MODEL_PATTERN.matches(model)) throw RequestError(Failure.MODEL)
         if (key.isEmpty()) throw RequestError(Failure.MISSING)
-        if (!GeminiSettings.KEY_PATTERN.matches(key)) throw RequestError(Failure.FORMAT)
+        if (!GeminiSettings.canSendKey(key)) throw RequestError(Failure.FORMAT)
         val action = if (method == "POST") ":generateContent" else ""
         val resource = if (model == null) "models" else "models/$model$action"
         val url = URL("https://generativelanguage.googleapis.com/v1beta/$resource$query")

@@ -92,6 +92,6 @@
 <string name="studio_look">लुक</string>
 <string name="studio_sync">सिंक</string>
 <string name="ai_key_cleared">सेव की गई key BeatBall से हटा दी गई।</string>
-<string name="ai_bad_key_format">Key अधूरी लग रही है। Google AI Studio से पूरी Gemini API key कॉपी करें।</string>
+<string name="ai_bad_key_format">पेस्ट किए गए टेक्स्ट में ऐसे अक्षर हैं जिन्हें भेजा नहीं जा सकता। Google AI Studio में Copy API key दबाकर key पेस्ट करें।</string>
 <string name="ai_storage_error">BeatBall इस फ़ोन पर key पढ़ या सेव नहीं कर पाया। सेव की गई key हटाकर फिर से सेव करें।</string>
 </resources>
