@@ -84,6 +84,7 @@ class Renderer {
         c.drawColor(if (backgroundOverride == null) look?.sky ?: theme.sky else theme.sky)
         val since=if(bi>=0)t-timeline.beats[bi] else 9.0
         val pulse=exp(-since*7)*timeline.impactAt(bi)
+        val compression = timeline.compressionAt(bi, since)
         timeline.ballAt(t,ball);camera.at(t,center)
         val framing = if (shot == ShotMode.THEME) look?.framing ?: 1f else shot.scale
         val s=(w/340.0*zoom*framing*(1+cameraStyle.zoomPunch*pulse)).toFloat()
@@ -138,7 +139,18 @@ class Renderer {
             val i = drawOrder[j]
             val instrument = score?.hits?.get(i)?.instrument
             val padRenderer = if (instrument == null) pads else instruments[instrument.ordinal]
-            padRenderer.draw(c, timeline.pads[i], t - timeline.beats[i], timeline.impactAt(i), opacity[j])
+            val pad = timeline.pads[i]
+            padRenderer.draw(c, pad, t - timeline.beats[i], timeline.impactAt(i), opacity[j])
+            if (i == bi && compression > 0) {
+                p.style = Paint.Style.STROKE
+                p.strokeWidth = 1.7f
+                p.color = 0xffe0ffff.toInt()
+                p.alpha = (155 * compression).toInt()
+                c.drawOval(pad.x.toFloat() - 24, pad.y.toFloat() - 13,
+                    pad.x.toFloat() + 24, pad.y.toFloat() + 13, p)
+                p.style = Paint.Style.FILL
+                p.alpha = 255
+            }
         }
         c.restore()
         val marble = look?.marble ?: if (score == null) sphere else builtInBall
@@ -148,7 +160,7 @@ class Renderer {
             if (bi >= 0) particles.draw(c,timeline,t,bi,s,ox,oy,if (smoothPlayback) 28 else 120)
         }
         val spin = if (score != null) (ball.x + ball.y) / 15 else null
-        marble.draw(c, ball, pulse, s, ox, oy, t, spin)
+        marble.draw(c, ball, pulse, s, ox, oy, t, spin, compression)
         c.restore()
         p.shader=vignette;c.drawRect(0f,0f,w.toFloat(),h.toFloat(),p);p.shader=null
     }

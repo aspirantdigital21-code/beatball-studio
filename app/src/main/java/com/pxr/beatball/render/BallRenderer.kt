@@ -31,12 +31,16 @@ class BallRenderer(private val style: BallStyle = ThemeRegistry.default.ball) {
         shadow.setLocalMatrix(matrix);p.color=Color.WHITE;p.alpha=(255*h).toInt();p.shader=shadow
         c.drawOval(x-24*s,y-12*s,x+24*s,y+12*s,p);p.shader=null
     }
-    fun draw(c:Canvas,ball:Timeline.Position,pulse:Double,s:Float,ox:Float,oy:Float,t:Double,spin:Double? = null) {
+    fun draw(c:Canvas,ball:Timeline.Position,pulse:Double,s:Float,ox:Float,oy:Float,t:Double,spin:Double? = null, compression: Double = 0.0) {
         val r=style.radius*s*(1+style.sizePulse*pulse.toFloat())
         val x=ox+ball.x.toFloat()*s
         // z=0 is contact: the bottom of the sphere meets the pad surface, not its center.
-        val y=oy+(ball.y*.6-ball.z*.9).toFloat()*s-r
-        c.save();c.translate(x,y);c.scale(r,r)
+        val contact = compression.toFloat()
+        val height = r * (1 - .22f * contact)
+        val y=oy+(ball.y*.6-ball.z*.9).toFloat()*s-height
+        c.save()
+        c.translate(x,y)
+        c.scale(r * (1 + .10f * contact),height)
         p.style=Paint.Style.FILL;p.color=Color.WHITE
         if(pulse>.02 || style.material==BallMaterial.FLAME || style.material==BallMaterial.NEON || style.material==BallMaterial.LAVA || style.material==BallMaterial.MOLTEN) {
             val g=style.glowRadius

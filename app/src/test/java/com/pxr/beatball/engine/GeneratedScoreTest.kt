@@ -26,8 +26,19 @@ class GeneratedScoreTest {
             if (score.hits[i].section == score.hits[i + 1].section) {
                 assertEquals(scenes[score.hits[i].section].motion, timeline.motionAfter(i))
             }
-            if (timeline.hasRailAfter(i)) assertEquals(0.0, mid.z, 0.0)
-            else assertTrue(mid.z > 0.0)
+            if (timeline.hasRailAfter(i)) {
+                assertEquals(0.0, mid.z, 0.0)
+                assertEquals(0.0, timeline.contactDuration(i), 0.0)
+            } else {
+                val dwell = timeline.contactDuration(i)
+                val held = timeline.ballAt(start + dwell * .5)
+                assertEquals(0.0, held.z, 0.0)
+                assertEquals(contact.x, held.x, 0.0)
+                assertEquals(contact.y, held.y, 0.0)
+                assertTrue(timeline.compressionAt(i, dwell * .5) > 0.0)
+                assertTrue(mid.z > 0.0)
+                assertEquals(0.0, timeline.ballAt(end).z, 0.0)
+            }
         }
     }
 
