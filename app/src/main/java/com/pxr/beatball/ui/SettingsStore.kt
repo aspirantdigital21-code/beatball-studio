@@ -5,6 +5,7 @@ import com.pxr.beatball.engine.PathStyle
 import com.pxr.beatball.audio.BeatDetector.HitMode
 import com.pxr.beatball.render.SceneFilter
 import com.pxr.beatball.render.ShotMode
+import com.pxr.beatball.render.TransitionStyle
 
 class SettingsStore(context: Context) {
     private val prefs = context.getSharedPreferences("beatball", Context.MODE_PRIVATE)
@@ -17,6 +18,9 @@ class SettingsStore(context: Context) {
     var shot: ShotMode
         get() = option("shot", ShotMode.THEME)
         set(value) { prefs.edit().putString("shot", value.name).apply() }
+    var transition: TransitionStyle
+        get() = option("transition", TransitionStyle.CROSSFADE)
+        set(value) { prefs.edit().putString("transition", value.name).apply() }
     var filter: SceneFilter
         get() = option("filter", SceneFilter.ORIGINAL)
         set(value) { prefs.edit().putString("filter", value.name).apply() }

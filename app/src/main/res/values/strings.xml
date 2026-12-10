@@ -115,4 +115,20 @@
 <string name="exported">Saved 60fps MP4 to Movies/BeatBall</string>
 <string name="export_error">Export failed: %1$s</string>
 <string name="overlay_hint">Top title overlay (e.g. 01 Faded)</string>
+<string name="save_video_mp4">Video 60fps (.mp4)</string>
+<string name="theme_midnight_slate">Midnight Slate</string>
+<string name="theme_blush_marimba">Blush Marimba</string>
+<string name="theme_violet_ceramic">Violet Ceramic</string>
+<string name="theme_neon_speakers">Neon Speakers</string>
+<string name="theme_pop_neon">Pop Neon Pipes</string>
+<string name="bg_studio_wall">Studio wall</string>
+<string name="bg_purple_tiles">Ceramic grout tiles</string>
+<string name="bg_speaker_wall">Reactive speakers</string>
+<string name="path_cascade">Stepped cascade</string>
+<string name="path_orbit_drop">Orbit drop</string>
+<string name="transition">Transition</string>
+<string name="trans_crossfade">Smooth crossfade</string>
+<string name="trans_slide">Slide wipe</string>
+<string name="trans_flash">Neon flash pulse</string>
+<string name="trans_zoom">Zoom swoop</string>
 </resources>

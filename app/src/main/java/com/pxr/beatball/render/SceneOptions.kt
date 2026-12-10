@@ -31,3 +31,10 @@ enum class SceneFilter(val label: Int) {
         return ColorMatrixColorFilter(matrix)
     }
 }
+
+enum class TransitionStyle(val label: Int) {
+    CROSSFADE(R.string.trans_crossfade),
+    SLIDE_WIPE(R.string.trans_slide),
+    FLASH_PULSE(R.string.trans_flash),
+    ZOOM_SWOOP(R.string.trans_zoom)
+}

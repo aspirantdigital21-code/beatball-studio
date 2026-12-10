@@ -2,7 +2,11 @@ package com.pxr.beatball.theme
 
 import com.pxr.beatball.theme.styles.*
 
-enum class BackgroundId { TILES, MARBLE, NEON_GRID, STARFIELD, SOFT_WAVES, RANGOLI, BUBBLES }
+enum class BackgroundId {
+    TILES, MARBLE, NEON_GRID, STARFIELD, SOFT_WAVES, RANGOLI, BUBBLES,
+    STUDIO_WALL, PURPLE_TILES, SPEAKER_WALL
+}
+
 data class Theme(
     val id: String, val nameRes: Int, val icon: String, val accent: Int,
     val background: BackgroundId, val sky: Int, val tileA: Int, val tileB: Int,

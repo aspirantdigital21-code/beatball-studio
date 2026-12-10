@@ -1,6 +1,9 @@
 package com.pxr.beatball.theme.styles
 
-enum class BallMaterial { GLOSSY, GLASS, FLAME, CRYSTAL, NEON, PEARL, MOLTEN, LAVA }
+enum class BallMaterial {
+    GLOSSY, GLASS, FLAME, CRYSTAL, NEON, PEARL, MOLTEN, LAVA,
+    POKE, SWIRL, RUBY
+}
 enum class BallShape { CIRCLE, HEART, STAR, DIAMOND }
 data class BallStyle(
     val material: BallMaterial, val shape: BallShape, val colors: IntArray,

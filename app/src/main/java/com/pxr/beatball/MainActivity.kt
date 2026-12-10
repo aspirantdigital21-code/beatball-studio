@@ -48,6 +48,7 @@ import com.pxr.beatball.render.BeatView
 import com.pxr.beatball.render.OverlayConfig
 import com.pxr.beatball.render.SceneFilter
 import com.pxr.beatball.render.ShotMode
+import com.pxr.beatball.render.TransitionStyle
 import kotlinx.coroutines.*
 
 class MainActivity : AppCompatActivity() {
@@ -87,6 +88,7 @@ class MainActivity : AppCompatActivity() {
         val extension: String = "json",
         val mime: String = "application/json"
     ) {
+        VIDEO(R.string.save_video_mp4, extension = "mp4", mime = "video/mp4"),
         AUDIO(R.string.save_audio, extension = "wav", mime = "audio/wav"),
         STILL(R.string.save_frame, extension = "png", mime = "image/png"),
         RUN(R.string.save_full_run, RunPart.FULL),
@@ -307,6 +309,7 @@ class MainActivity : AppCompatActivity() {
         }
         beatView.setShot(settings.shot)
         beatView.setFilter(settings.filter)
+        beatView.setTransition(settings.transition)
         beatView.setSmoothPlayback(settings.smoothPlayback)
         option(lookPage, R.string.render_quality, listOf(true, false),
             listOf(R.string.quality_smooth, R.string.quality_full), settings.smoothPlayback) {
@@ -321,12 +324,15 @@ class MainActivity : AppCompatActivity() {
         option(lookPage, R.string.filter, SceneFilter.entries, SceneFilter.entries.map { it.label }, settings.filter) {
             if (settings.filter != it) { settings.filter = it; beatView.setFilter(it) }
         }
+        option(lookPage, R.string.transition, TransitionStyle.entries, TransitionStyle.entries.map { it.label }, settings.transition) {
+            if (settings.transition != it) { settings.transition = it; beatView.setTransition(it) }
+        }
         option(syncPage, R.string.hits, BeatDetector.HitMode.entries,
             listOf(R.string.hits_balanced, R.string.hits_melody, R.string.hits_accents), settings.hitMode) {
             if (settings.hitMode != it) { settings.hitMode = it; repick() }
         }
         val backgroundIds=BackgroundId.values()
-        val backgroundNames=intArrayOf(R.string.bg_auto,R.string.bg_tiles,R.string.bg_marble,R.string.bg_grid,R.string.bg_stars,R.string.bg_waves,R.string.bg_rangoli,R.string.bg_bubbles)
+        val backgroundNames=intArrayOf(R.string.bg_auto,R.string.bg_tiles,R.string.bg_marble,R.string.bg_grid,R.string.bg_stars,R.string.bg_waves,R.string.bg_rangoli,R.string.bg_bubbles,R.string.bg_studio_wall,R.string.bg_purple_tiles,R.string.bg_speaker_wall)
         val backgroundRow=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
         lookPage.addView(backgroundRow)
         backgroundRow.addView(TextView(this).apply{setText(R.string.background)},LinearLayout.LayoutParams(dp(105),-2))
@@ -345,7 +351,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         val paths=PathStyle.values()
-        val pathLabels=intArrayOf(R.string.path_classic,R.string.path_auto,R.string.path_zigzag,R.string.path_circle,R.string.path_spiral,R.string.path_wave,R.string.path_free,R.string.path_switchback,R.string.path_braid,R.string.path_fall)
+        val pathLabels=intArrayOf(R.string.path_classic,R.string.path_auto,R.string.path_zigzag,R.string.path_circle,R.string.path_spiral,R.string.path_wave,R.string.path_free,R.string.path_switchback,R.string.path_braid,R.string.path_fall,R.string.path_cascade,R.string.path_orbit_drop)
         val pathRow=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
         lookPage.addView(pathRow)
         val titleInput = EditText(this).apply {
@@ -462,13 +468,22 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun chooseExport() {
-        val run = savedRun ?: return
-        val options = Export.entries.filter { run.plan != null || it.part == null || it.part == RunPart.FULL }
+        if (!ready || exporting) return
+        val run = savedRun
+        val options = Export.entries.filter { opt ->
+            when {
+                opt == Export.VIDEO || opt == Export.STILL -> true
+                opt == Export.AUDIO -> generatedAudio != null
+                run == null -> false
+                else -> run.plan != null || opt.part == RunPart.FULL
+            }
+        }
+        val tag = run?.seed?.toULong()?.toString(16) ?: (System.currentTimeMillis() and 0xfffff).toString(16)
         MaterialAlertDialogBuilder(this).setTitle(R.string.save_assets)
             .setItems(options.map { getString(it.title) }.toTypedArray()) { _, index ->
                 val option = options[index]
                 pendingExport = option
-                val filename = "beatball-${option.name.lowercase()}-${run.seed.toULong().toString(16)}"
+                val filename = "beatball-${option.name.lowercase()}-$tag"
                 exportPicker.launch(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
                     addCategory(Intent.CATEGORY_OPENABLE)
                     type = option.mime
@@ -478,7 +493,12 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun writeExport(uri: Uri, mode: Export) {
-        val run = savedRun ?: return
+        if (mode == Export.VIDEO) {
+            startMp4Export(targetUri = uri)
+            return
+        }
+        val run = savedRun
+        if (mode != Export.STILL && mode != Export.AUDIO && run == null) return
         val audio = generatedAudio
         val frame = if (mode == Export.STILL) beatView.captureFrame() else null
         lifecycleScope.launch {
@@ -489,7 +509,7 @@ class MainActivity : AppCompatActivity() {
                         when (mode) {
                             Export.AUDIO -> requireNotNull(audio).inputStream().use { it.copyTo(out) }
                             Export.STILL -> check(requireNotNull(frame).compress(Bitmap.CompressFormat.PNG, 100, out))
-                            else -> out.write(RunFile.encode(run, requireNotNull(mode.part)).toByteArray())
+                            else -> out.write(RunFile.encode(requireNotNull(run), requireNotNull(mode.part)).toByteArray())
                         }
                     }
                 }
@@ -810,19 +830,22 @@ class MainActivity : AppCompatActivity() {
             sync()
         }
     }
-    private fun startMp4Export() {
+    private fun startMp4Export(targetUri: Uri? = null) {
         if (!ready || exporting) return
         player.pause()
         exporting = true
         sync()
         val bgOverride = BackgroundId.values().firstOrNull { it.name == settings.backgroundId }
-        val dur = currentDurationSec.coerceAtLeast((currentTimeline.beats.lastOrNull() ?: 0.0) + 1.5)
+        val scoreDur = score?.seconds?.toDouble() ?: 0.0
+        val beatDur = (currentTimeline.beats.lastOrNull() ?: 0.0) + 1.5
+        val dur = maxOf(scoreDur, currentDurationSec, beatDur).coerceAtLeast(2.0)
         val req = VideoExporter.Request(
             timeline = currentTimeline,
             theme = ThemeRegistry.find(settings.themeId),
             backgroundOverride = bgOverride,
             shot = settings.shot,
             filter = settings.filter,
+            transition = settings.transition,
             zoom = beatView.zoom,
             trailLength = beatView.trailLength,
             offset = beatView.offset,
@@ -833,12 +856,18 @@ class MainActivity : AppCompatActivity() {
         exportJob = lifecycleScope.launch {
             try {
                 withContext(Dispatchers.Default) {
-                    VideoExporter.export(this@MainActivity, req) { progress ->
+                    val onProg: (Float) -> Unit = { progress ->
                         runOnUiThread { info.text = getString(R.string.exporting, (progress * 100).roundToInt()) }
                     }
+                    if (targetUri != null) {
+                        VideoExporter.exportToUri(this@MainActivity, targetUri, req, onProg)
+                    } else {
+                        VideoExporter.export(this@MainActivity, req, onProg)
+                    }
                 }
-                info.setText(R.string.exported)
-                Toast.makeText(this@MainActivity, R.string.exported, Toast.LENGTH_LONG).show()
+                val doneRes = if (targetUri != null) R.string.asset_saved else R.string.exported
+                info.setText(doneRes)
+                Toast.makeText(this@MainActivity, doneRes, Toast.LENGTH_LONG).show()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -850,7 +879,7 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun sync(){ if(!::play.isInitialized)return; play.setText(if(player.playing)R.string.pause else R.string.play); play.isEnabled=ready && player.isReady && !exporting; if (::exportButton.isInitialized) exportButton.isEnabled = savedRun != null && !exporting; if (::exportMp4Button.isInitialized) exportMp4Button.isEnabled = ready && !exporting; restart.isEnabled=play.isEnabled; if(player.playing || exporting)window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); beatView.invalidate() }
+    private fun sync(){ if(!::play.isInitialized)return; play.setText(if(player.playing)R.string.pause else R.string.play); play.isEnabled=ready && player.isReady && !exporting; if (::exportButton.isInitialized) exportButton.isEnabled = ready && !exporting; if (::exportMp4Button.isInitialized) exportMp4Button.isEnabled = ready && !exporting; restart.isEnabled=play.isEnabled; if(player.playing || exporting)window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); beatView.invalidate() }
     private fun dp(n:Int)=(n*resources.displayMetrics.density+.5f).toInt()
     override fun onStop(){super.onStop(); player.pause()}
     override fun onDestroy(){aiJob?.cancel(); job?.cancel(); exportJob?.cancel(); layoutJob?.cancel(); player.release(); generatedAudio?.delete(); super.onDestroy()}

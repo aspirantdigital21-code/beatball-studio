@@ -3,7 +3,7 @@ package com.pxr.beatball.render.backgrounds
 import com.pxr.beatball.theme.*
 
 object BackgroundRegistry {
-    fun create(id: BackgroundId, theme: Theme): Background = when(id) {
+    fun create(id: BackgroundId, theme: Theme): Background = when (id) {
         BackgroundId.TILES -> TilesBackground(theme)
         BackgroundId.MARBLE -> MarbleBackground(theme)
         BackgroundId.NEON_GRID -> NeonGridBackground(theme)
@@ -11,5 +11,8 @@ object BackgroundRegistry {
         BackgroundId.SOFT_WAVES -> SoftWavesBackground(theme)
         BackgroundId.RANGOLI -> RangoliDotsBackground(theme)
         BackgroundId.BUBBLES -> BubbleFieldBackground(theme)
+        BackgroundId.STUDIO_WALL -> StudioWallBackground(theme)
+        BackgroundId.PURPLE_TILES -> PurpleTilesBackground(theme)
+        BackgroundId.SPEAKER_WALL -> SpeakerWallBackground(theme)
     }
 }

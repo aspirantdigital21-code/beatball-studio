@@ -115,4 +115,20 @@
 <string name="exported">Movies/BeatBall में 60fps MP4 सेव हुआ</string>
 <string name="export_error">एक्सपोर्ट विफल: %1$s</string>
 <string name="overlay_hint">ऊपर का टाइटल (जैसे 01 Faded)</string>
+<string name="save_video_mp4">वीडियो 60fps (.mp4)</string>
+<string name="theme_midnight_slate">मिडनाइट स्लेट</string>
+<string name="theme_blush_marimba">ब्लश मरिंबा</string>
+<string name="theme_violet_ceramic">वायलेट सिरेमिक</string>
+<string name="theme_neon_speakers">निऑन स्पीकर्स</string>
+<string name="theme_pop_neon">पॉप निऑन पाइप्स</string>
+<string name="bg_studio_wall">स्टूडियो वॉल</string>
+<string name="bg_purple_tiles">सिरेमिक ग्राउट टाइल</string>
+<string name="bg_speaker_wall">बीट स्पीकर्स वॉल</string>
+<string name="path_cascade">स्टेप्ड कैस्केड</string>
+<string name="path_orbit_drop">ऑर्बिट ड्रॉप</string>
+<string name="transition">ट्रांज़िशन</string>
+<string name="trans_crossfade">स्मूद क्रॉसफ़ेड</string>
+<string name="trans_slide">स्लाइड वाइप</string>
+<string name="trans_flash">निऑन फ़्लैश पल्स</string>
+<string name="trans_zoom">ज़ूम स्वूप</string>
 </resources>
