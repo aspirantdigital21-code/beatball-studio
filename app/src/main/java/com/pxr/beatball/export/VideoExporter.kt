@@ -6,12 +6,14 @@ import android.media.*
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import com.pxr.beatball.audio.AudioDecoder
-import com.pxr.beatball.audio.MidiParser
 import com.pxr.beatball.engine.Timeline
 import com.pxr.beatball.render.OverlayConfig
 import com.pxr.beatball.render.Renderer
+import com.pxr.beatball.render.SceneFilter
+import com.pxr.beatball.render.ShotMode
 import com.pxr.beatball.theme.BackgroundId
 import com.pxr.beatball.theme.Theme
 import kotlinx.coroutines.currentCoroutineContext
@@ -28,6 +30,8 @@ object VideoExporter {
         val timeline: Timeline,
         val theme: Theme,
         val backgroundOverride: BackgroundId?,
+        val shot: ShotMode,
+        val filter: SceneFilter,
         val zoom: Float,
         val trailLength: Int,
         val offset: Double,
@@ -42,6 +46,7 @@ object VideoExporter {
 
     private data class AudioPacket(val offset: Int, val size: Int, val ptsUs: Long, val flags: Int)
     private data class PreparedAudio(val format: MediaFormat, val bytes: ByteArray, val packets: List<AudioPacket>)
+    private data class MuxerHandle(val uri: Uri, val muxer: MediaMuxer, val pfd: ParcelFileDescriptor?)
 
     suspend fun export(
         context: Context,
@@ -51,12 +56,12 @@ object VideoExporter {
         val totalFrames = ceil(req.durationSec * req.fps).toInt().coerceAtLeast(1)
         val fileName = "BeatBall_${System.currentTimeMillis()}.mp4"
 
-        // Prepare AAC audio track up front so MediaMuxer can start cleanly with both tracks
-        val preparedAudio: PreparedAudio? = if (req.audioUri != null && !MidiParser.isMidi(context, req.audioUri)) {
+        val preparedAudio: PreparedAudio? = if (req.audioUri != null) {
             runCatching { prepareAudio(context, req.audioUri, req.durationSec) }.getOrNull()
         } else null
 
-        val (outUri, muxer) = createMuxer(context, fileName)
+        val handle = createMuxer(context, fileName)
+        val muxer = handle.muxer
         val videoFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, req.width, req.height).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
             setInteger(MediaFormat.KEY_BIT_RATE, req.bitRate)
@@ -72,6 +77,9 @@ object VideoExporter {
         val renderer = Renderer().apply {
             setTheme(req.theme)
             setBackground(req.backgroundOverride)
+            setShot(req.shot)
+            setFilter(req.filter)
+            smoothPlayback = false
             setTimeline(req.timeline)
             zoom = req.zoom
             trailLength = req.trailLength
@@ -158,13 +166,13 @@ object VideoExporter {
             surface.release()
             if (muxerStarted) runCatching { muxer.stop() }
             muxer.release()
+            runCatching { handle.pfd?.close() }
         }
-        return outUri
+        return handle.uri
     }
 
     private suspend fun prepareAudio(context: Context, uri: Uri, durationSec: Double): PreparedAudio? {
         val maxUs = (durationSec * 1_000_000.0).toLong()
-        // Fast path: direct copy if already AAC
         val extractor = MediaExtractor()
         try {
             extractor.setDataSource(context, uri, null)
@@ -195,7 +203,6 @@ object VideoExporter {
             extractor.release()
         }
 
-        // Universal fallback (MP3, WAV, OGG, FLAC): decode PCM via AudioDecoder and encode to AAC
         val pcm = AudioDecoder.decode(context, uri)
         val maxSamples = min(pcm.samples.size, (durationSec * pcm.sampleRate).toInt())
         if (maxSamples <= 0) return null
@@ -266,7 +273,7 @@ object VideoExporter {
         return outFormat?.let { PreparedAudio(it, out.toByteArray(), packets) }
     }
 
-    private fun createMuxer(context: Context, fileName: String): Pair<Uri, MediaMuxer> {
+    private fun createMuxer(context: Context, fileName: String): MuxerHandle {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             val values = ContentValues().apply {
                 put(MediaStore.Video.Media.DISPLAY_NAME, fileName)
@@ -275,11 +282,11 @@ object VideoExporter {
             }
             val uri = requireNotNull(context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values))
             val pfd = requireNotNull(context.contentResolver.openFileDescriptor(uri, "rw"))
-            uri to MediaMuxer(pfd.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            MuxerHandle(uri, MediaMuxer(pfd.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4), pfd)
         } else {
             val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_MOVIES), "BeatBall").apply { mkdirs() }
             val file = File(dir, fileName)
-            Uri.fromFile(file) to MediaMuxer(file.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            MuxerHandle(Uri.fromFile(file), MediaMuxer(file.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4), null)
         }
     }
 }

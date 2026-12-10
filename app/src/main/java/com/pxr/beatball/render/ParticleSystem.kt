@@ -13,7 +13,7 @@ class ParticleSystem(private val style:ParticleStyle=ThemeRegistry.default.parti
         var x=seed*1664525+1013904223;x=x xor (x ushr 16);x*=0x45d9f3b;x=x xor (x ushr 16)
         return (x.toLong() and 0xffffffffL)/4294967296.0
     }
-    fun draw(c:Canvas,timeline:Timeline,t:Double,bi:Int,s:Float,ox:Float,oy:Float){
+    fun draw(c:Canvas,timeline:Timeline,t:Double,bi:Int,s:Float,ox:Float,oy:Float,limit:Int = 120){
         if(style.kind==ParticleKind.NONE)return
         var count=0
         p.xfermode=if(style.kind==ParticleKind.SPARKS||style.kind==ParticleKind.STARS)add else null
@@ -21,7 +21,7 @@ class ParticleSystem(private val style:ParticleStyle=ThemeRegistry.default.parti
             val age=t-timeline.beats[i];if(age<0||age>=style.lifetime)continue
             val pad=timeline.pads[i];val strength=timeline.impactAt(i)
             for(k in 0 until (style.count*(.45+.55*strength)).roundToInt().coerceAtMost(120)){
-                if(count++>=120)return
+                if(count++>=limit) { p.xfermode=null; return }
                 val seed=12345+i*197+k*13
                 val angle=random(seed)*2*PI;val speed=(55+random(seed+1)*115)*strength
                 val z=max(0.0,(90+random(seed+2)*150)*age-180*age*age)

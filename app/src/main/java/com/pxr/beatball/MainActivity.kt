@@ -20,14 +20,37 @@ import androidx.lifecycle.lifecycleScope
 import com.google.android.material.button.MaterialButton
 import com.pxr.beatball.audio.*
 import com.pxr.beatball.engine.PathStyle
-import com.pxr.beatball.engine.Timeline
+import com.pxr.beatball.engine.GeneratedScore
+import com.pxr.beatball.engine.RunPlan
+import com.pxr.beatball.ai.GeminiPlanner
+import com.pxr.beatball.ai.GeminiSettings
+import com.pxr.beatball.ai.RunPart
+import com.pxr.beatball.ai.RunFile
+import com.pxr.beatball.ai.SavedRun
+import android.graphics.Bitmap
+import androidx.appcompat.app.AlertDialog
+import android.text.InputType
+import android.net.Uri
+import java.io.File
+import kotlin.random.Random
+import com.pxr.beatball.ui.SettingsStore
+import com.pxr.beatball.ui.ThemeChipsAdapter
+import com.pxr.beatball.theme.ThemeRegistry
+import com.pxr.beatball.theme.BackgroundId
+import android.content.res.ColorStateList
+import com.google.android.material.button.MaterialButton
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.tabs.TabLayout
+import com.google.android.material.textfield.TextInputEditText
+import com.google.android.material.textfield.TextInputLayout
+import kotlin.math.roundToInt
+import android.text.Editable
+import android.text.TextWatcher
 import com.pxr.beatball.export.VideoExporter
 import com.pxr.beatball.render.BeatView
 import com.pxr.beatball.render.OverlayConfig
-import com.pxr.beatball.theme.BackgroundId
-import com.pxr.beatball.theme.ThemeRegistry
-import com.pxr.beatball.ui.SettingsStore
-import com.pxr.beatball.ui.ThemeChipsAdapter
+import com.pxr.beatball.render.SceneFilter
+import com.pxr.beatball.render.ShotMode
 import kotlinx.coroutines.*
 import kotlin.math.roundToInt
 
@@ -45,7 +68,57 @@ class MainActivity : AppCompatActivity() {
     private var currentTimeline: Timeline = Timeline(doubleArrayOf())
     private var currentDurationSec = 0.0
     private var job: Job? = null
+    private var layoutJob: Job? = null
+    private var score: GeneratedScore? = null
+    private var generatedAudio: File? = null
+    private var duration = 30
+    private var sceneLength = 8
+    private lateinit var gemini: GeminiSettings
+    private var aiJob: Job? = null
+    private var activePlan: RunPlan? = null
+    private var planDuration = 30
+    private var planInterval = 8
+    private var planSeed = 0L
+    private var savedRun: SavedRun? = null
+    private lateinit var exportButton: Button
+    private lateinit var exportMp4Button: Button
+    private var currentAudioUri: Uri? = null
+    private var currentTimeline: Timeline = Timeline(doubleArrayOf())
+    private var currentDurationSec = 0.0
     private var exportJob: Job? = null
+    private var exporting = false
+    private lateinit var cameraChoice: Spinner
+    private lateinit var backgroundChoice: Spinner
+    private lateinit var pathChoice: Spinner
+
+    private enum class Export(
+        val title: Int,
+        val part: RunPart? = null,
+        val extension: String = "json",
+        val mime: String = "application/json"
+    ) {
+        AUDIO(R.string.save_audio, extension = "wav", mime = "audio/wav"),
+        STILL(R.string.save_frame, extension = "png", mime = "image/png"),
+        RUN(R.string.save_full_run, RunPart.FULL),
+        MUSIC(R.string.save_music_plan, RunPart.MUSIC),
+        DESIGN(R.string.save_scene_design, RunPart.DESIGN),
+        BACKGROUND(R.string.save_background, RunPart.BACKGROUND),
+        TILES(R.string.save_tiles, RunPart.TILES),
+        MARBLE(R.string.save_marble, RunPart.MARBLE),
+        TRACK(R.string.save_track, RunPart.TRACK),
+        CAMERA(R.string.save_camera, RunPart.CAMERA)
+    }
+
+    private var pendingExport: Export? = null
+    private val exportPicker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val mode = pendingExport
+        pendingExport = null
+        val uri = result.data?.data
+        if (result.resultCode == RESULT_OK && uri != null && mode != null) writeExport(uri, mode)
+    }
+    private val runPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) openRun(uri)
+    }
     private lateinit var settings: SettingsStore
     private var sensitivity = 1.1
     private var result: BeatDetector.Result? = null
@@ -54,206 +127,240 @@ class MainActivity : AppCompatActivity() {
 
     private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            job?.cancel()
-            exportJob?.cancel()
-            exporting = false
-            player.release()
-            ready = false
-            analysis = null
-            midiData = null
-            currentPcm = null
-            result = null
-            currentUri = uri
-            sync()
-            beatView.setTimeline(Timeline(doubleArrayOf()))
+            clearSource()
             info.setText(R.string.decoding)
             job = lifecycleScope.launch {
+                var audio: File? = null
                 try {
                     if (MidiParser.isMidi(this@MainActivity, uri)) {
-                        val midi = withContext(Dispatchers.Default) { MidiParser.parse(this@MainActivity, uri) }
-                        midiData = midi
-                        currentDurationSec = midi.duration
-                        rebuildTimeline()
-                        player.load(uri)
+                        val file = File.createTempFile("beatball-midi-", ".wav", cacheDir)
+                        audio = file
+                        val (generated, timeline) = withContext(Dispatchers.Default) {
+                            val ctx = currentCoroutineContext()
+                            val parsed = MidiParser.parse(this@MainActivity, uri)
+                            val gen = GeneratedScore.fromMidi(parsed, settings.seed)
+                            ScoreAudio.write(gen, file) { ctx.ensureActive() }
+                            gen to gen.timeline(settings.path)
+                        }
+                        val fileUri = Uri.fromFile(file)
+                        player.load(fileUri)
+                        generatedAudio = file
+                        currentAudioUri = fileUri
+                        currentDurationSec = generated.seconds.toDouble()
+                        score = generated
+                        currentTimeline = timeline
+                        beatView.totalDuration = currentDurationSec
+                        beatView.setTimeline(timeline)
+                        ready = true
+                        info.text = getString(R.string.generated_stats, generated.seconds, generated.sections, generated.bpm)
+                        sync()
                     } else {
                         val (pcm, a) = withContext(Dispatchers.Default) {
                             val decoded = AudioDecoder.decode(this@MainActivity, uri)
-                            decoded to BeatDetector.analyze(decoded.samples, decoded.sampleRate, settings.band)
+                            decoded to BeatDetector.analyze(decoded.samples, decoded.sampleRate)
                         }
-                        currentPcm = pcm
+                        currentAudioUri = uri
                         currentDurationSec = pcm.samples.size.toDouble() / pcm.sampleRate
+                        beatView.totalDuration = currentDurationSec
                         analysis = a
                         repick()
                         player.load(uri)
                     }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    ready = false
-                    player.release()
-                    sync()
-                    info.setText(R.string.decode_error)
-                }
+                } catch(e: CancellationException){throw e} catch(e: Exception){ready=false; player.release(); sync(); info.setText(R.string.decode_error)}
             }
         }
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        WindowCompat.setDecorFitsSystemWindows(window, false)
-        WindowInsetsControllerCompat(window, window.decorView).apply {
-            hide(WindowInsetsCompat.Type.systemBars())
-            systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        }
-        settings = SettingsStore(this)
-        sensitivity = settings.sensitivity * .05
-        player = PlayerController(this) { sync() }
-        val root = FrameLayout(this)
-        beatView = BeatView(this, { player.time }, { player.playing }, { player.started })
-        root.addView(beatView, FrameLayout.LayoutParams(-1, -1))
-        beatView.offset = (settings.offset - 40) * .005
-        beatView.zoom = .75f + settings.zoom * .01f
-        beatView.trailLength = settings.trail
+        WindowCompat.setDecorFitsSystemWindows(window,false)
+        WindowInsetsControllerCompat(window,window.decorView).apply { hide(WindowInsetsCompat.Type.systemBars()); systemBarsBehavior=WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE }
+        gemini = GeminiSettings(this)
+        settings=SettingsStore(this); sensitivity=settings.sensitivity*.05
+        player=PlayerController(this){sync()}
+        val root=FrameLayout(this); beatView=BeatView(this,{player.time},{player.playing},{player.started}); root.addView(beatView,FrameLayout.LayoutParams(-1,-1))
+        beatView.offset=(settings.offset-40)*.005; beatView.zoom=.75f+settings.zoom*.01f; beatView.trailLength=settings.trail
         beatView.overlayConfig = OverlayConfig(title = settings.overlayTitle, showCounter = settings.overlayTitle.isNotBlank())
         beatView.setTheme(ThemeRegistry.find(settings.themeId))
-
-        val controls = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(dp(12), dp(10), dp(12), dp(10))
-            background = GradientDrawable().apply {
-                setColor(0xe610121a.toInt())
-                cornerRadius = dp(22).toFloat()
-                setStroke(dp(1), 0x22ffffff)
-            }
-        }
-        val params = FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply { setMargins(dp(8), 0, dp(8), dp(20)) }
+        val controls=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(16),dp(12),dp(16),dp(14)); background=GradientDrawable().apply { setColor(0xf7191b25.toInt()); cornerRadius=dp(28).toFloat(); setStroke(dp(1),0xff383b4d.toInt()) } }
+        val params=FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM).apply { setMargins(dp(8),0,dp(8),dp(20)) }
         val scroll = ScrollView(this).apply {
             isFillViewport = false
-            isVerticalScrollBarEnabled = false
             addView(controls)
         }
-        root.addView(scroll, params)
-
+        // Keep a visible stage even when all the editing controls are expanded.
+        controls.addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
+            val cap = (root.height * .48f).toInt()
+            val height = (bottom - top).coerceAtMost(cap)
+            if (height > 0 && scroll.layoutParams.height != height) {
+                scroll.layoutParams = scroll.layoutParams.apply { this.height = height }
+            }
+        }
+        root.addView(scroll,params)
+        controls.addView(TextView(this).apply {
+            setText(R.string.app_name)
+            setTextColor(Color.WHITE)
+            textSize = 21f
+            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
+        })
         val row = LinearLayout(this)
         controls.addView(row)
-        val tinted = mutableListOf<Button>()
-        val sliders = mutableListOf<SeekBar>()
-        fun accent(color: Int) {
-            val disabled = 0xff48454e.toInt()
-            for (b in tinted) {
-                b.backgroundTintList = ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled), intArrayOf()), intArrayOf(disabled, color))
-                b.setTextColor(0xff16151b.toInt())
-            }
-            for (s in sliders) {
-                s.thumbTintList = ColorStateList.valueOf(color)
-                s.progressTintList = ColorStateList.valueOf(color)
+        val tinted=mutableListOf<Button>()
+        val sliders=mutableListOf<SeekBar>()
+        fun accent(color:Int){
+            val disabled=0xff48454e.toInt()
+            for(b in tinted){b.backgroundTintList=ColorStateList(arrayOf(intArrayOf(-android.R.attr.state_enabled),intArrayOf()),intArrayOf(disabled,color));b.setTextColor(0xff16151b.toInt())}
+            for(s in sliders){s.thumbTintList=ColorStateList.valueOf(color);s.progressTintList=ColorStateList.valueOf(color)}
+        }
+        fun button(label: Int,action: ()->Unit): Button = MaterialButton(this).apply { cornerRadius=dp(14);tinted.add(this);setText(label); setOnClickListener{action()}; row.addView(this,LinearLayout.LayoutParams(0,-2,1f).apply { if (row.childCount > 0) marginStart=dp(6) }) }
+        button(R.string.pick_song){picker.launch(arrayOf("audio/*", "audio/midi", "audio/x-midi", "application/octet-stream"))}; play=button(R.string.play){if(ready)player.toggle()}; restart=button(R.string.restart){if(ready)player.restart()}
+        val tabs = TabLayout(this)
+        controls.addView(tabs, LinearLayout.LayoutParams(-1, dp(46)))
+        val pages = Array(3) {
+            LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(0, dp(8), 0, 0)
+                visibility = if (it == 0) View.VISIBLE else View.GONE
+                controls.addView(this, LinearLayout.LayoutParams(-1, -2))
             }
         }
-        fun button(label: Int, container: LinearLayout = row, action: () -> Unit): Button =
-            MaterialButton(this).apply {
+        val (createPage, lookPage, syncPage) = pages
+        for (label in listOf(R.string.studio_create, R.string.studio_look, R.string.studio_sync)) {
+            tabs.addTab(tabs.newTab().setText(label))
+        }
+        tabs.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
+            override fun onTabSelected(tab: TabLayout.Tab) {
+                pages.forEachIndexed { index, page ->
+                    page.visibility = if (index == tab.position) View.VISIBLE else View.GONE
+                }
+                scroll.scrollTo(0, 0)
+            }
+            override fun onTabUnselected(tab: TabLayout.Tab) = Unit
+            override fun onTabReselected(tab: TabLayout.Tab) = Unit
+        })
+        val generate = MaterialButton(this).apply {
+            setText(R.string.generate_run)
+            cornerRadius = dp(12)
+            tinted.add(this)
+            setOnClickListener { generateRun() }
+        }
+        createPage.addView(generate, LinearLayout.LayoutParams(-1, -2))
+        val files = LinearLayout(this)
+        exportMp4Button = MaterialButton(this).apply {
+            setText(R.string.export_mp4)
+            cornerRadius = dp(12)
+            tinted.add(this)
+            setOnClickListener { startMp4Export() }
+        }
+        createPage.addView(exportMp4Button, LinearLayout.LayoutParams(-1, -2))
+        createPage.addView(files)
+        exportButton = MaterialButton(this).apply {
+            setText(R.string.save_assets)
+            cornerRadius = dp(12)
+            tinted.add(this)
+            setOnClickListener { chooseExport() }
+        }
+        files.addView(exportButton, LinearLayout.LayoutParams(0, -2, 1f))
+        files.addView(MaterialButton(this).apply {
+            setText(R.string.open_run_file)
+            cornerRadius = dp(12)
+            tinted.add(this)
+            setOnClickListener { runPicker.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
+        }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(6) })
+        val aiRow = LinearLayout(this)
+        createPage.addView(aiRow)
+        for ((label, action) in listOf(
+            R.string.ai_describe to { showPrompt() },
+            R.string.ai_settings to { showAiSettings() }
+        )) {
+            aiRow.addView(MaterialButton(this).apply {
+                setText(label)
                 cornerRadius = dp(12)
                 tinted.add(this)
-                setText(label)
                 setOnClickListener { action() }
-                container.addView(this, LinearLayout.LayoutParams(0, -2, 1f))
+            }, LinearLayout.LayoutParams(0, -2, 1f).apply { if (aiRow.childCount > 0) marginStart=dp(6) })
+        }
+        info = TextView(this).apply {
+            setText(R.string.empty)
+            setTextColor(0xffd1d5e7.toInt())
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            background = GradientDrawable().apply {
+                setColor(0xff272a38.toInt())
+                cornerRadius = dp(12).toFloat()
             }
-
-        button(R.string.pick_song) { picker.launch(arrayOf("audio/*", "audio/midi", "audio/x-midi", "application/octet-stream")) }
-        play = button(R.string.play) { if (ready) player.toggle() }
-        restart = button(R.string.restart) { if (ready) player.restart() }
-
-        val exportRow = LinearLayout(this)
-        controls.addView(exportRow)
-        exportBtn = button(R.string.export_mp4, exportRow) { startExport() }
-
-        controls.addView(ThemeChipsAdapter(this, settings.themeId) { theme ->
-            settings.themeId = theme.id
-            beatView.setTheme(theme)
-            accent(theme.accent)
-        })
-
-        val backgroundIds = BackgroundId.values()
-        val backgroundNames = intArrayOf(
-            R.string.bg_auto, R.string.bg_tiles, R.string.bg_marble, R.string.bg_grid,
-            R.string.bg_stars, R.string.bg_waves, R.string.bg_rangoli, R.string.bg_bubbles
-        )
-        val backgroundRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        controls.addView(backgroundRow)
-        backgroundRow.addView(TextView(this).apply { setText(R.string.background) }, LinearLayout.LayoutParams(dp(105), -2))
-        val backgroundSpinner = Spinner(this).apply {
-            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, backgroundNames.map { getString(it) })
-            setSelection(backgroundIds.indexOfFirst { it.name == settings.backgroundId } + 1)
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
-        backgroundRow.addView(backgroundSpinner, LinearLayout.LayoutParams(0, -2, 1f))
-        beatView.setBackground(backgroundIds.firstOrNull { it.name == settings.backgroundId })
-        backgroundSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onNothingSelected(parent: AdapterView<*>?) {}
-            override fun onItemSelected(parent: AdapterView<*>?, v: View?, position: Int, id: Long) {
-                val selected = backgroundIds.getOrNull(position - 1)
-                settings.backgroundId = selected?.name ?: "AUTO"
-                beatView.setBackground(selected)
-            }
-        }
-
-        val paths = PathStyle.values()
-        val pathLabels = intArrayOf(
-            R.string.path_classic, R.string.path_auto, R.string.path_zigzag, R.string.path_circle,
-            R.string.path_spiral, R.string.path_wave, R.string.path_free, R.string.path_fall
-        )
-        val pathRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        controls.addView(pathRow)
-        pathRow.addView(TextView(this).apply { setText(R.string.path_style) }, LinearLayout.LayoutParams(dp(105), -2))
-        val spinner = Spinner(this).apply {
-            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, pathLabels.map { getString(it) })
-            setSelection(paths.indexOf(settings.path))
-        }
-        pathRow.addView(spinner, LinearLayout.LayoutParams(0, -2, 1f))
-        spinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onNothingSelected(parent: AdapterView<*>?) {}
-            override fun onItemSelected(parent: AdapterView<*>?, v: View?, position: Int, id: Long) {
-                if (settings.path != paths[position]) {
-                    settings.path = paths[position]
-                    rebuildTimeline()
+        controls.addView(info, 2)
+        lookPage.addView(ThemeChipsAdapter(this,settings.themeId){theme -> settings.themeId=theme.id;beatView.setTheme(theme);accent(theme.accent)})
+        fun <T> option(page: LinearLayout, label: Int, values: List<T>, labels: List<Int>, selected: T, change: (T) -> Unit): Spinner {
+            val optionRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+            page.addView(optionRow)
+            optionRow.addView(TextView(this).apply { setText(label); setTextColor(0xffd1d5e7.toInt()) }, LinearLayout.LayoutParams(dp(116), -2))
+            val spin = Spinner(this).apply {
+                adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                    labels.map { getString(it) })
+                setSelection(values.indexOf(selected))
+                onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                    override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+                    override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                        change(values[position])
+                    }
                 }
             }
+            optionRow.addView(spin, LinearLayout.LayoutParams(0, dp(44), 1f))
+            return spin
         }
-        pathRow.addView(Button(this).apply {
-            setText(R.string.new_path)
-            setOnClickListener {
-                settings.seed = (settings.seed + 1) and 0xffffffffL
-                rebuildTimeline()
-            }
-        })
-
-        val modeRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        controls.addView(modeRow)
-        val fastCheck = CheckBox(this).apply {
-            setText(R.string.fast_notes)
-            isChecked = settings.fastNotes
-            setOnCheckedChangeListener { _, checked ->
-                settings.fastNotes = checked
-                repick()
-            }
+        option(createPage, R.string.run_length, listOf(15, 30, 60, 120, 180),
+            listOf(R.string.seconds_15, R.string.seconds_30, R.string.seconds_60, R.string.seconds_120, R.string.seconds_180), duration) {
+            duration = it
         }
-        modeRow.addView(fastCheck, LinearLayout.LayoutParams(0, -2, 1f))
-
-        val bands = BeatDetector.BandPreset.values()
-        val bandLabels = intArrayOf(R.string.band_full, R.string.band_bass, R.string.band_melody)
-        val bandSpinner = Spinner(this).apply {
-            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, bandLabels.map { getString(it) })
-            setSelection(bands.indexOf(settings.band))
+        option(createPage, R.string.scene_length, listOf(4, 8, 16, 30, 60, 120),
+            listOf(R.string.seconds_4, R.string.seconds_8, R.string.seconds_16, R.string.seconds_30, R.string.seconds_60, R.string.seconds_120), sceneLength) {
+            sceneLength = it
         }
-        bandSpinner.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onNothingSelected(parent: AdapterView<*>?) {}
-            override fun onItemSelected(parent: AdapterView<*>?, v: View?, position: Int, id: Long) {
-                if (settings.band != bands[position]) {
-                    settings.band = bands[position]
-                    reanalyzeBand()
-                }
+        beatView.setShot(settings.shot)
+        beatView.setFilter(settings.filter)
+        beatView.setSmoothPlayback(settings.smoothPlayback)
+        option(lookPage, R.string.render_quality, listOf(true, false),
+            listOf(R.string.quality_smooth, R.string.quality_full), settings.smoothPlayback) {
+            if (settings.smoothPlayback != it) {
+                settings.smoothPlayback = it
+                beatView.setSmoothPlayback(it)
             }
         }
-        modeRow.addView(bandSpinner, LinearLayout.LayoutParams(0, -2, 1f))
-
+        cameraChoice = option(lookPage, R.string.shot, ShotMode.entries, ShotMode.entries.map { it.label }, settings.shot) {
+            if (settings.shot != it) { settings.shot = it; beatView.setShot(it) }
+        }
+        option(lookPage, R.string.filter, SceneFilter.entries, SceneFilter.entries.map { it.label }, settings.filter) {
+            if (settings.filter != it) { settings.filter = it; beatView.setFilter(it) }
+        }
+        option(syncPage, R.string.hits, BeatDetector.HitMode.entries,
+            listOf(R.string.hits_balanced, R.string.hits_melody, R.string.hits_accents), settings.hitMode) {
+            if (settings.hitMode != it) { settings.hitMode = it; repick() }
+        }
+        val backgroundIds=BackgroundId.values()
+        val backgroundNames=intArrayOf(R.string.bg_auto,R.string.bg_tiles,R.string.bg_marble,R.string.bg_grid,R.string.bg_stars,R.string.bg_waves,R.string.bg_rangoli,R.string.bg_bubbles)
+        val backgroundRow=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
+        lookPage.addView(backgroundRow)
+        backgroundRow.addView(TextView(this).apply{setText(R.string.background)},LinearLayout.LayoutParams(dp(105),-2))
+        val backgroundSpinner=Spinner(this).apply{
+            adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,backgroundNames.map{getString(it)})
+            setSelection(backgroundIds.indexOfFirst{it.name==settings.backgroundId}+1)
+        }
+        backgroundChoice = backgroundSpinner
+        backgroundRow.addView(backgroundSpinner,LinearLayout.LayoutParams(0,-2,1f))
+        beatView.setBackground(backgroundIds.firstOrNull{it.name==settings.backgroundId})
+        backgroundSpinner.onItemSelectedListener=object:AdapterView.OnItemSelectedListener{
+            override fun onNothingSelected(parent:AdapterView<*>?){}
+            override fun onItemSelected(parent:AdapterView<*>?,v:View?,position:Int,id:Long){
+                val selected=backgroundIds.getOrNull(position-1)
+                settings.backgroundId=selected?.name?:"AUTO";beatView.setBackground(selected)
+            }
+        }
+        val paths=PathStyle.values()
+        val pathLabels=intArrayOf(R.string.path_classic,R.string.path_auto,R.string.path_zigzag,R.string.path_circle,R.string.path_spiral,R.string.path_wave,R.string.path_free,R.string.path_switchback,R.string.path_braid,R.string.path_fall)
+        val pathRow=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
+        lookPage.addView(pathRow)
         val titleInput = EditText(this).apply {
             setHint(R.string.overlay_hint)
             setText(settings.overlayTitle)
@@ -270,99 +377,471 @@ class MainActivity : AppCompatActivity() {
                 }
             })
         }
-        controls.addView(titleInput)
-
-        fun slider(label: Int, max: Int, initial: Int, changed: (Int) -> Unit) {
-            val r = LinearLayout(this)
-            controls.addView(r)
-            r.gravity = Gravity.CENTER_VERTICAL
-            r.addView(TextView(this).apply { setText(label) }, LinearLayout.LayoutParams(dp(105), -2))
-            r.addView(SeekBar(this).apply {
-                sliders.add(this)
-                this.max = max
-                progress = initial
-                setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                    override fun onProgressChanged(bar: SeekBar?, value: Int, fromUser: Boolean) { if (fromUser) changed(value) }
-                    override fun onStartTrackingTouch(bar: SeekBar?) {}
-                    override fun onStopTrackingTouch(bar: SeekBar?) {}
-                })
-            }, LinearLayout.LayoutParams(0, -2, 1f))
+        lookPage.addView(titleInput, LinearLayout.LayoutParams(-1, -2))
+        pathRow.addView(TextView(this).apply { setText(R.string.path_style) },LinearLayout.LayoutParams(dp(105),-2))
+        val spinner=Spinner(this).apply {
+            adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,pathLabels.map { getString(it) })
+            setSelection(paths.indexOf(settings.path))
         }
-        slider(R.string.sensitivity, 60, settings.sensitivity) { settings.sensitivity = it; sensitivity = it * .05; repick() }
-        slider(R.string.offset, 80, settings.offset) { settings.offset = it; beatView.offset = (it - 40) * .005 }
-        slider(R.string.zoom, 50, settings.zoom) { settings.zoom = it; beatView.zoom = .75f + it * .01f }
-        slider(R.string.trail_length, 46, settings.trail) { settings.trail = it; beatView.trailLength = it }
-
+        pathChoice = spinner
+        pathRow.addView(spinner,LinearLayout.LayoutParams(0,-2,1f))
+        spinner.onItemSelectedListener=object:AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent:AdapterView<*>?) {}
+            override fun onItemSelected(parent:AdapterView<*>?,v:View?,position:Int,id:Long) {
+                if(settings.path != paths[position]) { settings.path=paths[position]; rebuildTimeline() }
+            }
+        }
+        pathRow.addView(Button(this).apply { setText(R.string.new_path); setOnClickListener { settings.seed=(settings.seed+1) and 0xffffffffL; rebuildTimeline() } })
+        fun slider(page: LinearLayout,label: Int,max: Int,initial: Int,changed:(Int)->Unit) { val r=LinearLayout(this); page.addView(r); r.gravity=Gravity.CENTER_VERTICAL; r.addView(TextView(this).apply { setText(label) },LinearLayout.LayoutParams(dp(105),-2)); r.addView(SeekBar(this).apply { sliders.add(this);this.max=max; progress=initial; setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener { override fun onProgressChanged(bar:SeekBar?,value:Int,fromUser:Boolean){if(fromUser)changed(value)}; override fun onStartTrackingTouch(bar:SeekBar?){}; override fun onStopTrackingTouch(bar:SeekBar?){} }) },LinearLayout.LayoutParams(0,-2,1f)) }
+        slider(syncPage, R.string.sensitivity,60,settings.sensitivity){settings.sensitivity=it; sensitivity=it*.05; repick()}
+        slider(syncPage, R.string.offset,80,settings.offset){settings.offset=it; beatView.offset=(it-40)*.005}
+        slider(lookPage, R.string.zoom,50,settings.zoom){settings.zoom=it; beatView.zoom=.75f+it*.01f}
+        slider(lookPage, R.string.trail_length,46,settings.trail){settings.trail=it; beatView.trailLength=it}
         accent(ThemeRegistry.find(settings.themeId).accent)
-        info = TextView(this).apply { setText(R.string.empty); setTextColor(Color.LTGRAY) }
-        controls.addView(info)
-        beatView.setOnClickListener { scroll.visibility = if (scroll.visibility == View.VISIBLE) View.GONE else View.VISIBLE }
-        setContentView(root)
+        beatView.setOnClickListener { scroll.visibility=if(scroll.visibility==View.VISIBLE) View.GONE else View.VISIBLE }
+        setContentView(root); sync()
+    }
+    private fun clearSource() {
+        aiJob?.cancel()
+        job?.cancel()
+        layoutJob?.cancel()
+        player.release()
+        generatedAudio?.delete()
+        generatedAudio = null
+        score = null
+        savedRun = null
+        analysis = null
+        result = null
+        ready = false
+        beatView.setTimeline(Timeline(doubleArrayOf()))
         sync()
     }
 
-    private fun reanalyzeBand() {
-        val pcm = currentPcm ?: return
-        job?.cancel()
-        info.setText(R.string.decoding)
-        job = lifecycleScope.launch {
-            analysis = withContext(Dispatchers.Default) {
-                BeatDetector.analyze(pcm.samples, pcm.sampleRate, settings.band)
-            }
-            repick()
+    private fun generateRun(
+        plan: RunPlan? = null, seconds: Int = duration, sectionSeconds: Int = sceneLength,
+        seed: Long = Random.nextLong(),
+        path: PathStyle = if (plan == null) settings.path else PathStyle.AUTO
+    ) {
+        clearSource()
+        if (plan != null) {
+            // Start an AI run in the plan's look, even after inspecting a manual look.
+            settings.shot = ShotMode.THEME
+            settings.backgroundId = "AUTO"
+            settings.path = path
+            beatView.setShot(ShotMode.THEME)
+            beatView.setBackground(null as BackgroundId?)
+            cameraChoice.setSelection(ShotMode.THEME.ordinal)
+            backgroundChoice.setSelection(0)
+            pathChoice.setSelection(path.ordinal)
         }
+        info.setText(R.string.generating_run)
+        job = lifecycleScope.launch {
+            var audio: File? = null
+            try {
+                val file = File.createTempFile("beatball-original-", ".wav", cacheDir)
+                audio = file
+                val (generated, timeline) = withContext(Dispatchers.Default) {
+                    val context = currentCoroutineContext()
+                    val generated = GeneratedScore.create(seconds, sectionSeconds, seed, plan)
+                    ScoreAudio.write(generated, file) { context.ensureActive() }
+                    generated to generated.timeline(path)
+                }
+                player.load(Uri.fromFile(file))
+                generatedAudio = file
+                score = generated
+                savedRun = SavedRun(seconds, sectionSeconds, seed, path, plan)
+                beatView.setTimeline(timeline)
+                ready = true
+                val stats = getString(R.string.generated_stats, generated.seconds, generated.sections, generated.bpm)
+                info.text = if (plan == null) stats else "${plan.title}\n$stats"
+                if (plan != null) {
+                    activePlan = plan
+                    planDuration = seconds
+                    planInterval = sectionSeconds
+                    planSeed = seed
+                }
+                sync()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                player.release()
+                ready = false
+                info.setText(R.string.generate_error)
+                sync()
+            } finally {
+                if (audio != generatedAudio) audio?.delete()
+            }
+        }
+    }
+
+    private fun chooseExport() {
+        val run = savedRun ?: return
+        val options = Export.entries.filter { run.plan != null || it.part == null || it.part == RunPart.FULL }
+        MaterialAlertDialogBuilder(this).setTitle(R.string.save_assets)
+            .setItems(options.map { getString(it.title) }.toTypedArray()) { _, index ->
+                val option = options[index]
+                pendingExport = option
+                val filename = "beatball-${option.name.lowercase()}-${run.seed.toULong().toString(16)}"
+                exportPicker.launch(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = option.mime
+                    putExtra(Intent.EXTRA_TITLE, "$filename.${option.extension}")
+                })
+            }.show()
+    }
+
+    private fun writeExport(uri: Uri, mode: Export) {
+        val run = savedRun ?: return
+        val audio = generatedAudio
+        val frame = if (mode == Export.STILL) beatView.captureFrame() else null
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    contentResolver.openOutputStream(uri, "wt").use { stream ->
+                        val out = requireNotNull(stream)
+                        when (mode) {
+                            Export.AUDIO -> requireNotNull(audio).inputStream().use { it.copyTo(out) }
+                            Export.STILL -> check(requireNotNull(frame).compress(Bitmap.CompressFormat.PNG, 100, out))
+                            else -> out.write(RunFile.encode(run, requireNotNull(mode.part)).toByteArray())
+                        }
+                    }
+                }
+                Toast.makeText(this@MainActivity, R.string.asset_saved, Toast.LENGTH_SHORT).show()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Toast.makeText(this@MainActivity, R.string.asset_save_error, Toast.LENGTH_LONG).show()
+            } finally {
+                frame?.recycle()
+            }
+        }
+    }
+
+    private fun openRun(uri: Uri) {
+        val current = savedRun
+        lifecycleScope.launch {
+            try {
+                val run = withContext(Dispatchers.IO) {
+                    val text = contentResolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
+                        val buffer = CharArray(128_000)
+                        var size = 0
+                        while (size < buffer.size) {
+                            val read = reader.read(buffer, size, buffer.size - size)
+                            if (read < 0) break
+                            size += read
+                        }
+                        require(size < buffer.size)
+                        String(buffer, 0, size)
+                    } ?: error("Missing run file")
+                    RunFile.decode(text, current)
+                }
+                generateRun(run.plan, run.seconds, run.interval, run.seed, run.path)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Toast.makeText(this@MainActivity, R.string.asset_open_error, Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun showPrompt() {
+        if (!gemini.hasKey) {
+            showAiSettings()
+            return
+        }
+        if (aiJob?.isActive == true) {
+            info.setText(R.string.ai_working)
+            return
+        }
+        val field = EditText(this).apply {
+            setHint(R.string.ai_prompt_hint)
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            gravity = Gravity.TOP or Gravity.START
+            minLines = 3
+            maxLines = 7
+            isVerticalScrollBarEnabled = true
+            filters = arrayOf(android.text.InputFilter.LengthFilter(2000))
+        }
+        val body = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(24), dp(8), dp(24), dp(4))
+            addView(TextView(this@MainActivity).apply {
+                setText(R.string.ai_prompt_privacy)
+                textSize = 13f
+            }, LinearLayout.LayoutParams(-1, -2))
+            addView(field, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(8) })
+        }
+        // The footer belongs to the dialog; only the editor and its help text scroll.
+        val content = ScrollView(this).apply {
+            isFillViewport = false
+            addView(body)
+        }
+        field.setOnTouchListener { view, event ->
+            if (event.actionMasked == android.view.MotionEvent.ACTION_DOWN &&
+                (view.canScrollVertically(1) || view.canScrollVertically(-1))) {
+                view.parent.requestDisallowInterceptTouchEvent(true)
+            }
+            if (event.actionMasked == android.view.MotionEvent.ACTION_UP ||
+                event.actionMasked == android.view.MotionEvent.ACTION_CANCEL) {
+                view.parent.requestDisallowInterceptTouchEvent(false)
+            }
+            false
+        }
+        val dialog = MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.ai_describe)
+            .setView(content)
+            .setPositiveButton(R.string.ai_create, null)
+            .setNegativeButton(android.R.string.cancel, null)
+        if (activePlan != null) dialog.setNeutralButton(R.string.ai_revise, null)
+        val shown = dialog.show()
+        shown.window?.setSoftInputMode(
+            WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE or
+                WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN
+        )
+        fun submit(revise: Boolean) {
+            val prompt = field.text.toString().trim()
+            if (prompt.isEmpty()) { field.error = getString(R.string.ai_prompt_required); return }
+            shown.dismiss()
+            requestPlan(prompt, revise)
+        }
+        shown.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { submit(false) }
+        if (activePlan != null) shown.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { submit(true) }
+    }
+
+    private fun requestPlan(prompt: String, revise: Boolean) {
+        val previous = if (revise) activePlan else null
+        val seconds = if (previous == null) duration else planDuration
+        val interval = if (previous == null) sceneLength else planInterval
+        val seed = if (previous == null) Random.nextLong() else planSeed
+        val count = (seconds + interval - 1) / interval
+        info.setText(R.string.ai_working)
+        aiJob = lifecycleScope.launch {
+            try {
+                val plan = withContext(Dispatchers.IO) {
+                    val key = gemini.readKey() ?: throw GeminiPlanner.RequestError(GeminiPlanner.Failure.MISSING)
+                    GeminiPlanner.plan(key, gemini.model, prompt, seconds, count, previous)
+                }
+                aiJob = null
+                generateRun(plan, seconds, interval, seed)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                info.text = aiError(e)
+            }
+        }
+    }
+
+    private fun showAiSettings() {
+        val fields = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(6), dp(22), 0)
+        }
+        val storage = TextView(this).apply {
+            setText(if (gemini.hasKey) R.string.ai_key_saved else R.string.ai_key_missing)
+            setTextColor(0xffc9d8f8.toInt())
+            setPadding(dp(12), dp(10), dp(12), dp(10))
+            background = GradientDrawable().apply {
+                setColor(0xff282d40.toInt())
+                cornerRadius = dp(14).toFloat()
+            }
+        }
+        val status = TextView(this).apply {
+            accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+            setPadding(0, dp(8), 0, dp(4))
+            visibility = View.GONE
+        }
+        fun showStatus(label: Int) {
+            status.setText(label)
+            status.visibility = View.VISIBLE
+        }
+        val key = TextInputEditText(this).apply {
+            isSingleLine = true
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+            transformationMethod = android.text.method.PasswordTransformationMethod.getInstance()
+            importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
+            isSaveEnabled = false
+        }
+        val model = TextInputEditText(this).apply {
+            inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+            isSingleLine = true
+            setText(gemini.model)
+        }
+        val test = MaterialButton(this).apply { setText(R.string.ai_test) }
+        val discover = MaterialButton(this).apply { setText(R.string.ai_models) }
+        fun outlinedField(label: Int, input: TextInputEditText) {
+            val layout = TextInputLayout(this).apply {
+                boxBackgroundMode = TextInputLayout.BOX_BACKGROUND_OUTLINE
+                hint = getString(label)
+                addView(input, LinearLayout.LayoutParams(-1, -2))
+            }
+            fields.addView(layout, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(12) })
+        }
+        fields.addView(storage)
+        outlinedField(R.string.ai_key_hint, key)
+        outlinedField(R.string.ai_model_hint, model)
+        fields.addView(discover)
+        fields.addView(test)
+        fields.addView(status)
+        val content = ScrollView(this).apply { addView(fields) }
+        val dialog = MaterialAlertDialogBuilder(this).setTitle(R.string.ai_settings).setView(content)
+            .setPositiveButton(R.string.ai_save, null).setNeutralButton(R.string.ai_clear, null)
+            .setNegativeButton(android.R.string.cancel, null).show()
+        val saveButton = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+        val clearButton = dialog.getButton(AlertDialog.BUTTON_NEUTRAL)
+        var settingsJob: Job? = null
+        var writing = false
+        fun <T> changeSettings(write: Boolean = false, showResult: (T) -> Unit, action: suspend () -> T) {
+            saveButton.isEnabled = false
+            writing = write
+            clearButton.isEnabled = !write
+            test.isEnabled = false
+            discover.isEnabled = false
+            settingsJob = lifecycleScope.launch {
+                try {
+                    val message = withContext(Dispatchers.IO) { action() }
+                    if (dialog.isShowing) showResult(message)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    if (dialog.isShowing) {
+                        status.text = aiError(e)
+                        status.visibility = View.VISIBLE
+                    }
+                } finally {
+                    if (settingsJob === coroutineContext[Job]) {
+                        writing = false
+                        saveButton.isEnabled = true
+                        clearButton.isEnabled = true
+                        test.isEnabled = true
+                        discover.isEnabled = true
+                    }
+                }
+            }
+        }
+        fun modelName(): String? {
+            val value = model.text.toString().trim().removePrefix("models/")
+            if (GeminiSettings.MODEL_PATTERN.matches(value)) return value
+            model.error = getString(R.string.ai_bad_model)
+            return null
+        }
+        saveButton.setOnClickListener {
+            val name = modelName() ?: return@setOnClickListener
+            val replacement = GeminiSettings.normalizeKey(key.text.toString())
+            changeSettings(true, { _: Unit -> dialog.dismiss() }) { gemini.save(name, replacement) }
+        }
+        clearButton.setOnClickListener {
+            if (writing) return@setOnClickListener
+            settingsJob?.cancel()
+            aiJob?.cancel()
+            key.text?.clear()
+            changeSettings(true, { _: Unit ->
+                storage.setText(R.string.ai_key_missing)
+                showStatus(R.string.ai_key_cleared)
+            }) { gemini.clearKey() }
+        }
+        test.setOnClickListener {
+            val name = modelName() ?: return@setOnClickListener
+            val typed = GeminiSettings.normalizeKey(key.text.toString())
+            showStatus(R.string.ai_testing)
+            changeSettings(showResult = { message: Int -> showStatus(message) }) {
+                val candidate = typed.ifEmpty { gemini.readKey().orEmpty() }
+                if (candidate.isEmpty()) throw GeminiPlanner.RequestError(GeminiPlanner.Failure.MISSING)
+                GeminiPlanner.test(candidate, name)
+                R.string.ai_test_success
+            }
+        }
+        discover.setOnClickListener {
+            val typed = GeminiSettings.normalizeKey(key.text.toString())
+            showStatus(R.string.ai_testing)
+            changeSettings(showResult = { names: List<String> ->
+                showStatus(R.string.ai_choose_model)
+                MaterialAlertDialogBuilder(this).setTitle(R.string.ai_choose_model)
+                    .setItems(names.toTypedArray()) { _, index -> model.setText(names[index]) }.show()
+            }) {
+                val candidate = typed.ifEmpty { gemini.readKey().orEmpty() }
+                GeminiPlanner.availableModels(candidate)
+            }
+        }
+        dialog.setOnDismissListener { key.text?.clear(); if (!writing) settingsJob?.cancel() }
+    }
+
+    private fun aiError(e: Exception): CharSequence {
+        val error = e as? GeminiPlanner.RequestError
+        val label = when (error?.failure) {
+        GeminiPlanner.Failure.KEY -> R.string.ai_bad_key
+        GeminiPlanner.Failure.MISSING -> R.string.ai_key_missing
+        GeminiPlanner.Failure.FORMAT -> R.string.ai_bad_key_format
+        GeminiPlanner.Failure.STORAGE -> R.string.ai_storage_error
+        GeminiPlanner.Failure.ACCESS -> R.string.ai_access
+        GeminiPlanner.Failure.QUOTA -> R.string.ai_quota
+        GeminiPlanner.Failure.MODEL -> R.string.ai_bad_model
+        GeminiPlanner.Failure.NETWORK -> R.string.ai_network
+        GeminiPlanner.Failure.RESPONSE -> R.string.ai_response
+        GeminiPlanner.Failure.SERVICE -> R.string.ai_service
+        null -> R.string.ai_storage_error
+        }
+        val code = error?.httpStatus ?: return getString(label)
+        val reason = error.reason?.let { " · $it" }.orEmpty()
+        return "${getString(label)}\nHTTP $code$reason"
     }
 
     private fun repick() {
-        val a = analysis ?: return
+        val a=analysis?:return
         player.reset()
-        val gap = if (settings.fastNotes) BeatDetector.MIN_GAP_FAST else BeatDetector.MIN_GAP
-        result = BeatDetector.pick(a, sensitivity, gap)
+        result=BeatDetector.pick(a,sensitivity,settings.hitMode)
         rebuildTimeline()
     }
-
     private fun rebuildTimeline() {
-        val midi = midiData
-        if (midi != null) {
-            ready = midi.beats.size >= 2
-            currentTimeline = Timeline(midi.beats, settings.path, settings.seed, midi.strengths, midi.pitches)
-            beatView.totalDuration = midi.duration
-            beatView.setTimeline(currentTimeline)
-            info.text = if (ready) getString(R.string.stats, midi.beats.size, midi.bpm) else getString(R.string.not_enough)
+        val generated = score
+        val r = result
+        val a = analysis
+        if (generated == null && (r == null || a == null)) return
+        val path = settings.path
+        val seed = settings.seed
+        layoutJob?.cancel()
+        layoutJob = lifecycleScope.launch {
+            val timeline = withContext(Dispatchers.Default) {
+                if (generated != null) {
+                    generated.timeline(path, generated.seed xor seed)
+                } else {
+                    checkNotNull(r)
+                    checkNotNull(a)
+                    val peak = a.flux.maxOrNull()?.coerceAtLeast(1e-9) ?: 1.0
+                    val strengths = DoubleArray(r.beats.size) { i ->
+                        val frame = ((r.beats[i] - a.windowOffset) / a.hopTime).roundToInt().coerceIn(0, a.flux.lastIndex)
+                        (.35 + .65 * kotlin.math.sqrt(a.flux[frame] / peak)).coerceIn(.35, 1.0)
+                    }
+                    Timeline(r.beats, path, seed, strengths)
+                }
+            }
+            currentTimeline = timeline
+            beatView.setTimeline(timeline)
+            ready = timeline.beats.size >= 2
+            if (r != null) {
+                info.text = if (ready) getString(R.string.stats, r.beats.size, r.bpm) else getString(R.string.not_enough)
+            }
             sync()
-            return
         }
-        val r = result ?: return
-        val a = analysis ?: return
-        ready = r.beats.size >= 2
-        val peak = a.flux.maxOrNull()?.coerceAtLeast(1e-9) ?: 1.0
-        val strengths = DoubleArray(r.beats.size) { i ->
-            val frame = (r.beats[i] / a.hopTime).roundToInt().coerceIn(0, a.flux.lastIndex)
-            (.35 + .65 * kotlin.math.sqrt(a.flux[frame] / peak)).coerceIn(.35, 1.0)
-        }
-        currentTimeline = Timeline(r.beats, settings.path, settings.seed, strengths)
-        beatView.totalDuration = currentDurationSec
-        beatView.setTimeline(currentTimeline)
-        info.text = if (ready) getString(R.string.stats, r.beats.size, r.bpm) else getString(R.string.not_enough)
-        sync()
     }
-
-    private fun startExport() {
+    private fun startMp4Export() {
         if (!ready || exporting) return
         player.pause()
         exporting = true
         sync()
         val bgOverride = BackgroundId.values().firstOrNull { it.name == settings.backgroundId }
+        val dur = currentDurationSec.coerceAtLeast((currentTimeline.beats.lastOrNull() ?: 0.0) + 1.5)
         val req = VideoExporter.Request(
             timeline = currentTimeline,
             theme = ThemeRegistry.find(settings.themeId),
             backgroundOverride = bgOverride,
+            shot = settings.shot,
+            filter = settings.filter,
             zoom = beatView.zoom,
             trailLength = beatView.trailLength,
             offset = beatView.offset,
             overlayConfig = beatView.overlayConfig,
-            audioUri = currentUri,
-            durationSec = currentDurationSec.coerceAtLeast((currentTimeline.beats.lastOrNull() ?: 0.0) + 1.5)
+            audioUri = currentAudioUri,
+            durationSec = dur
         )
         exportJob = lifecycleScope.launch {
             try {
@@ -372,6 +851,7 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
                 info.setText(R.string.exported)
+                Toast.makeText(this@MainActivity, R.string.exported, Toast.LENGTH_LONG).show()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -383,18 +863,8 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun sync() {
-        if (!::play.isInitialized) return
-        play.setText(if (player.playing) R.string.pause else R.string.play)
-        play.isEnabled = ready && !exporting
-        restart.isEnabled = ready && !exporting
-        exportBtn.isEnabled = ready && !exporting
-        if (player.playing || exporting) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-        beatView.invalidate()
-    }
-
-    private fun dp(n: Int) = (n * resources.displayMetrics.density + .5f).toInt()
-    override fun onStop() { super.onStop(); player.pause() }
-    override fun onDestroy() { job?.cancel(); exportJob?.cancel(); player.release(); super.onDestroy() }
+    private fun sync(){ if(!::play.isInitialized)return; play.setText(if(player.playing)R.string.pause else R.string.play); play.isEnabled=ready && player.isReady && !exporting; if (::exportButton.isInitialized) exportButton.isEnabled = savedRun != null && !exporting; if (::exportMp4Button.isInitialized) exportMp4Button.isEnabled = ready && !exporting; restart.isEnabled=play.isEnabled; if(player.playing || exporting)window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); beatView.invalidate() }
+    private fun dp(n:Int)=(n*resources.displayMetrics.density+.5f).toInt()
+    override fun onStop(){super.onStop(); player.pause()}
+    override fun onDestroy(){aiJob?.cancel(); job?.cancel(); exportJob?.cancel(); layoutJob?.cancel(); player.release(); generatedAudio?.delete(); super.onDestroy()}
 }

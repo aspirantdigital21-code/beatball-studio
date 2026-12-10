@@ -2,18 +2,8 @@ package com.pxr.beatball.engine
 
 import kotlin.math.*
 
-class Timeline(
-    input: DoubleArray,
-    val pathStyle: PathStyle = PathStyle.CLASSIC,
-    val seed: Long = 12345L,
-    strengths: DoubleArray? = null,
-    pitches: IntArray? = null
-) {
-    companion object {
-        const val RAIL_THRESHOLD = 0.75
-    }
-
-    enum class SegmentKind { BOUNCE, RAIL }
+class Timeline(input: DoubleArray, val pathStyle: PathStyle = PathStyle.CLASSIC, val seed: Long = 12345L, strengths: DoubleArray? = null, val score: GeneratedScore? = null) {
+    val beats = input.copyOf()
     data class Pad(val x: Double, val y: Double, val rotation: Double, val colorIndex: Int)
     class Position(var x: Double = 0.0, var y: Double = 0.0, var z: Double = 0.0)
 
@@ -24,14 +14,43 @@ class Timeline(
     init {
         require(beats.all { it.isFinite() })
         require((1 until beats.size).all { beats[it] > beats[it - 1] })
-        pads = PathLayout.build(beats, pathStyle, seed, pitches)
-        segments = if (beats.size <= 1) emptyArray() else Array(beats.size - 1) { i ->
-            if (pathStyle != PathStyle.CLASSIC && beats[i + 1] - beats[i] > RAIL_THRESHOLD) {
-                SegmentKind.RAIL
-            } else {
-                SegmentKind.BOUNCE
+        pads = PathLayout.build(beats, pathStyle, seed, score)
+    }
+
+    fun motionAfter(index: Int): Motion {
+        val hits = score?.hits
+        if (hits == null) {
+            if (pathStyle != PathStyle.CLASSIC && index in 0 until beats.lastIndex && beats[index + 1] - beats[index] > 0.75) {
+                return Motion.RAIL
             }
+            return Motion.BOUNCE
         }
+        if (index !in 0 until hits.lastIndex) return Motion.BOUNCE
+        val section = hits[index].section
+        if (section != hits[index + 1].section) return Motion.RAIL
+        return score.plan?.scenes?.get(section)?.motion ?: Motion.BOUNCE
+    }
+
+    fun hasRailAfter(index: Int): Boolean = when (motionAfter(index)) {
+        Motion.RAIL, Motion.CHUTE -> true
+        else -> false
+    }
+
+    fun contactDuration(index: Int): Double {
+        if (score == null || index !in beats.indices || hasRailAfter(index)) return 0.0
+        val duration = if (index < beats.lastIndex) beats[index + 1] - beats[index] else .4
+        return min(.052, duration * .22)
+    }
+
+    fun compressionAt(index: Int, age: Double): Double {
+        val hold = contactDuration(index)
+        if (hold <= 0 || age !in 0.0..hold) return 0.0
+        return sin(PI * age / hold) * (.55 + .45 * impactAt(index))
+    }
+
+    fun railBend(index: Int): Double {
+        val bend = if (motionAfter(index) == Motion.CHUTE) 56.0 else 23.0
+        return if (index % 2 == 0) bend else -bend
     }
 
     private val impacts = DoubleArray(beats.size) { i -> strengths?.getOrNull(i)?.coerceIn(.25, 1.0) ?: 1.0 }
@@ -77,19 +96,29 @@ class Timeline(
             out.x = pads[i].x; out.y = pads[i].y; out.z = 0.0
         } else {
             val dt = beats[i + 1] - beats[i]
-            val u = (time - beats[i]) / dt
             val a = pads[i]
             val b = pads[i + 1]
-            if (segments[i] == SegmentKind.RAIL) {
-                railControl(i, railCtrl)
-                val inv = 1.0 - u
-                out.x = inv * inv * a.x + 2 * inv * u * railCtrl.x + u * u * b.x
-                out.y = inv * inv * a.y + 2 * inv * u * railCtrl.y + u * u * b.y
-                out.z = 0.0
+            val dx = b.x - a.x
+            val dy = b.y - a.y
+            val rail = hasRailAfter(i)
+            val hold = contactDuration(i)
+            val u = ((time - beats[i] - hold) / (dt - hold)).coerceIn(0.0, 1.0)
+            // Ease horizontal motion near contact so the vertical landing stays readable.
+            val progress = if (score != null && !rail) u * u * (3 - 2 * u) else u
+            out.x = a.x + dx * progress
+            out.y = a.y + dy * progress
+            out.z = if (rail) {
+                val curve = 4 * railBend(i) * u * (1 - u) / hypot(dx, dy)
+                out.x -= dy * curve
+                out.y += dx * curve
+                0.0
             } else {
-                out.x = a.x + (b.x - a.x) * u
-                out.y = a.y + (b.y - a.y) * u
-                out.z = 4 * (dt * 240).coerceIn(50.0, 210.0) * u * (1 - u)
+                val height = when {
+                    score == null -> (dt * 240).coerceIn(22.0, 210.0)
+                    motionAfter(i) == Motion.LADDER -> (dt * 105 + abs(dy) * .18).coerceIn(42.0, 120.0)
+                    else -> (dt * 160 + abs(dy) * .23).coerceIn(48.0, 200.0)
+                }
+                4 * height * u * (1 - u)
             }
         }
         return out

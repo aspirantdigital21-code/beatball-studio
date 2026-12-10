@@ -18,7 +18,8 @@ object MidiParser {
 
     fun isMidi(context: Context, uri: Uri): Boolean {
         val type = context.contentResolver.getType(uri).orEmpty().lowercase()
-        if (type.contains("midi") || uri.toString().lowercase().endsWith(".mid") || uri.toString().lowercase().endsWith(".midi")) {
+        val path = uri.toString().lowercase()
+        if (type.contains("midi") || path.endsWith(".mid") || path.endsWith(".midi")) {
             return true
         }
         return runCatching {
@@ -137,20 +138,20 @@ object MidiParser {
         val pitchList = ArrayList<Int>()
         val strengthList = ArrayList<Double>()
         for (note in notes) {
-            val sec = tickToSeconds(note.tick)
-            if (beatList.isNotEmpty() && sec - beatList.last() < 0.025) continue
+            val sec = tickToSeconds(note.tick) + 0.9
+            if (beatList.isNotEmpty() && sec - beatList.last() < 0.03) continue
             beatList.add(sec)
             pitchList.add(note.pitch)
             strengthList.add((0.35 + 0.65 * (note.velocity / 127.0)).coerceIn(0.35, 1.0))
         }
 
         val beats = beatList.toDoubleArray()
-        val duration = (beats.lastOrNull() ?: 0.0) + 1.5
+        val duration = ((beats.lastOrNull() ?: 0.0) + 1.5).coerceAtMost(180.0)
         return TrackData(
             beats = beats,
             pitches = pitchList.toIntArray(),
             strengths = strengthList.toDoubleArray(),
-            bpm = BeatDetector.bpm(beats),
+            bpm = BeatDetector.bpm(beats).coerceAtLeast(100),
             duration = duration
         )
     }
