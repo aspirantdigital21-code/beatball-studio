@@ -14,12 +14,23 @@ class Timeline(input: DoubleArray, val pathStyle: PathStyle = PathStyle.CLASSIC,
         pads = PathLayout.build(beats, pathStyle, seed, score)
     }
 
-    fun hasRailAfter(index: Int): Boolean {
-        val hits = score?.hits ?: return false
-        return index in 0 until hits.lastIndex && hits[index].section != hits[index + 1].section
+    fun motionAfter(index: Int): Motion {
+        val hits = score?.hits ?: return Motion.BOUNCE
+        if (index !in 0 until hits.lastIndex) return Motion.BOUNCE
+        val section = hits[index].section
+        if (section != hits[index + 1].section) return Motion.RAIL
+        return score.plan?.scenes?.get(section)?.motion ?: Motion.BOUNCE
     }
 
-    fun railBend(index: Int): Double = if (index % 2 == 0) 34.0 else -34.0
+    fun hasRailAfter(index: Int): Boolean = when (motionAfter(index)) {
+        Motion.RAIL, Motion.CHUTE -> true
+        else -> false
+    }
+
+    fun railBend(index: Int): Double {
+        val bend = if (motionAfter(index) == Motion.CHUTE) 56.0 else 23.0
+        return if (index % 2 == 0) bend else -bend
+    }
 
     private val impacts = DoubleArray(beats.size) { i -> strengths?.getOrNull(i)?.coerceIn(.25, 1.0) ?: 1.0 }
     fun impactAt(index: Int): Double = if (index in impacts.indices) impacts[index] else 0.0
@@ -55,7 +66,12 @@ class Timeline(input: DoubleArray, val pathStyle: PathStyle = PathStyle.CLASSIC,
                 out.y += dx * curve
                 out.z = 0.0
             } else {
-                out.z = 4 * (dt * 240).coerceIn(22.0, 210.0) * u * (1 - u)
+                val height = if (motionAfter(i) == Motion.LADDER) {
+                    (dt * 115).coerceIn(18.0, 60.0)
+                } else {
+                    (dt * 240).coerceIn(22.0, 210.0)
+                }
+                out.z = 4 * height * u * (1 - u)
             }
         }
         return out

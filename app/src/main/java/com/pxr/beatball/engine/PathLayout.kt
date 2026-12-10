@@ -37,14 +37,17 @@ internal object PathLayout {
                 continue
             }
             val instrument = if (mode == PathStyle.AUTO) score?.hits?.get(i)?.instrument else null
-            val profile = (if (mode == PathStyle.AUTO && score != null) score.plan?.scenes?.get(score.hits[i].section)?.path else null) ?: when (instrument) {
+            val scene = if (mode == PathStyle.AUTO && score != null) score.plan?.scenes?.get(score.hits[i].section) else null
+            val profile = scene?.path ?: when (instrument) {
                 Instrument.WOOD -> PathStyle.ZIGZAG
                 Instrument.STEEL -> PathStyle.WAVE
                 Instrument.GLASS -> PathStyle.BRAID
                 Instrument.TUBE -> PathStyle.CIRCULAR
                 null -> mode
             }
-            val desired = when(profile) {
+            val desired = if (scene?.motion == Motion.LADDER) {
+                -PI / 2 + if (i % 2 == 0) .23 else -.23
+            } else when(profile) {
                 PathStyle.ZIGZAG -> -PI/2 + if(i%2==0) .47 else -.47
                 PathStyle.SWITCHBACK -> -PI/2 + if ((i / 3) % 2 == 0) .88 else -.88
                 PathStyle.BRAID -> -PI/2 + .82*sin(i*.7+phase)

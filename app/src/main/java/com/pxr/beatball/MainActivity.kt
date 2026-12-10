@@ -21,6 +21,10 @@ import com.pxr.beatball.engine.GeneratedScore
 import com.pxr.beatball.engine.RunPlan
 import com.pxr.beatball.ai.GeminiPlanner
 import com.pxr.beatball.ai.GeminiSettings
+import com.pxr.beatball.ai.RunPart
+import com.pxr.beatball.ai.RunFile
+import com.pxr.beatball.ai.SavedRun
+import android.graphics.Bitmap
 import androidx.appcompat.app.AlertDialog
 import android.text.InputType
 import android.net.Uri
@@ -61,6 +65,37 @@ class MainActivity : AppCompatActivity() {
     private var planDuration = 30
     private var planInterval = 8
     private var planSeed = 0L
+    private var savedRun: SavedRun? = null
+    private lateinit var exportButton: Button
+
+    private enum class Export(
+        val title: Int,
+        val part: RunPart? = null,
+        val extension: String = "json",
+        val mime: String = "application/json"
+    ) {
+        AUDIO(R.string.save_audio, extension = "wav", mime = "audio/wav"),
+        STILL(R.string.save_frame, extension = "png", mime = "image/png"),
+        RUN(R.string.save_full_run, RunPart.FULL),
+        MUSIC(R.string.save_music_plan, RunPart.MUSIC),
+        DESIGN(R.string.save_scene_design, RunPart.DESIGN),
+        BACKGROUND(R.string.save_background, RunPart.BACKGROUND),
+        TILES(R.string.save_tiles, RunPart.TILES),
+        MARBLE(R.string.save_marble, RunPart.MARBLE),
+        TRACK(R.string.save_track, RunPart.TRACK),
+        CAMERA(R.string.save_camera, RunPart.CAMERA)
+    }
+
+    private var pendingExport: Export? = null
+    private val exportPicker = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val mode = pendingExport
+        pendingExport = null
+        val uri = result.data?.data
+        if (result.resultCode == RESULT_OK && uri != null && mode != null) writeExport(uri, mode)
+    }
+    private val runPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) openRun(uri)
+    }
     private lateinit var settings: SettingsStore
     private var sensitivity = 1.1
     private var result: BeatDetector.Result? = null
@@ -152,6 +187,21 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { generateRun() }
         }
         createPage.addView(generate, LinearLayout.LayoutParams(-1, -2))
+        val files = LinearLayout(this)
+        createPage.addView(files)
+        exportButton = MaterialButton(this).apply {
+            setText(R.string.save_assets)
+            cornerRadius = dp(12)
+            tinted.add(this)
+            setOnClickListener { chooseExport() }
+        }
+        files.addView(exportButton, LinearLayout.LayoutParams(0, -2, 1f))
+        files.addView(MaterialButton(this).apply {
+            setText(R.string.open_run_file)
+            cornerRadius = dp(12)
+            tinted.add(this)
+            setOnClickListener { runPicker.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
+        }, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(6) })
         val aiRow = LinearLayout(this)
         createPage.addView(aiRow)
         for ((label, action) in listOf(
@@ -273,6 +323,7 @@ class MainActivity : AppCompatActivity() {
         generatedAudio?.delete()
         generatedAudio = null
         score = null
+        savedRun = null
         analysis = null
         result = null
         ready = false
@@ -282,11 +333,11 @@ class MainActivity : AppCompatActivity() {
 
     private fun generateRun(
         plan: RunPlan? = null, seconds: Int = duration, sectionSeconds: Int = sceneLength,
-        seed: Long = Random.nextLong()
+        seed: Long = Random.nextLong(),
+        path: PathStyle = if (plan == null) settings.path else PathStyle.AUTO
     ) {
         clearSource()
         info.setText(R.string.generating_run)
-        val path = if (plan == null) settings.path else PathStyle.AUTO
         job = lifecycleScope.launch {
             var audio: File? = null
             try {
@@ -301,6 +352,7 @@ class MainActivity : AppCompatActivity() {
                 player.load(Uri.fromFile(file))
                 generatedAudio = file
                 score = generated
+                savedRun = SavedRun(seconds, sectionSeconds, seed, path, plan)
                 beatView.setTimeline(timeline)
                 ready = true
                 val stats = getString(R.string.generated_stats, generated.seconds, generated.sections, generated.bpm)
@@ -321,6 +373,76 @@ class MainActivity : AppCompatActivity() {
                 sync()
             } finally {
                 if (audio != generatedAudio) audio?.delete()
+            }
+        }
+    }
+
+    private fun chooseExport() {
+        val run = savedRun ?: return
+        val options = Export.entries.filter { run.plan != null || it.part == null || it.part == RunPart.FULL }
+        MaterialAlertDialogBuilder(this).setTitle(R.string.save_assets)
+            .setItems(options.map { getString(it.title) }.toTypedArray()) { _, index ->
+                val option = options[index]
+                pendingExport = option
+                val filename = "beatball-${option.name.lowercase()}-${run.seed.toULong().toString(16)}"
+                exportPicker.launch(Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE)
+                    type = option.mime
+                    putExtra(Intent.EXTRA_TITLE, "$filename.${option.extension}")
+                })
+            }.show()
+    }
+
+    private fun writeExport(uri: Uri, mode: Export) {
+        val run = savedRun ?: return
+        val audio = generatedAudio
+        val frame = if (mode == Export.STILL) beatView.captureFrame() else null
+        lifecycleScope.launch {
+            try {
+                withContext(Dispatchers.IO) {
+                    contentResolver.openOutputStream(uri, "wt").use { stream ->
+                        val out = requireNotNull(stream)
+                        when (mode) {
+                            Export.AUDIO -> requireNotNull(audio).inputStream().use { it.copyTo(out) }
+                            Export.STILL -> check(requireNotNull(frame).compress(Bitmap.CompressFormat.PNG, 100, out))
+                            else -> out.write(RunFile.encode(run, requireNotNull(mode.part)).toByteArray())
+                        }
+                    }
+                }
+                Toast.makeText(this@MainActivity, R.string.asset_saved, Toast.LENGTH_SHORT).show()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Toast.makeText(this@MainActivity, R.string.asset_save_error, Toast.LENGTH_LONG).show()
+            } finally {
+                frame?.recycle()
+            }
+        }
+    }
+
+    private fun openRun(uri: Uri) {
+        val current = savedRun
+        lifecycleScope.launch {
+            try {
+                val run = withContext(Dispatchers.IO) {
+                    val text = contentResolver.openInputStream(uri)?.bufferedReader()?.use { reader ->
+                        val buffer = CharArray(128_000)
+                        var size = 0
+                        while (size < buffer.size) {
+                            val read = reader.read(buffer, size, buffer.size - size)
+                            if (read < 0) break
+                            size += read
+                        }
+                        require(size < buffer.size)
+                        String(buffer, 0, size)
+                    } ?: error("Missing run file")
+                    RunFile.decode(text, current)
+                }
+                generateRun(run.plan, run.seconds, run.interval, run.seed, run.path)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Toast.makeText(this@MainActivity, R.string.asset_open_error, Toast.LENGTH_LONG).show()
             }
         }
     }
@@ -603,7 +725,7 @@ class MainActivity : AppCompatActivity() {
             sync()
         }
     }
-    private fun sync(){ if(!::play.isInitialized)return; play.setText(if(player.playing)R.string.pause else R.string.play); play.isEnabled=ready && player.isReady; restart.isEnabled=play.isEnabled; if(player.playing)window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); beatView.invalidate() }
+    private fun sync(){ if(!::play.isInitialized)return; play.setText(if(player.playing)R.string.pause else R.string.play); play.isEnabled=ready && player.isReady; if (::exportButton.isInitialized) exportButton.isEnabled = savedRun != null; restart.isEnabled=play.isEnabled; if(player.playing)window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); beatView.invalidate() }
     private fun dp(n:Int)=(n*resources.displayMetrics.density+.5f).toInt()
     override fun onStop(){super.onStop(); player.pause()}
     override fun onDestroy(){aiJob?.cancel(); job?.cancel(); layoutJob?.cancel(); player.release(); generatedAudio?.delete(); super.onDestroy()}

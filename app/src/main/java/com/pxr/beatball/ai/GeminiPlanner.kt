@@ -18,6 +18,8 @@ internal object GeminiPlanner {
     fun plan(key: String, model: String, prompt: String, seconds: Int, sceneCount: Int, previous: RunPlan?): RunPlan {
         val brief = buildString {
             appendLine("Design an original marble music run for BeatBall. Total duration: $seconds seconds.")
+            appendLine("You control the complete run: melody contour, instruments, floors, tile palettes, marble materials, framing and track mechanisms.")
+            appendLine("For multi-scene runs use visibly different mechanisms: BOUNCE, RAIL (roll), CHUTE (curved channel), LADDER (stepped rungs). Respect the user's preferences and use coherent visual palettes.")
             appendLine("Return exactly $sceneCount ordered scenes. Keep the notes original and use only supported options.")
             appendLine("If editing, preserve all settings and scenes except where the user requests a change.")
             appendLine("User brief: $prompt")
@@ -138,7 +140,7 @@ internal object GeminiPlanner {
         }
     }
 
-    private fun decode(json: JSONObject, count: Int): RunPlan {
+    internal fun decode(json: JSONObject, count: Int): RunPlan {
         val scenes = json.getJSONArray("scenes")
         require(scenes.length() == count)
         return RunPlan(json.getString("title").trim(), json.getInt("bpm"), json.getInt("rootMidi"),
@@ -146,15 +148,21 @@ internal object GeminiPlanner {
                 val scene = scenes.getJSONObject(index)
                 PlannedScene(Instrument.valueOf(scene.getString("instrument")), Rhythm.valueOf(scene.getString("rhythm")),
                     PathStyle.valueOf(scene.getString("path")), SceneFloor.valueOf(scene.getString("floor")),
-                    scene.getInt("transpose"))
+                    scene.getInt("transpose"), Motion.valueOf(scene.optString("motion", "BOUNCE")),
+                    ScenePalette.valueOf(scene.optString("palette", "WORKSHOP")),
+                    MarbleLook.valueOf(scene.optString("marble", "CHROME")),
+                    Framing.valueOf(scene.optString("framing", "FOLLOW")),
+                    MelodyContour.valueOf(scene.optString("melody", "WAVE")))
             })
     }
 
-    private fun encode(plan: RunPlan) = JSONObject()
+    internal fun encode(plan: RunPlan) = JSONObject()
         .put("title", plan.title).put("bpm", plan.bpm).put("rootMidi", plan.rootMidi).put("scale", plan.scale.name)
         .put("scenes", JSONArray(plan.scenes.map { scene ->
             JSONObject().put("instrument", scene.instrument.name).put("rhythm", scene.rhythm.name)
                 .put("path", scene.path.name).put("floor", scene.floor.name).put("transpose", scene.transpose)
+                .put("motion", scene.motion.name).put("palette", scene.palette.name)
+                .put("marble", scene.marble.name).put("framing", scene.framing.name).put("melody", scene.melody.name)
         }))
 
     private fun schema(count: Int): JSONObject {
@@ -165,7 +173,10 @@ internal object GeminiPlanner {
             .put("properties", JSONObject(fields.toMap())).put("required", JSONArray(fields.map { it.first }))
         val scene = obj("instrument" to choices(Instrument.entries), "rhythm" to choices(Rhythm.entries),
             "path" to choices(PathStyle.entries.filter { it != PathStyle.CLASSIC }),
-            "floor" to choices(SceneFloor.entries), "transpose" to integer(-7, 7))
+            "floor" to choices(SceneFloor.entries), "transpose" to integer(-7, 7),
+            "motion" to choices(Motion.entries), "palette" to choices(ScenePalette.entries),
+            "marble" to choices(MarbleLook.entries), "framing" to choices(Framing.entries),
+            "melody" to choices(MelodyContour.entries))
         return obj("title" to type("STRING"), "bpm" to integer(65, 160), "rootMidi" to integer(48, 72),
             "scale" to choices(MusicalScale.entries), "scenes" to type("ARRAY").put("items", scene)
                 .put("minItems", count).put("maxItems", count))

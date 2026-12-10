@@ -26,6 +26,7 @@ class Renderer {
     private val ball=Timeline.Position();private val center=Timeline.Position()
     private var order=BackgroundSequence.order(theme.background)
     private var backgrounds=Array(order.size){BackgroundRegistry.create(order[it],theme)}
+    private var plannedLooks = emptyList<PlannedLook>()
     private var backgroundOverride:BackgroundId?=null
     fun setBackground(id:BackgroundId?){backgroundOverride=id}
     private var pads=PadRenderer(theme.pad);private var trail=TrailRenderer(theme.trail,theme.ball.radius)
@@ -47,13 +48,20 @@ class Renderer {
     private var vignette:RadialGradient?=null
     fun resize(w:Int,h:Int){if(h>0&&w>0)vignette=RadialGradient(w/2f,h/2f,h*.78f,intArrayOf(0,0,0xa5000000.toInt()),floatArrayOf(0f,.35f,1f),Shader.TileMode.CLAMP)}
     fun setTheme(value:Theme){
-        theme=value;camera=CameraController(timeline,cameraStyle)
+        theme=value;refreshPlannedLooks();camera=CameraController(timeline,cameraStyle)
         order=BackgroundSequence.order(theme.background)
         backgrounds=Array(order.size){BackgroundRegistry.create(order[it],theme)}
         pads=PadRenderer(theme.pad);trail=TrailRenderer(theme.trail,theme.ball.radius)
         particles=ParticleSystem(theme.particle);sphere=BallRenderer(theme.ball)
     }
-    fun setTimeline(value:Timeline){timeline=value;camera=CameraController(value,cameraStyle)}
+    fun setTimeline(value:Timeline){
+        timeline=value
+        refreshPlannedLooks()
+        camera=CameraController(value,cameraStyle)
+    }
+    private fun refreshPlannedLooks() {
+        plannedLooks = timeline.score?.plan?.scenes?.map { PlannedLook(it, theme) }.orEmpty()
+    }
     fun draw(c:Canvas,w:Int,h:Int,t:Double,started:Boolean){
         val layer = if (filterPaint.colorFilter != null) {
             c.saveLayer(0f, 0f, w.toFloat(), h.toFloat(), filterPaint)
@@ -65,13 +73,20 @@ class Renderer {
     }
 
     private fun drawScene(c: Canvas, w: Int, h: Int, t: Double, started: Boolean) {
-        c.drawColor(theme.sky)
-        if(timeline.beats.size<2||w==0||h==0)return
+        if(timeline.beats.size<2||w==0||h==0) {
+            c.drawColor(theme.sky)
+            return
+        }
         val score = timeline.score
-        val bi=timeline.beatIndex(t);val since=if(bi>=0)t-timeline.beats[bi] else 9.0
+        val bi = timeline.beatIndex(t)
+        val section = score?.hits?.get(max(0, bi))?.section ?: 0
+        val look = plannedLooks.getOrNull(section)
+        c.drawColor(if (backgroundOverride == null) look?.sky ?: theme.sky else theme.sky)
+        val since=if(bi>=0)t-timeline.beats[bi] else 9.0
         val pulse=exp(-since*7)*timeline.impactAt(bi)
         timeline.ballAt(t,ball);camera.at(t,center)
-        val s=(w/340.0*zoom*shot.scale*(1+cameraStyle.zoomPunch*pulse)).toFloat()
+        val framing = if (shot == ShotMode.THEME) look?.framing ?: 1f else shot.scale
+        val s=(w/340.0*zoom*framing*(1+cameraStyle.zoomPunch*pulse)).toFloat()
         val shake=if(started)sin(t*137)*cameraStyle.shake*pulse else 0.0
         val ox=(w/2-center.x*s+shake).toFloat();val oy=(h*.49-center.y*s*.6).toFloat()
         val tile=TilesBackground.SIZE
@@ -82,11 +97,9 @@ class Renderer {
         val j0=floor((center.y-hh)/tile).toInt();val j1=ceil((center.y+hh)/tile).toInt()
         val fixed=backgroundOverride
         if(fixed!=null)backgrounds[order.indexOf(fixed)].draw(c,i0,i1,j0,j1)
+        else if (look != null) look.background.draw(c,i0,i1,j0,j1)
         else if (score != null) {
-            val section = score.hits[max(0, bi)].section
-            val floor = score.plan?.scenes?.get(section)?.floor
-            val chosen = if (floor == null) section % backgrounds.size else order.indexOf(BackgroundId.valueOf(floor.name))
-            backgrounds[chosen].draw(c,i0,i1,j0,j1)
+            backgrounds[section % backgrounds.size].draw(c,i0,i1,j0,j1)
         } else {
             val section=BackgroundSequence.section(bi)
             val index=BackgroundSequence.index(section,backgrounds.size)
@@ -118,7 +131,7 @@ class Renderer {
         }
         if (score != null) {
             for (i in first until last) {
-                if (timeline.hasRailAfter(i)) rails.draw(c, timeline, i)
+                if (timeline.motionAfter(i) != Motion.BOUNCE) rails.draw(c, timeline, i)
             }
         }
         for (j in 0 until n) {
@@ -128,7 +141,7 @@ class Renderer {
             padRenderer.draw(c, timeline.pads[i], t - timeline.beats[i], timeline.impactAt(i), opacity[j])
         }
         c.restore()
-        val marble = if (score == null) sphere else builtInBall
+        val marble = look?.marble ?: if (score == null) sphere else builtInBall
         marble.shadow(c, ball, s, ox, oy)
         if (started && score == null) {
             trail.draw(c,timeline,t,ball,s,ox,oy,if (smoothPlayback) min(trailLength, 24) else trailLength)

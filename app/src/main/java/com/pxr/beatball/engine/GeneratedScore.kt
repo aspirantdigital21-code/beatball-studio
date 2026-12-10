@@ -63,6 +63,12 @@ class GeneratedScore private constructor(
                 previousInstrument = instrument
                 val rhythm = scene?.let { rhythms[it.rhythm.ordinal] } ?: rhythms.random(random)
                 val motif = IntArray(rhythm.size) { sceneRandom.nextInt(scale.size) }
+                when (scene?.melody) {
+                    MelodyContour.RISE -> motif.sort()
+                    MelodyContour.FALL -> motif.sortDescending()
+                    MelodyContour.CALL_RESPONSE -> for (i in motif.indices step 2) motif[i] = motif[0]
+                    else -> Unit
+                }
                 val chord = scene?.transpose ?: intArrayOf(0, 5, -3, 7)[section % 4]
                 var bar = 0
                 while (start + bar * 8 * step < end) {

@@ -8,6 +8,29 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class GeneratedScoreTest {
+    @Test fun plannedTrackMechanismsPreserveSampleContacts() {
+        val scenes = Motion.entries.map { motion ->
+            PlannedScene(Instrument.STEEL, Rhythm.EVEN, PathStyle.WAVE, SceneFloor.MARBLE, 0, motion)
+        }
+        val plan = RunPlan("Track mechanisms", 108, 60, MusicalScale.MINOR, scenes)
+        val score = GeneratedScore.create(16, 4, 42, plan)
+        val timeline = score.timeline(PathStyle.AUTO)
+        for (i in 0 until score.hits.lastIndex) {
+            val start = timeline.beats[i]
+            val end = timeline.beats[i + 1]
+            val contact = timeline.ballAt(start)
+            assertEquals(timeline.pads[i].x, contact.x, 0.0)
+            assertEquals(timeline.pads[i].y, contact.y, 0.0)
+            assertEquals(0.0, contact.z, 0.0)
+            val mid = timeline.ballAt((start + end) * .5)
+            if (score.hits[i].section == score.hits[i + 1].section) {
+                assertEquals(scenes[score.hits[i].section].motion, timeline.motionAfter(i))
+            }
+            if (timeline.hasRailAfter(i)) assertEquals(0.0, mid.z, 0.0)
+            else assertTrue(mid.z > 0.0)
+        }
+    }
+
     @Test fun plannedInstrumentsAndTempoDriveTheTimeline() {
         val first = PlannedScene(Instrument.GLASS, Rhythm.EVEN, PathStyle.WAVE, SceneFloor.MARBLE, 0)
         val second = PlannedScene(Instrument.TUBE, Rhythm.SPACED, PathStyle.SPIRAL, SceneFloor.STARFIELD, -4)

@@ -94,4 +94,19 @@
 <string name="ai_key_cleared">सेव की गई key BeatBall से हटा दी गई।</string>
 <string name="ai_bad_key_format">पेस्ट किए गए टेक्स्ट में ऐसे अक्षर हैं जिन्हें भेजा नहीं जा सकता। Google AI Studio में Copy API key दबाकर key पेस्ट करें।</string>
 <string name="ai_storage_error">BeatBall इस फ़ोन पर key पढ़ या सेव नहीं कर पाया। सेव की गई key हटाकर फिर से सेव करें।</string>
+<string name="save_assets">फ़ाइलें सेव करें</string>
+<string name="open_run_file">रन फ़ाइल खोलें</string>
+<string name="save_audio">म्यूज़िक ऑडियो (.wav)</string>
+<string name="save_frame">मौजूदा सीन की इमेज (.png)</string>
+<string name="save_music_plan">म्यूज़िक सेटिंग्स (.json)</string>
+<string name="save_scene_design">सीन डिज़ाइन (.json)</string>
+<string name="save_full_run">पूरा रन (.json)</string>
+<string name="asset_saved">फ़ाइल सेव हो गई।</string>
+<string name="asset_save_error">फ़ाइल सेव नहीं हुई। दूसरा फ़ोल्डर चुनें।</string>
+<string name="asset_open_error">फ़ाइल नहीं खुली। म्यूज़िक या डिज़ाइन फ़ाइल लगाने से पहले AI रन बनाएँ।</string>
+<string name="save_background">बैकग्राउंड प्रीसेट (.json)</string>
+<string name="save_tiles">टाइल रंग प्रीसेट (.json)</string>
+<string name="save_marble">मार्बल मटेरियल प्रीसेट (.json)</string>
+<string name="save_track">ट्रैक और लैडर प्रीसेट (.json)</string>
+<string name="save_camera">कैमरा फ्रेमिंग प्रीसेट (.json)</string>
 </resources>

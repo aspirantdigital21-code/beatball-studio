@@ -94,4 +94,19 @@
 <string name="ai_key_cleared">Saved key removed from BeatBall.</string>
 <string name="ai_bad_key_format">The pasted text contains unsupported characters. Use Copy API key in Google AI Studio and paste the key value.</string>
 <string name="ai_storage_error">BeatBall could not read or save the key on this phone. Clear the saved key and try saving it again.</string>
+<string name="save_assets">Save assets</string>
+<string name="open_run_file">Open run file</string>
+<string name="save_audio">Music audio (.wav)</string>
+<string name="save_frame">Current scene image (.png)</string>
+<string name="save_music_plan">Reusable music settings (.json)</string>
+<string name="save_scene_design">Reusable scene design (.json)</string>
+<string name="save_full_run">Complete run (.json)</string>
+<string name="asset_saved">File saved.</string>
+<string name="asset_save_error">Could not save this file. Try another folder.</string>
+<string name="asset_open_error">Could not open that file. Generate an AI run before applying a music or design preset.</string>
+<string name="save_background">Background preset (.json)</string>
+<string name="save_tiles">Tile palette preset (.json)</string>
+<string name="save_marble">Marble material preset (.json)</string>
+<string name="save_track">Track and ladder preset (.json)</string>
+<string name="save_camera">Camera framing preset (.json)</string>
 </resources>
