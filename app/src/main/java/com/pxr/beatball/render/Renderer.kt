@@ -4,12 +4,25 @@ import android.graphics.*
 import com.pxr.beatball.engine.*
 import com.pxr.beatball.render.backgrounds.*
 import com.pxr.beatball.theme.*
+import com.pxr.beatball.theme.styles.*
 import kotlin.math.*
 
 class Renderer {
     private var theme=ThemeRegistry.default
     private var timeline=Timeline(doubleArrayOf())
     private var camera=CameraController(timeline,theme.camera)
+    private val rails = RailRenderer()
+    private val builtInBall = BallRenderer(BallStyle(
+        BallMaterial.GLOSSY, BallShape.CIRCLE,
+        intArrayOf(0xfffcffff.toInt(), 0xff8eb4bd.toInt(), 0xff24383d.toInt()),
+        0xffa8e3e8.toInt(), radius = 15f, sizePulse = 0f
+    ))
+    private val instruments = arrayOf(
+        PadRenderer(PadStyle(PadShape.MECHANICAL, intArrayOf(0xffaa6544.toInt(), 0xffd19a63.toInt()), edge = 0xffebbd84.toInt())),
+        PadRenderer(PadStyle(PadShape.MECHANICAL, intArrayOf(0xff95a5b5.toInt(), 0xff607286.toInt()), edge = 0xffd0e0ed.toInt())),
+        PadRenderer(PadStyle(PadShape.HEXAGON, intArrayOf(0xff6ca998.toInt(), 0xff78bdce.toInt()), thickness = 10f, edge = 0xffc5fcf2.toInt())),
+        PadRenderer(PadStyle(PadShape.TUBE, intArrayOf(0xff70558b.toInt(), 0xffa36b55.toInt()), thickness = 18f, edge = 0xffe5a7bd.toInt()))
+    )
     private val ball=Timeline.Position();private val center=Timeline.Position()
     private var order=BackgroundSequence.order(theme.background)
     private var backgrounds=Array(order.size){BackgroundRegistry.create(order[it],theme)}
@@ -30,6 +43,7 @@ class Renderer {
     private val opacity=FloatArray(30)
     var zoom=1f
     var trailLength=46
+    var smoothPlayback = true
     private var vignette:RadialGradient?=null
     fun resize(w:Int,h:Int){if(h>0&&w>0)vignette=RadialGradient(w/2f,h/2f,h*.78f,intArrayOf(0,0,0xa5000000.toInt()),floatArrayOf(0f,.35f,1f),Shader.TileMode.CLAMP)}
     fun setTheme(value:Theme){
@@ -53,6 +67,7 @@ class Renderer {
     private fun drawScene(c: Canvas, w: Int, h: Int, t: Double, started: Boolean) {
         c.drawColor(theme.sky)
         if(timeline.beats.size<2||w==0||h==0)return
+        val score = timeline.score
         val bi=timeline.beatIndex(t);val since=if(bi>=0)t-timeline.beats[bi] else 9.0
         val pulse=exp(-since*7)*timeline.impactAt(bi)
         timeline.ballAt(t,ball);camera.at(t,center)
@@ -67,13 +82,19 @@ class Renderer {
         val j0=floor((center.y-hh)/tile).toInt();val j1=ceil((center.y+hh)/tile).toInt()
         val fixed=backgroundOverride
         if(fixed!=null)backgrounds[order.indexOf(fixed)].draw(c,i0,i1,j0,j1)
-        else {
+        else if (score != null) {
+            val section = score.hits[max(0, bi)].section
+            backgrounds[section % backgrounds.size].draw(c,i0,i1,j0,j1)
+        } else {
             val section=BackgroundSequence.section(bi)
             val index=BackgroundSequence.index(section,backgrounds.size)
             // Crossfade for 280 ms on a section boundary, based only on audio time.
             val boundary=section*BackgroundSequence.SECTION_BEATS
             val mix=if(section>0) ((t-timeline.beats[boundary])/.28).coerceIn(0.0,1.0).toFloat() else 1f
-            if(mix<1f){
+            if (smoothPlayback) {
+                val selected = if (mix < .5f) BackgroundSequence.index(section - 1, backgrounds.size) else index
+                backgrounds[selected].draw(c,i0,i1,j0,j1)
+            } else if(mix<1f){
                 backgrounds[BackgroundSequence.index(section-1,backgrounds.size)].draw(c,i0,i1,j0,j1)
                 val layer=c.saveLayerAlpha(i0*tile,j0*tile,(i1+1)*tile,(j1+1)*tile,(255*mix*mix*(3-2*mix)).toInt())
                 backgrounds[index].draw(c,i0,i1,j0,j1);c.restoreToCount(layer)
@@ -93,11 +114,26 @@ class Renderer {
             while(j>0&&timeline.pads[drawOrder[j-1]].y>pad.y){drawOrder[j]=drawOrder[j-1];opacity[j]=opacity[j-1];j--}
             drawOrder[j]=i;opacity[j]=fade;n++
         }
-        for(j in 0 until n){val i=drawOrder[j];pads.draw(c,timeline.pads[i],t-timeline.beats[i],timeline.impactAt(i),opacity[j])}
+        if (score != null) {
+            for (i in first until last) {
+                if (timeline.hasRailAfter(i)) rails.draw(c, timeline, i)
+            }
+        }
+        for (j in 0 until n) {
+            val i = drawOrder[j]
+            val instrument = score?.hits?.get(i)?.instrument
+            val padRenderer = if (instrument == null) pads else instruments[instrument.ordinal]
+            padRenderer.draw(c, timeline.pads[i], t - timeline.beats[i], timeline.impactAt(i), opacity[j])
+        }
         c.restore()
-        sphere.shadow(c,ball,s,ox,oy)
-        if(started){trail.draw(c,timeline,t,ball,s,ox,oy,trailLength);if(bi>=0)particles.draw(c,timeline,t,bi,s,ox,oy)}
-        sphere.draw(c,ball,pulse,s,ox,oy,t)
+        val marble = if (score == null) sphere else builtInBall
+        marble.shadow(c, ball, s, ox, oy)
+        if (started && score == null) {
+            trail.draw(c,timeline,t,ball,s,ox,oy,if (smoothPlayback) min(trailLength, 24) else trailLength)
+            if (bi >= 0) particles.draw(c,timeline,t,bi,s,ox,oy,if (smoothPlayback) 28 else 120)
+        }
+        val spin = if (score != null) (ball.x + ball.y) / 15 else null
+        marble.draw(c, ball, pulse, s, ox, oy, t, spin)
         c.restore()
         p.shader=vignette;c.drawRect(0f,0f,w.toFloat(),h.toFloat(),p);p.shader=null
     }

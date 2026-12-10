@@ -20,6 +20,9 @@ class SettingsStore(context: Context) {
     var filter: SceneFilter
         get() = option("filter", SceneFilter.ORIGINAL)
         set(value) { prefs.edit().putString("filter", value.name).apply() }
+    var smoothPlayback: Boolean
+        get() = prefs.getBoolean("smoothPlayback", true)
+        set(value) { prefs.edit().putBoolean("smoothPlayback", value).apply() }
     var backgroundId: String
         get() = prefs.getString("background", "AUTO") ?: "AUTO"
         set(value) { prefs.edit().putString("background",value).apply() }

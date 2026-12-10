@@ -12,7 +12,7 @@ internal object PathLayout {
     private const val OTHER_GAP = 116.0
     private const val TILT = .6
 
-    fun build(beats: DoubleArray, mode: PathStyle, initialSeed: Long): Array<Timeline.Pad> {
+    fun build(beats: DoubleArray, mode: PathStyle, initialSeed: Long, score: GeneratedScore? = null): Array<Timeline.Pad> {
         var seed = initialSeed and 0xffffffffL
         fun random(): Double {
             seed = (seed * 1664525L + 1013904223L) and 0xffffffffL
@@ -20,7 +20,7 @@ internal object PathLayout {
         }
         val pads = ArrayList<Timeline.Pad>(beats.size)
         var x = 0.0; var y = 0.0; var angle = -PI / 2
-        val phase = (initialSeed - 12345L).toDouble() * .37
+        val phase = (if (score == null) initialSeed - 12345L else initialSeed and 0xffff).toDouble() * .37
         for (i in beats.indices) {
             val rotation = (random() - .5) * 1.2
             val color = (random() * 50).toInt()
@@ -36,7 +36,15 @@ internal object PathLayout {
                 x+=cos(angle)*distance;y+=sin(angle)*distance
                 continue
             }
-            val desired = when(mode) {
+            val instrument = if (mode == PathStyle.AUTO) score?.hits?.get(i)?.instrument else null
+            val profile = when (instrument) {
+                Instrument.WOOD -> PathStyle.ZIGZAG
+                Instrument.STEEL -> PathStyle.WAVE
+                Instrument.GLASS -> PathStyle.BRAID
+                Instrument.TUBE -> PathStyle.CIRCULAR
+                null -> mode
+            }
+            val desired = when(profile) {
                 PathStyle.ZIGZAG -> -PI/2 + if(i%2==0) .47 else -.47
                 PathStyle.SWITCHBACK -> -PI/2 + if ((i / 3) % 2 == 0) .88 else -.88
                 PathStyle.BRAID -> -PI/2 + .82*sin(i*.7+phase)

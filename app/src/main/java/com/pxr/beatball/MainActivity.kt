@@ -17,6 +17,10 @@ import androidx.lifecycle.lifecycleScope
 import com.pxr.beatball.audio.*
 import com.pxr.beatball.engine.Timeline
 import com.pxr.beatball.engine.PathStyle
+import com.pxr.beatball.engine.GeneratedScore
+import android.net.Uri
+import java.io.File
+import kotlin.random.Random
 import com.pxr.beatball.ui.SettingsStore
 import com.pxr.beatball.ui.ThemeChipsAdapter
 import com.pxr.beatball.theme.ThemeRegistry
@@ -37,14 +41,19 @@ class MainActivity : AppCompatActivity() {
     private lateinit var info: TextView
     private var analysis: BeatDetector.Analysis? = null
     private var job: Job? = null
+    private var layoutJob: Job? = null
+    private var score: GeneratedScore? = null
+    private var generatedAudio: File? = null
+    private var duration = 30
+    private var sceneLength = 8
     private lateinit var settings: SettingsStore
     private var sensitivity = 1.1
     private var result: BeatDetector.Result? = null
     private var ready = false
     private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
-            job?.cancel(); player.release(); ready=false; analysis=null; result=null; sync()
-            beatView.setTimeline(Timeline(doubleArrayOf())); info.setText(R.string.decoding)
+            clearSource()
+            info.setText(R.string.decoding)
             job = lifecycleScope.launch {
                 try {
                     val a = withContext(Dispatchers.Default) {
@@ -89,6 +98,18 @@ class MainActivity : AppCompatActivity() {
         }
         fun button(label: Int,action: ()->Unit): Button = MaterialButton(this).apply { cornerRadius=dp(12);tinted.add(this);setText(label); setOnClickListener{action()}; row.addView(this,LinearLayout.LayoutParams(0,-2,1f)) }
         button(R.string.pick_song){picker.launch(arrayOf("audio/*"))}; play=button(R.string.play){if(ready)player.toggle()}; restart=button(R.string.restart){if(ready)player.restart()}
+        val generate = MaterialButton(this).apply {
+            setText(R.string.generate_run)
+            cornerRadius = dp(12)
+            tinted.add(this)
+            setOnClickListener { generateRun() }
+        }
+        controls.addView(generate, LinearLayout.LayoutParams(-1, -2))
+        info = TextView(this).apply {
+            setText(R.string.empty)
+            setTextColor(Color.LTGRAY)
+        }
+        controls.addView(info)
         controls.addView(ThemeChipsAdapter(this,settings.themeId){theme -> settings.themeId=theme.id;beatView.setTheme(theme);accent(theme.accent)})
         fun <T> option(label: Int, values: List<T>, labels: List<Int>, selected: T, change: (T) -> Unit) {
             val optionRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
@@ -106,8 +127,24 @@ class MainActivity : AppCompatActivity() {
                 }
             }, LinearLayout.LayoutParams(0, dp(44), 1f))
         }
+        option(R.string.run_length, listOf(15, 30, 60, 120, 180),
+            listOf(R.string.seconds_15, R.string.seconds_30, R.string.seconds_60, R.string.seconds_120, R.string.seconds_180), duration) {
+            duration = it
+        }
+        option(R.string.scene_length, listOf(4, 8, 16, 30, 60, 120),
+            listOf(R.string.seconds_4, R.string.seconds_8, R.string.seconds_16, R.string.seconds_30, R.string.seconds_60, R.string.seconds_120), sceneLength) {
+            sceneLength = it
+        }
         beatView.setShot(settings.shot)
         beatView.setFilter(settings.filter)
+        beatView.setSmoothPlayback(settings.smoothPlayback)
+        option(R.string.render_quality, listOf(true, false),
+            listOf(R.string.quality_smooth, R.string.quality_full), settings.smoothPlayback) {
+            if (settings.smoothPlayback != it) {
+                settings.smoothPlayback = it
+                beatView.setSmoothPlayback(it)
+            }
+        }
         option(R.string.shot, ShotMode.entries, ShotMode.entries.map { it.label }, settings.shot) {
             if (settings.shot != it) { settings.shot = it; beatView.setShot(it) }
         }
@@ -159,10 +196,60 @@ class MainActivity : AppCompatActivity() {
         slider(R.string.zoom,50,settings.zoom){settings.zoom=it; beatView.zoom=.75f+it*.01f}
         slider(R.string.trail_length,46,settings.trail){settings.trail=it; beatView.trailLength=it}
         accent(ThemeRegistry.find(settings.themeId).accent)
-        info=TextView(this).apply { setText(R.string.empty); setTextColor(Color.LTGRAY) }; controls.addView(info)
         beatView.setOnClickListener { scroll.visibility=if(scroll.visibility==View.VISIBLE) View.GONE else View.VISIBLE }
         setContentView(root); sync()
     }
+    private fun clearSource() {
+        job?.cancel()
+        layoutJob?.cancel()
+        player.release()
+        generatedAudio?.delete()
+        generatedAudio = null
+        score = null
+        analysis = null
+        result = null
+        ready = false
+        beatView.setTimeline(Timeline(doubleArrayOf()))
+        sync()
+    }
+
+    private fun generateRun() {
+        clearSource()
+        info.setText(R.string.generating_run)
+        val seconds = duration
+        val sectionSeconds = sceneLength
+        val path = settings.path
+        job = lifecycleScope.launch {
+            var audio: File? = null
+            try {
+                val file = File.createTempFile("beatball-original-", ".wav", cacheDir)
+                audio = file
+                val (generated, timeline) = withContext(Dispatchers.Default) {
+                    val context = currentCoroutineContext()
+                    val generated = GeneratedScore.create(seconds, sectionSeconds, Random.nextLong())
+                    ScoreAudio.write(generated, file) { context.ensureActive() }
+                    generated to generated.timeline(path)
+                }
+                player.load(Uri.fromFile(file))
+                generatedAudio = file
+                score = generated
+                beatView.setTimeline(timeline)
+                ready = true
+                info.text = getString(R.string.generated_stats, generated.seconds, generated.sections, generated.bpm)
+                sync()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                player.release()
+                ready = false
+                info.setText(R.string.generate_error)
+                sync()
+            } finally {
+                if (audio != generatedAudio) audio?.delete()
+            }
+        }
+    }
+
     private fun repick() {
         val a=analysis?:return
         player.reset()
@@ -170,19 +257,38 @@ class MainActivity : AppCompatActivity() {
         rebuildTimeline()
     }
     private fun rebuildTimeline() {
-        val r=result?:return; val a=analysis?:return
-        ready=r.beats.size>=2
-        val peak=a.flux.maxOrNull()?.coerceAtLeast(1e-9) ?: 1.0
-        val strengths=DoubleArray(r.beats.size) { i ->
-            val frame=((r.beats[i] - a.windowOffset)/a.hopTime).roundToInt().coerceIn(0,a.flux.lastIndex)
-            (.35+.65*kotlin.math.sqrt(a.flux[frame]/peak)).coerceIn(.35,1.0)
+        val generated = score
+        val r = result
+        val a = analysis
+        if (generated == null && (r == null || a == null)) return
+        val path = settings.path
+        val seed = settings.seed
+        layoutJob?.cancel()
+        layoutJob = lifecycleScope.launch {
+            val timeline = withContext(Dispatchers.Default) {
+                if (generated != null) {
+                    generated.timeline(path, generated.seed xor seed)
+                } else {
+                    checkNotNull(r)
+                    checkNotNull(a)
+                    val peak = a.flux.maxOrNull()?.coerceAtLeast(1e-9) ?: 1.0
+                    val strengths = DoubleArray(r.beats.size) { i ->
+                        val frame = ((r.beats[i] - a.windowOffset) / a.hopTime).roundToInt().coerceIn(0, a.flux.lastIndex)
+                        (.35 + .65 * kotlin.math.sqrt(a.flux[frame] / peak)).coerceIn(.35, 1.0)
+                    }
+                    Timeline(r.beats, path, seed, strengths)
+                }
+            }
+            beatView.setTimeline(timeline)
+            ready = timeline.beats.size >= 2
+            if (r != null) {
+                info.text = if (ready) getString(R.string.stats, r.beats.size, r.bpm) else getString(R.string.not_enough)
+            }
+            sync()
         }
-        beatView.setTimeline(Timeline(r.beats,settings.path,settings.seed,strengths))
-        info.text=if(ready)getString(R.string.stats,r.beats.size,r.bpm) else getString(R.string.not_enough)
-        sync()
     }
     private fun sync(){ if(!::play.isInitialized)return; play.setText(if(player.playing)R.string.pause else R.string.play); play.isEnabled=ready && player.isReady; restart.isEnabled=play.isEnabled; if(player.playing)window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); beatView.invalidate() }
     private fun dp(n:Int)=(n*resources.displayMetrics.density+.5f).toInt()
     override fun onStop(){super.onStop(); player.pause()}
-    override fun onDestroy(){job?.cancel(); player.release(); super.onDestroy()}
+    override fun onDestroy(){job?.cancel(); layoutJob?.cancel(); player.release(); generatedAudio?.delete(); super.onDestroy()}
 }

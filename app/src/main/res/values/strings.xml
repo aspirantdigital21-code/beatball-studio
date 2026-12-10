@@ -1,5 +1,5 @@
 <resources>
-<string name="app_name">BeatBall Studio</string><string name="pick_song">Pick song</string><string name="play">Play</string><string name="pause">Pause</string><string name="restart">Restart</string><string name="empty">Pick a local song to begin.</string><string name="decoding">Analyzing song…</string><string name="decode_error">Could not decode this song.</string><string name="not_enough">Not enough beats. Try a rhythmic song.</string><string name="stats">%1$d beats | ~%2$d BPM</string><string name="diwali">Diwali</string><string name="sensitivity">Sensitivity</string><string name="offset">Offset ms</string>
+<string name="app_name">BeatBall Studio</string><string name="pick_song">Import</string><string name="play">Play</string><string name="pause">Pause</string><string name="restart">Restart</string><string name="empty">Generate a run or import a song.</string><string name="decoding">Analyzing song…</string><string name="decode_error">Could not decode this song.</string><string name="not_enough">Not enough beats. Try a rhythmic song.</string><string name="stats">%1$d beats | ~%2$d BPM</string><string name="diwali">Diwali</string><string name="sensitivity">Sensitivity</string><string name="offset">Offset ms</string>
 <string name="path_classic">Classic upward</string>
 <string name="path_auto">Auto</string>
 <string name="path_zigzag">Zigzag</string>
@@ -44,4 +44,21 @@
 <string name="theme_glass_garden">Glass Garden</string>
 <string name="theme_pinball">Pinball Arcade</string>
 <string name="theme_orbit">Space Orbit</string>
+<string name="generate_run">Generate original run</string>
+<string name="run_length">Run length</string>
+<string name="scene_length">Change scene</string>
+<string name="generating_run">Building track and synthesizing audio…</string>
+<string name="generate_error">Could not generate this run.</string>
+<string name="generated_stats">Original run · %1$d s · %2$d scenes · %3$d BPM</string>
+<string name="seconds_4">4 seconds</string>
+<string name="seconds_8">8 seconds</string>
+<string name="seconds_15">15 seconds</string>
+<string name="seconds_16">16 seconds</string>
+<string name="seconds_30">30 seconds</string>
+<string name="seconds_60">1 minute</string>
+<string name="seconds_120">2 minutes</string>
+<string name="seconds_180">3 minutes</string>
+<string name="render_quality">Playback graphics</string>
+<string name="quality_smooth">Smooth playback</string>
+<string name="quality_full">Full effects</string>
 </resources>

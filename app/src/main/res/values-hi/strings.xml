@@ -44,4 +44,21 @@
 <string name="theme_glass_garden">ग्लास गार्डन</string>
 <string name="theme_pinball">पिनबॉल आर्केड</string>
 <string name="theme_orbit">स्पेस ऑर्बिट</string>
+<string name="generate_run">ओरिजिनल रन बनाएँ</string>
+<string name="run_length">रन की अवधि</string>
+<string name="scene_length">सीन बदलें</string>
+<string name="generating_run">ट्रैक और साउंड बन रहे हैं…</string>
+<string name="generate_error">रन नहीं बन पाया।</string>
+<string name="generated_stats">ओरिजिनल रन · %1$d सेकंड · %2$d सीन · %3$d BPM</string>
+<string name="seconds_4">4 सेकंड</string>
+<string name="seconds_8">8 सेकंड</string>
+<string name="seconds_15">15 सेकंड</string>
+<string name="seconds_16">16 सेकंड</string>
+<string name="seconds_30">30 सेकंड</string>
+<string name="seconds_60">1 मिनट</string>
+<string name="seconds_120">2 मिनट</string>
+<string name="seconds_180">3 मिनट</string>
+<string name="render_quality">प्लेबैक ग्राफ़िक्स</string>
+<string name="quality_smooth">स्मूद प्लेबैक</string>
+<string name="quality_full">सभी इफ़ेक्ट</string>
 </resources>

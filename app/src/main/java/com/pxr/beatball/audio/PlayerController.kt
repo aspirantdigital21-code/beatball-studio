@@ -7,6 +7,7 @@ import android.net.Uri
 class PlayerController(private val context: Context, private val changed: () -> Unit) {
     private var player: MediaPlayer? = null
     private var prepared = false
+    private var duration = 0.0
     var started = false; private set
     val isReady get() = prepared
     val playing get() = prepared && player?.isPlaying == true
@@ -14,12 +15,11 @@ class PlayerController(private val context: Context, private val changed: () -> 
         get() {
             val p = player?.takeIf { prepared } ?: return 0.0
             if (seeking) return 0.0
-            val position = p.currentPosition / 1000.0
             val stamp = if (p.isPlaying) p.timestamp else null
-            if (stamp == null || stamp.anchorMediaTimeUs < 0) return position
+            if (stamp == null || stamp.anchorMediaTimeUs < 0) return p.currentPosition / 1000.0
             val elapsed = (System.nanoTime() - stamp.getAnchorSytemNanoTime()) / 1e9
             val audioTime = stamp.anchorMediaTimeUs / 1e6 + elapsed * stamp.mediaClockRate
-            return audioTime.coerceIn(0.0, maxOf(position, p.duration / 1000.0))
+            return audioTime.coerceIn(0.0, duration)
         }
 
     private var seeking = false
@@ -36,7 +36,7 @@ class PlayerController(private val context: Context, private val changed: () -> 
             }
             changed()
         }
-        p.setOnPreparedListener { prepared = true; changed() }
+        p.setOnPreparedListener { duration = it.duration.coerceAtLeast(0) / 1000.0; prepared = true; changed() }
         p.setOnCompletionListener { changed() }
         p.setOnErrorListener { _, _, _ -> release(); changed(); true }
         p.prepareAsync()

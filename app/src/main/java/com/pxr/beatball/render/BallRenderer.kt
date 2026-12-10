@@ -31,7 +31,7 @@ class BallRenderer(private val style: BallStyle = ThemeRegistry.default.ball) {
         shadow.setLocalMatrix(matrix);p.color=Color.WHITE;p.alpha=(255*h).toInt();p.shader=shadow
         c.drawOval(x-24*s,y-12*s,x+24*s,y+12*s,p);p.shader=null
     }
-    fun draw(c:Canvas,ball:Timeline.Position,pulse:Double,s:Float,ox:Float,oy:Float,t:Double) {
+    fun draw(c:Canvas,ball:Timeline.Position,pulse:Double,s:Float,ox:Float,oy:Float,t:Double,spin:Double? = null) {
         val r=style.radius*s*(1+style.sizePulse*pulse.toFloat())
         val x=ox+ball.x.toFloat()*s
         // z=0 is contact: the bottom of the sphere meets the pad surface, not its center.
@@ -65,6 +65,15 @@ class BallRenderer(private val style: BallStyle = ThemeRegistry.default.ball) {
             p.color=style.glow;p.strokeWidth=if(style.material==BallMaterial.LAVA).14f else .20f;c.drawPath(path,p)
             p.color=0xffffda86.toInt();p.strokeWidth=.048f;c.drawPath(path,p)
             c.restore();p.style=Paint.Style.FILL
+        }
+        if (spin != null) {
+            c.save()
+            c.rotate(Math.toDegrees(spin * .4).toFloat())
+            p.color = 0xb03b7178.toInt()
+            val visible = cos(spin).toFloat()
+            val shift = sin(spin).toFloat() * .63f
+            c.drawOval(shift - .19f * abs(visible), -.67f, shift + .19f * abs(visible), .67f, p)
+            c.restore()
         }
         p.color=Color.WHITE;p.shader=rim;p.style=Paint.Style.STROKE;p.strokeWidth=if(style.material==BallMaterial.GLASS).065f else .045f;shape(c)
         p.style=Paint.Style.FILL;p.shader=shine;p.alpha=if(style.material==BallMaterial.GLASS)135 else if(style.material==BallMaterial.LAVA)75 else 180
