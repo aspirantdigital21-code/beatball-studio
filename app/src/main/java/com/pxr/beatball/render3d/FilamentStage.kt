@@ -483,30 +483,35 @@ class FilamentStage(
         timeline.ballAt(t, ballPos)
         cameraCtrl.at(t, camPos)
 
+        val isCeramicFloor = activeBg in listOf(BackgroundId.PURPLE_TILES, BackgroundId.TILES, BackgroundId.MARBLE, BackgroundId.NEON_GRID)
+        val wallBounce = !isCeramicFloor
+        val bounceLift = (ballPos.z * WORLD_SCALE * 0.85f).toFloat()
+
         val bx = (ballPos.x * WORLD_SCALE).toFloat()
-        val by = (-ballPos.y * WORLD_SCALE).toFloat()
-        val bz = Z_PAD_FRONT + (ballPos.z * WORLD_SCALE * 0.92f).toFloat()
+        // Wall-mounted mode: ball stays at exact Z_PAD_FRONT plane and bounces UPWARD (+Y) off the top edge of bars/tubes!
+        // Ceramic floor mode: ball bounces OUTWARD (+Z) off the top face of floor-mounted curved keys!
+        val by = (-ballPos.y * WORLD_SCALE).toFloat() + if (wallBounce) bounceLift else 0f
+        val bz = if (wallBounce) Z_PAD_FRONT else (Z_PAD_FRONT * 0.78f + bounceLift)
         val cx = (camPos.x * WORLD_SCALE).toFloat()
         val cy = (-camPos.y * WORLD_SCALE).toFloat()
 
         val camStyle = shot.camera ?: theme.camera
         val framing = if (shot == ShotMode.THEME) plannedScene?.framing?.scale ?: 1f else shot.scale
-        val dist = (11.6f / (zoom * framing * (1f + (camStyle.zoomPunch * pulse).toFloat()))).coerceIn(5.2f, 22f)
+        val dist = (11.2f / (zoom * framing * (1f + (camStyle.zoomPunch * pulse).toFloat()))).coerceIn(5.2f, 22f)
         val shake = if (started) (sin(t * 137.0) * camStyle.shake * pulse * 0.015).toFloat() else 0f
 
-        // Real 3D angled studio camera so wall-mounted rods, bar depth & diagonal shadows are visibly 3D!
-        val isCeramicFloor = activeBg in listOf(BackgroundId.PURPLE_TILES, BackgroundId.TILES, BackgroundId.MARBLE, BackgroundId.NEON_GRID)
-        val eyeX = cx + shake + if (isCeramicFloor) 0.55f else 1.45f
-        val eyeY = cy - if (isCeramicFloor) 4.4f else 1.55f
+        val eyeX = cx + shake + if (isCeramicFloor) 0.55f else 1.25f
+        val eyeY = cy - if (isCeramicFloor) 4.4f else 1.15f
         val eyeZ = dist
         camera.lookAt(
             eyeX.toDouble(), eyeY.toDouble(), eyeZ.toDouble(),
-            (cx + shake).toDouble(), cy.toDouble(), 0.55,
+            (cx + shake).toDouble(), cy.toDouble(), 0.65,
             0.0, 1.0, 0.0
         )
 
-        // Update Studio Wall / Floor Plane (snapped in grid increments so tile UVs stay rock-steady!)
-        val gridSnap = 4.0f
+        // Update Studio Wall / Floor Plane (snapped to tile pitch so ceramic grout lines stay rock-steady!)
+        val tilePitch = 72.0f / 48.0f // 1.50 world units per ceramic tile -> crisp 4x7 grid visible on screen
+        val gridSnap = tilePitch * 2.0f
         val wallX = floor(cx / gridSnap) * gridSnap
         val wallY = floor(cy / gridSnap) * gridSnap
         setTransform(wallEntity, wallX, wallY, 0f, 0f, 0f, 0f, 1f, 1f, 1f)
@@ -526,11 +531,12 @@ class FilamentStage(
             else -> 0.65f
         }
         val wallClearCoat = if (activeBg in listOf(BackgroundId.PURPLE_TILES, BackgroundId.MARBLE)) 0.35f else 0.0f
-        val groutColor = if (activeBg == BackgroundId.PURPLE_TILES) 0xffeef0f8.toInt() else accent
+        val groutColor = if (activeBg == BackgroundId.PURPLE_TILES || activeBg == BackgroundId.TILES) 0xffeef0f8.toInt() else accent
+        val patScale = if (activeBg in listOf(BackgroundId.PURPLE_TILES, BackgroundId.TILES, BackgroundId.CONCRETE_GRID, BackgroundId.NEON_GRID)) 48f else 24f
         wallMat.setLit(
             tileA, tileB, groutColor,
             metallic = 0.02f, roughness = wallRough, clearCoat = wallClearCoat, reflectance = 0.38f,
-            patternMode = wallMode, patternScale = 18f, pulse = pulse.toFloat()
+            patternMode = wallMode, patternScale = patScale, pulse = pulse.toFloat()
         )
 
         // Update 3D Marble
@@ -556,15 +562,24 @@ class FilamentStage(
         }
         setBallVisible(chosenBall)
 
-        val squashZ = (1f - 0.20f * compression.toFloat())
-        val squashXY = (1f + 0.10f * compression.toFloat())
+        val squash = (1f - 0.18f * compression.toFloat())
+        val stretch = (1f + 0.09f * compression.toFloat())
         val spinDeg = ((bx + by) * 145f) % 360f
-        setTransform(
-            chosenBall,
-            bx, by, bz + ballRadius * squashZ,
-            spinDeg * 0.7f, spinDeg, 0f,
-            ballRadius * squashXY, ballRadius * squashXY, ballRadius * squashZ
-        )
+        if (wallBounce) {
+            setTransform(
+                chosenBall,
+                bx, by, bz,
+                spinDeg * 0.4f, spinDeg * 0.6f, -spinDeg,
+                ballRadius * stretch, ballRadius * squash, ballRadius * stretch
+            )
+        } else {
+            setTransform(
+                chosenBall,
+                bx, by, bz + ballRadius * squash,
+                spinDeg * 0.7f, spinDeg, 0f,
+                ballRadius * stretch, ballRadius * stretch, ballRadius * squash
+            )
+        }
 
         if (chosenBall == ballGlassEntity || chosenBall == ballCrystalEntity) {
             val gm = if (chosenBall == ballCrystalEntity) ballCrystalMat else ballGlassMat
@@ -640,66 +655,83 @@ class FilamentStage(
             val rotDeg = (-pad.rotation * 180.0 / PI).toFloat()
             val palette = theme.pad.colors
             val padCol = palette[Math.floorMod(pad.colorIndex, palette.size)]
-            val recoilZ = -(sp * 0.10).toFloat()
+            val recoil = (sp * 0.085).toFloat()
 
-            // Position & scale the 3D pad protruding cleanly out from the wall!
+            // In wallBounce mode, shift the pad BELOW the ball contact point (px, py) along its local downward normal!
+            // That way the ball lands squarely ON TOP of the tilted bar/tube/cylinder at the exact same Z plane!
+            val padHalfThick = when (shape) {
+                PadShape.PIANO_BAR -> 0.12f
+                PadShape.NEON_CYLINDER -> 0.27f
+                PadShape.BOOMWHACKER, PadShape.TUBE -> 0.23f
+                PadShape.DRUM_DISC, PadShape.PLATE -> 0.34f
+                else -> 0.20f
+            }
+            val rad = Math.toRadians(rotDeg.toDouble())
+            var nUpX = (-sin(rad)).toFloat()
+            var nUpY = cos(rad).toFloat()
+            if (nUpY < 0f) { nUpX = -nUpX; nUpY = -nUpY }
+            val downOffset = if (wallBounce) (ballRadius + padHalfThick + recoil) else 0f
+            val mpx = px - nUpX * downOffset
+            val mpy = py - nUpY * downOffset
+            val recoilZ = if (wallBounce) 0f else -recoil
+
             when (shape) {
                 PadShape.PIANO_BAR -> {
-                    setTransform(slot.padEntity, px, py, Z_PAD_FRONT + recoilZ, 0f, 0f, rotDeg, 1.05f, 1.0f, 0.95f)
+                    setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT + recoilZ, 0f, 0f, rotDeg, 1.05f, 1.0f, 0.95f)
                     slot.padMat.setLit(
                         padCol, padCol, theme.pad.edge,
                         metallic = 0.68f, roughness = 0.24f, clearCoat = 0.55f, reflectance = 0.65f,
                         flash = flash, pulse = pulse.toFloat()
                     )
-                    placeMountingPair(slot, px, py, rotDeg, spread = 0.34f, rodLen = Z_PAD_FRONT - 0.14f, twin = true)
+                    placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0.34f, rodLen = Z_PAD_FRONT - 0.14f, twin = true)
                 }
                 PadShape.NEON_CYLINDER -> {
-                    setTransform(slot.padEntity, px, py, Z_PAD_FRONT * 0.62f + recoilZ, 0f, 0f, rotDeg, 0.27f, 0.27f, Z_PAD_FRONT * 0.78f)
+                    setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT * 0.65f + recoilZ, 0f, 0f, rotDeg, 0.27f, 0.27f, Z_PAD_FRONT * 0.95f)
                     val idleDark = 0xff161a24.toInt()
                     slot.padMat.setLit(
                         idleDark, padCol, padCol,
-                        metallic = 0.20f, roughness = 0.36f, clearCoat = 0.65f,
+                        metallic = 0.20f, roughness = 0.34f, clearCoat = 0.65f,
                         emissiveColor = padCol, emissiveStrength = 0.22f + flash * 3.8f,
                         flash = flash * 0.65f, pulse = pulse.toFloat()
                     )
-                    placeMountingPair(slot, px, py, rotDeg, spread = 0f, rodLen = Z_PAD_FRONT * 0.35f, twin = false)
+                    placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0f, rodLen = Z_PAD_FRONT * 0.35f, twin = false)
                 }
                 PadShape.BOOMWHACKER, PadShape.TUBE -> {
-                    setTransform(slot.padEntity, px, py, Z_PAD_FRONT + recoilZ, 0f, 0f, rotDeg, 1.08f, 1.05f, 1.05f)
+                    setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT + recoilZ, 0f, 0f, rotDeg, 1.08f, 1.05f, 1.05f)
                     slot.padMat.setLit(
                         padCol, padCol, 0xffffffff.toInt(),
-                        metallic = 0.08f, roughness = 0.22f, clearCoat = 0.75f,
+                        metallic = 0.06f, roughness = 0.22f, clearCoat = 0.78f,
                         flash = flash * 0.85f, pulse = pulse.toFloat()
                     )
-                    placeMountingPair(slot, px, py, rotDeg, spread = 0f, rodLen = Z_PAD_FRONT - 0.16f, twin = false)
+                    placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0f, rodLen = Z_PAD_FRONT - 0.16f, twin = false)
                 }
                 PadShape.DRUM_DISC, PadShape.PLATE -> {
-                    setTransform(slot.padEntity, px, py, Z_PAD_FRONT + recoilZ, 0f, 0f, rotDeg, 0.36f, 0.36f, 0.24f)
+                    setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT + recoilZ, 0f, 0f, rotDeg, 0.34f, 0.34f, 0.24f)
                     slot.padMat.setLit(
                         padCol, padCol, theme.pad.edge,
                         metallic = 0.58f, roughness = 0.26f, clearCoat = 0.6f,
                         emissiveColor = padCol, emissiveStrength = flash * 2.4f,
                         flash = flash, pulse = pulse.toFloat()
                     )
-                    placeMountingPair(slot, px, py, rotDeg, spread = 0f, rodLen = Z_PAD_FRONT - 0.10f, twin = false)
+                    placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0f, rodLen = Z_PAD_FRONT - 0.10f, twin = false)
                 }
                 PadShape.MECHANICAL -> {
-                    setTransform(slot.padEntity, px, py, Z_PAD_FRONT * 0.70f + recoilZ, (sp * 10.0).toFloat(), 0f, rotDeg, 1.05f, 1.05f, 1.05f)
+                    setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT * 0.70f + recoilZ, (sp * 10.0).toFloat(), 0f, rotDeg, 1.05f, 1.05f, 1.05f)
                     slot.padMat.setLit(
                         padCol, padCol, 0xffffffff.toInt(),
                         metallic = 0.18f, roughness = 0.26f, clearCoat = 0.78f,
                         flash = flash * 1.15f, pulse = pulse.toFloat()
                     )
-                    placeMountingPair(slot, px, py, rotDeg, spread = 0.28f, rodLen = Z_PAD_FRONT * 0.58f, twin = true)
+                    placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0.28f, rodLen = Z_PAD_FRONT * 0.58f, twin = true)
                 }
                 else -> {
-                    setTransform(slot.padEntity, px, py, Z_PAD_FRONT + recoilZ, 0f, 0f, rotDeg, 0.42f, 0.42f, 0.26f)
+                    setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT + recoilZ, 0f, 0f, rotDeg, 0.42f, 0.42f, 0.26f)
                     slot.padMat.setLit(
                         padCol, padCol, theme.pad.edge,
                         metallic = 0.40f, roughness = 0.30f, clearCoat = 0.45f,
                         flash = flash, pulse = pulse.toFloat()
                     )
-                    placeMountingPair(slot, px, py, rotDeg, spread = 0f, rodLen = Z_PAD_FRONT - 0.12f, twin = false)
+                    placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0f, rodLen = Z_PAD_FRONT - 0.12f, twin = false)
                 }
             }
             setSlotInScene(slot, true)
@@ -715,7 +747,7 @@ class FilamentStage(
         updateProps3D(cx, cy, activeBg, pulse)
 
         // Update 3D Glowing Trail & 3D Impact Particles
-        updateTrailAndParticles3D(t, bi, started, accent)
+        updateTrailAndParticles3D(t, bi, started, accent, wallBounce)
     }
 
     private fun ensurePadMesh(slot: PadSlot, shape: PadShape) {
@@ -887,25 +919,28 @@ class FilamentStage(
         }
     }
 
-    private fun updateTrailAndParticles3D(t: Double, bi: Int, started: Boolean, accent: Int) {
-        val showTrail = started && trailLength > 4 && theme.trail.additive
+    private fun updateTrailAndParticles3D(t: Double, bi: Int, started: Boolean, accent: Int, wallBounce: Boolean) {
+        // Only show fiery/neon additive trail behind the ball (never overlapping its front face!)
+        val showTrail = started && trailLength > 4 && theme.trail.additive &&
+            theme.ball.material in listOf(BallMaterial.FLAME, BallMaterial.LAVA, BallMaterial.MOLTEN, BallMaterial.NEON)
         val count = if (showTrail) min(TRAIL_POOL, trailLength / 2) else 0
         for (k in 0 until TRAIL_POOL) {
             if (k < count) {
-                timeline.ballAt((t - (k + 1) * 0.015).coerceAtLeast(0.0), samplePos)
+                timeline.ballAt((t - (k + 2) * 0.016).coerceAtLeast(0.0), samplePos)
                 val f = 1f - k.toFloat() / count
+                val lift = (samplePos.z * WORLD_SCALE * 0.85f).toFloat()
                 val sx = (samplePos.x * WORLD_SCALE).toFloat()
-                val sy = (-samplePos.y * WORLD_SCALE).toFloat()
-                val sz = Z_PAD_FRONT + (samplePos.z * WORLD_SCALE * 0.92f).toFloat() + 0.20f
-                val r = (0.16f * f * f).coerceAtLeast(0.02f)
+                val sy = (-samplePos.y * WORLD_SCALE).toFloat() + if (wallBounce) lift else 0f
+                val sz = if (wallBounce) (Z_PAD_FRONT - 0.06f) else (Z_PAD_FRONT * 0.78f + lift + 0.06f)
+                val r = (0.13f * f * f).coerceAtLeast(0.015f)
                 val col = theme.trail.colors.getOrElse((k * theme.trail.colors.size) / count) { accent }
                 setTransform(trailEntities[k], sx, sy, sz, 0f, 0f, 0f, r, r, r)
                 trailMats[k]?.setParameter(
                     "baseColor",
-                    srgb(Color.red(col)) * f * 0.9f,
-                    srgb(Color.green(col)) * f * 0.9f,
-                    srgb(Color.blue(col)) * f * 0.9f,
-                    f * 0.65f
+                    srgb(Color.red(col)) * f * 0.72f,
+                    srgb(Color.green(col)) * f * 0.72f,
+                    srgb(Color.blue(col)) * f * 0.72f,
+                    f * 0.50f
                 )
                 if (!trailInScene[k]) { scene.addEntity(trailEntities[k]); trailInScene[k] = true }
             } else if (trailInScene[k]) {

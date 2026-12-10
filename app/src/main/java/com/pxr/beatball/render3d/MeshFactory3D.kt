@@ -218,41 +218,39 @@ internal object MeshFactory3D {
         return b.build(engine)
     }
 
-    /** Beveled 3D gold/piano bar slab (chamfered front & side edges catch bright studio highlights just like 86389.jpg!). */
-    fun createBeveledBar(engine: Engine, halfW: Float = 0.56f, halfH: Float = 0.12f, halfD: Float = 0.42f, bev: Float = 0.028f): Mesh3D {
+    /** Beveled 3D gold/piano bar slab with strict CCW outward winding (clean edges, zero artifacts). */
+    fun createBeveledBar(engine: Engine, halfW: Float = 0.58f, halfH: Float = 0.11f, halfD: Float = 0.38f, bev: Float = 0.025f): Mesh3D {
         val b = Builder()
-        // Extrude an 8-point chamfered cross-section in XY along Z from -halfD to +halfD
         val iw = halfW - bev; val ih = halfH - bev
+        // Strict CCW ring in XY so every side normal & cap faces outward
         val ring = arrayOf(
-            floatArrayOf(-iw, halfH), floatArrayOf(iw, halfH),
-            floatArrayOf(halfW, ih), floatArrayOf(halfW, -ih),
-            floatArrayOf(iw, -halfH), floatArrayOf(-iw, -halfH),
-            floatArrayOf(-halfW, -ih), floatArrayOf(-halfW, ih)
+            floatArrayOf(-iw, -halfH), floatArrayOf(iw, -halfH),
+            floatArrayOf(halfW, -ih), floatArrayOf(halfW, ih),
+            floatArrayOf(iw, halfH), floatArrayOf(-iw, halfH),
+            floatArrayOf(-halfW, ih), floatArrayOf(-halfW, -ih)
         )
         val n = ring.size
-        // Side bevels & flats along Z
         for (i in 0 until n) {
             val p0 = ring[i]; val p1 = ring[(i + 1) % n]
             val dx = p1[0] - p0[0]; val dy = p1[1] - p0[1]
             val l = sqrt(dx * dx + dy * dy).coerceAtLeast(1e-5f)
-            val nx = -dy / l; val ny = dx / l
+            val nx = dy / l; val ny = -dx / l
             val a = b.addVertex(p0[0], p0[1], halfD, nx, ny, 0f, i.toFloat() / n, 1f)
             val c = b.addVertex(p0[0], p0[1], -halfD, nx, ny, 0f, i.toFloat() / n, 0f)
             val d = b.addVertex(p1[0], p1[1], -halfD, nx, ny, 0f, (i + 1f) / n, 0f)
             val e = b.addVertex(p1[0], p1[1], halfD, nx, ny, 0f, (i + 1f) / n, 1f)
             b.quad(a, c, d, e)
         }
-        // Front (+Z) and Back (-Z) caps
         val cf = b.addVertex(0f, 0f, halfD, 0f, 0f, 1f, 0.5f, 0.5f)
         val cb = b.addVertex(0f, 0f, -halfD, 0f, 0f, -1f, 0.5f, 0.5f)
         for (i in 0 until n) {
             val p0 = ring[i]; val p1 = ring[(i + 1) % n]
             val f0 = b.addVertex(p0[0], p0[1], halfD, 0f, 0f, 1f, 0.5f + p0[0], 0.5f + p0[1])
             val f1 = b.addVertex(p1[0], p1[1], halfD, 0f, 0f, 1f, 0.5f + p1[0], 0.5f + p1[1])
-            b.tri(cf, f1, f0)
+            b.tri(cf, f0, f1)
             val b0 = b.addVertex(p0[0], p0[1], -halfD, 0f, 0f, -1f, 0.5f + p0[0], 0.5f + p0[1])
             val b1 = b.addVertex(p1[0], p1[1], -halfD, 0f, 0f, -1f, 0.5f + p1[0], 0.5f + p1[1])
-            b.tri(cb, b0, b1)
+            b.tri(cb, b1, b0)
         }
         return b.build(engine)
     }
@@ -350,25 +348,25 @@ internal object MeshFactory3D {
             val o1 = b.addVertex(halfLen, c0 * outerR, s0 * outerR, 0f, c0, s0, 1f, i.toFloat() / segments)
             val o2 = b.addVertex(halfLen, c1 * outerR, s1 * outerR, 0f, c1, s1, 1f, (i + 1f) / segments)
             val o3 = b.addVertex(-halfLen, c1 * outerR, s1 * outerR, 0f, c1, s1, 0f, (i + 1f) / segments)
-            b.quad(o0, o1, o2, o3)
+            b.quad(o0, o3, o2, o1)
             // Inner wall (inward normals!)
             val i0 = b.addVertex(-halfLen, c0 * innerR, s0 * innerR, 0f, -c0, -s0, 0f, i.toFloat() / segments)
             val i1 = b.addVertex(halfLen, c0 * innerR, s0 * innerR, 0f, -c0, -s0, 1f, i.toFloat() / segments)
             val i2 = b.addVertex(halfLen, c1 * innerR, s1 * innerR, 0f, -c1, -s1, 1f, (i + 1f) / segments)
             val i3 = b.addVertex(-halfLen, c1 * innerR, s1 * innerR, 0f, -c1, -s1, 0f, (i + 1f) / segments)
-            b.quad(i0, i3, i2, i1)
+            b.quad(i0, i1, i2, i3)
             // Right (+X) annular rim
             val r0 = b.addVertex(halfLen, c0 * outerR, s0 * outerR, 1f, 0f, 0f, 1f, 0f)
             val r1 = b.addVertex(halfLen, c0 * innerR, s0 * innerR, 1f, 0f, 0f, 0f, 0f)
             val r2 = b.addVertex(halfLen, c1 * innerR, s1 * innerR, 1f, 0f, 0f, 0f, 1f)
             val r3 = b.addVertex(halfLen, c1 * outerR, s1 * outerR, 1f, 0f, 0f, 1f, 1f)
-            b.quad(r0, r1, r2, r3)
+            b.quad(r0, r3, r2, r1)
             // Left (-X) annular rim
             val l0 = b.addVertex(-halfLen, c0 * outerR, s0 * outerR, -1f, 0f, 0f, 1f, 0f)
             val l1 = b.addVertex(-halfLen, c0 * innerR, s0 * innerR, -1f, 0f, 0f, 0f, 0f)
             val l2 = b.addVertex(-halfLen, c1 * innerR, s1 * innerR, -1f, 0f, 0f, 0f, 1f)
             val l3 = b.addVertex(-halfLen, c1 * outerR, s1 * outerR, -1f, 0f, 0f, 1f, 1f)
-            b.quad(l0, l3, l2, l1)
+            b.quad(l0, l1, l2, l3)
         }
         return b.build(engine)
     }
