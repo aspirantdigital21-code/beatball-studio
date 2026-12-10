@@ -370,7 +370,6 @@ class MainActivity : AppCompatActivity() {
         val dialog = AlertDialog.Builder(this).setTitle(R.string.ai_settings).setView(fields)
             .setPositiveButton(R.string.ai_save, null).setNeutralButton(R.string.ai_clear, null)
             .setNegativeButton(android.R.string.cancel, null).show()
-        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         val saveButton = dialog.getButton(AlertDialog.BUTTON_POSITIVE)
         val clearButton = dialog.getButton(AlertDialog.BUTTON_NEUTRAL)
         fun <T> changeSettings(showResult: (T) -> Unit, action: suspend () -> T) {
