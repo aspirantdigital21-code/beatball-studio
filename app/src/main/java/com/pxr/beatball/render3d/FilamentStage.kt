@@ -153,6 +153,8 @@ class FilamentStage(
     private var viewportW = 1
     private var viewportH = 1
     private val ballPos = Timeline.Position()
+    private val worldBall = Timeline.Position()
+    private val worldSample = Timeline.Position()
     private val camPos = Timeline.Position()
     private val samplePos = Timeline.Position()
     private val tmpMat = FloatArray(16)
@@ -482,25 +484,26 @@ class FilamentStage(
         timeline.ballAt(t, ballPos)
         cameraCtrl.at(t, camPos)
 
-        // Bounce is height above the instrument surface, never an XY screen-space offset.
+        // The machine is mounted on a vertical XY wall. Gravity is down (-Y).
         val ballRadius = physicalBallRadius()
-        val bx = (ballPos.x * WORLD_SCALE).toFloat()
-        val by = (-ballPos.y * WORLD_SCALE).toFloat()
-        val bz = marbleHeight(t, ballPos, ballRadius)
-        val cx = (camPos.x * WORLD_SCALE).toFloat()
-        val cy = (-camPos.y * WORLD_SCALE).toFloat()
+        marblePose(t,ballPos,worldBall)
+        val bx=worldBall.x.toFloat();val by=worldBall.y.toFloat();val bz=worldBall.z.toFloat()
+        val cx=wallX(camPos.x)
+        val cy=wallY(camPos.y)+.28f
 
         val camStyle = shot.camera ?: theme.camera
         val framing = if (shot == ShotMode.THEME) plannedScene?.framing?.scale ?: 1f else shot.scale
-        val dist = (12.5f / (zoom * framing * (1f + (camStyle.zoomPunch * pulse).toFloat()))).coerceIn(5.2f, 22f)
+        val endAge=(t-timeline.beats.last()).coerceIn(0.0,1.5)/1.5
+        val reveal=1f+(.35*endAge*endAge*(3-2*endAge)).toFloat()
+        val dist = (14.0f*reveal / (zoom * framing * (1f + (camStyle.zoomPunch * pulse).toFloat()))).coerceIn(5.2f, 22f)
         val shake = if (started) (sin(t * 137.0) * camStyle.shake * pulse * 0.015).toFloat() else 0f
 
-        val eyeX = cx + shake + dist*InstrumentGeometry.CAMERA_X
-        val eyeY = cy + dist*InstrumentGeometry.CAMERA_Y
-        val eyeZ = Contact3D.SURFACE + dist*InstrumentGeometry.CAMERA_Z
+        val eyeX = cx + shake + dist*.48f
+        val eyeY = cy + dist*.27f
+        val eyeZ = WallTrack3D.DEPTH + dist*.84f
         camera.lookAt(
             eyeX.toDouble(), eyeY.toDouble(), eyeZ.toDouble(),
-            (cx + shake).toDouble(), cy.toDouble(), Contact3D.SURFACE.toDouble(),
+            (cx + shake).toDouble(), cy.toDouble(), WallTrack3D.DEPTH.toDouble(),
             0.0, 1.0, 0.0
         )
 
@@ -556,12 +559,12 @@ class FilamentStage(
         }
         setBallVisible(chosenBall)
 
-        // A crystal vertex is oriented straight down, so even the gem touches at its center.
         val spinDeg = Contact3D.spin(bx, by)
+        val crystalTilt=padAngle(max(0,bi))
         setTransform(chosenBall, bx, by, bz,
-            if (useCrystalMesh) Contact3D.CRYSTAL_TIP_X else spinDeg * .4f,
-            if (useCrystalMesh) 0f else spinDeg * .6f,
-            if (useCrystalMesh) spinDeg else -spinDeg,
+            if (useCrystalMesh) Contact3D.CRYSTAL_TIP_X+WallTrack3D.SHELF_RX else spinDeg*.4f,
+            if (useCrystalMesh) 0f else spinDeg*.6f,
+            if (useCrystalMesh) crystalTilt else -spinDeg,
             ballRadius, ballRadius, ballRadius)
 
         if (chosenBall == ballGlassEntity || chosenBall == ballCrystalEntity) {
@@ -615,8 +618,8 @@ class FilamentStage(
         for (i in first..last) {
             if (slotIdx >= PAD_POOL) break
             val pad = timeline.pads[i]
-            val px = (pad.x * WORLD_SCALE).toFloat()
-            val py = (-pad.y * WORLD_SCALE).toFloat()
+            val px = wallX(pad.x)
+            val py = wallY(pad.y)
             if (abs(px - cx) > 7.5f || abs(py - cy) > 10.5f) continue
 
             val slot = padSlots[slotIdx++]
@@ -635,20 +638,23 @@ class FilamentStage(
             }
             ensurePadMesh(slot, shape)
 
-            val rotDeg = Contact3D.angle((-pad.rotation * 180.0 / PI).toFloat())
+            val rotDeg = padAngle(i)
             val palette = theme.pad.colors
             val padCol = palette[Math.floorMod(pad.colorIndex, palette.size)]
             val recoil = padRecoil(i, age)
             val mesh = padMesh(shape)
             val dimensions = Contact3D.key(shape).withMeshBounds(mesh.minZ,mesh.maxZ)
-            val mpx = px
-            val mpy = py
-            val centerZ = dimensions.center(recoil)
-            val rodLen = (dimensions.base(recoil)+.025f).coerceAtLeast(.15f)
+            // Rotate each top cap from +Z into +Y, then tilt around wall normal.
+            // Beat anchor remains the marble center; the actual cap is one radius below it.
+            val offset=WallTrack3D.offset(ballRadius,dimensions.upper,recoil)
+            val mpx=px-WallTrack3D.nx(rotDeg)*offset
+            val mpy=py-WallTrack3D.ny(rotDeg)*offset
+            val centerZ=WallTrack3D.DEPTH
+            val rodLen=centerZ
 
             when (shape) {
                 PadShape.PIANO_BAR -> {
-                    setTransform(slot.padEntity, mpx, mpy, centerZ, 0f, 0f, rotDeg, dimensions.sx, dimensions.sy, dimensions.sz)
+                    setTransform(slot.padEntity, mpx, mpy, centerZ, WallTrack3D.SHELF_RX, 0f, rotDeg, dimensions.sx, dimensions.sy, dimensions.sz)
                     slot.padMat.setLit(
                         padCol, padCol, theme.pad.edge,
                         metallic = 0.68f, roughness = 0.24f, clearCoat = 0.55f, reflectance = 0.65f,
@@ -657,7 +663,7 @@ class FilamentStage(
                     placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0.34f, rodLen = rodLen, twin = true)
                 }
                 PadShape.NEON_CYLINDER -> {
-                    setTransform(slot.padEntity, mpx, mpy, centerZ, 0f, 0f, rotDeg, dimensions.sx, dimensions.sy, dimensions.sz)
+                    setTransform(slot.padEntity, mpx, mpy, centerZ, WallTrack3D.SHELF_RX, 0f, rotDeg, dimensions.sx, dimensions.sy, dimensions.sz)
                     val idleDark = 0xff161a24.toInt()
                     slot.padMat.setLit(
                         idleDark, padCol, padCol,
@@ -668,7 +674,7 @@ class FilamentStage(
                     placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0f, rodLen = rodLen, twin = false)
                 }
                 PadShape.BOOMWHACKER, PadShape.TUBE -> {
-                    setTransform(slot.padEntity, mpx, mpy, centerZ, 0f, 0f, rotDeg, dimensions.sx, dimensions.sy, dimensions.sz)
+                    setTransform(slot.padEntity, mpx, mpy, centerZ, WallTrack3D.SHELF_RX, 0f, rotDeg, dimensions.sx, dimensions.sy, dimensions.sz)
                     slot.padMat.setLit(
                         padCol, padCol, 0xffffffff.toInt(),
                         metallic = 0.06f, roughness = 0.22f, clearCoat = 0.78f,
@@ -677,7 +683,7 @@ class FilamentStage(
                     placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0f, rodLen = rodLen, twin = false)
                 }
                 PadShape.DRUM_DISC, PadShape.PLATE -> {
-                    setTransform(slot.padEntity, mpx, mpy, centerZ, 0f, 0f, rotDeg, dimensions.sx, dimensions.sy, dimensions.sz)
+                    setTransform(slot.padEntity, mpx, mpy, centerZ, WallTrack3D.SHELF_RX, 0f, rotDeg, dimensions.sx, dimensions.sy, dimensions.sz)
                     slot.padMat.setLit(
                         padCol, padCol, theme.pad.edge,
                         metallic = 0.58f, roughness = 0.26f, clearCoat = 0.6f,
@@ -687,7 +693,7 @@ class FilamentStage(
                     placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0f, rodLen = rodLen, twin = false)
                 }
                 PadShape.MECHANICAL -> {
-                    setTransform(slot.padEntity, mpx, mpy, centerZ, 0f, 0f, rotDeg, dimensions.sx, dimensions.sy, dimensions.sz)
+                    setTransform(slot.padEntity, mpx, mpy, centerZ, WallTrack3D.SHELF_RX, 0f, rotDeg, dimensions.sx, dimensions.sy, dimensions.sz)
                     slot.padMat.setLit(
                         padCol, padCol, 0xffffffff.toInt(),
                         metallic = 0.18f, roughness = 0.26f, clearCoat = 0.78f,
@@ -696,7 +702,7 @@ class FilamentStage(
                     placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0.28f, rodLen = rodLen, twin = true)
                 }
                 else -> {
-                    setTransform(slot.padEntity, mpx, mpy, centerZ, 0f, 0f, rotDeg, dimensions.sx, dimensions.sy, dimensions.sz)
+                    setTransform(slot.padEntity, mpx, mpy, centerZ, WallTrack3D.SHELF_RX, 0f, rotDeg, dimensions.sx, dimensions.sy, dimensions.sz)
                     slot.padMat.setLit(
                         padCol, padCol, theme.pad.edge,
                         metallic = 0.40f, roughness = 0.30f, clearCoat = 0.45f,
@@ -722,16 +728,29 @@ class FilamentStage(
     }
 
     private fun physicalBallRadius(): Float =
-        (theme.ball.radius * WORLD_SCALE).coerceIn(.17f, .26f)
+        (theme.ball.radius * WORLD_SCALE * .76f).coerceIn(.13f, .19f)
 
     private fun padRecoil(index:Int,age:Double):Float =
         Contact3D.recoil(age,timeline.impactAt(index),timeline.contactDuration(index),index==timeline.beats.lastIndex)
 
-    private fun marbleHeight(time:Double,position:Timeline.Position,radius:Float):Float {
+    private fun wallDirection():Float=WallTrack3D.direction(
+        timeline.pads.firstOrNull()?.y?:0.0,timeline.pads.lastOrNull()?.y?:0.0)
+    private fun wallX(x:Double)=WallTrack3D.x(x)
+    private fun wallY(y:Double)=WallTrack3D.y(y,wallDirection())
+    private fun padAngle(index:Int):Float {
+        val p=timeline.pads[index]
+        val prev=timeline.pads.getOrNull(index-1)?:p
+        val next=timeline.pads.getOrNull(index+1)?:p
+        return WallTrack3D.tilt(wallX(p.x-prev.x),wallX(next.x-p.x))
+    }
+    private fun marblePose(time:Double,position:Timeline.Position,out:Timeline.Position) {
         val i=timeline.beatIndex(time)
         val age=if(i>=0)time-timeline.beats[i] else -1.0
         val recoil=if(i>=0 && age<=timeline.contactDuration(i))padRecoil(i,age) else 0f
-        return Contact3D.centerHeight(radius,(position.z*WORLD_SCALE).toFloat(),recoil)
+        val angle=if(i>=0)padAngle(i) else 0f
+        out.x=(wallX(position.x)-WallTrack3D.nx(angle)*recoil).toDouble()
+        out.y=(wallY(position.y)+WallTrack3D.lift(position.z)-WallTrack3D.ny(angle)*recoil).toDouble()
+        out.z=WallTrack3D.DEPTH.toDouble()
     }
 
     private fun ensurePadMesh(slot: PadSlot, shape: PadShape) {
@@ -771,51 +790,34 @@ class FilamentStage(
         for (i in first until last) {
             val motion = timeline.motionAfter(i)
             if (motion == Motion.BOUNCE) continue
-            val a = timeline.pads[i]
-            val b = timeline.pads[i + 1]
-            val ax = (a.x * WORLD_SCALE).toFloat(); val ay = (-a.y * WORLD_SCALE).toFloat()
-            val bx = (b.x * WORLD_SCALE).toFloat(); val by = (-b.y * WORLD_SCALE).toFloat()
-            val dx = bx - ax; val dy = by - ay
-            val dist = hypot(dx, dy).coerceAtLeast(0.01f)
-            val nx = -dy / dist; val ny = dx / dist
-            val bend = if (motion == Motion.LADDER) 0f else (-timeline.railBend(i) * WORLD_SCALE).toFloat()
-
-            val steps = 6
-            for (s in 0 until steps) {
-                val u0 = s.toFloat() / steps; val u1 = (s + 1f) / steps
-                val x0 = ax + dx * u0 + nx * 4f * bend * u0 * (1f - u0)
-                val y0 = ay + dy * u0 + ny * 4f * bend * u0 * (1f - u0)
-                val x1 = ax + dx * u1 + nx * 4f * bend * u1 * (1f - u1)
-                val y1 = ay + dy * u1 + ny * 4f * bend * u1 * (1f - u1)
-
-                if (motion == Motion.CHUTE) {
-                    if (segIdx < RAIL_SEG_POOL) {
-                        placeTubeSegment(segIdx++, x0, y0, Contact3D.SURFACE-.16f, x1, y1, Contact3D.SURFACE-.16f, .16f, isPipe = true)
-                    }
-                } else {
-                    val railOffset = if (motion == Motion.LADDER) 0.15f else 0.12f
-                    val radius = if (motion == Motion.LADDER) 0.036f else 0.026f
-                    val railZ = Contact3D.railDepth(physicalBallRadius(), railOffset, radius)
-                    if (segIdx + 1 < RAIL_SEG_POOL) {
-                        placeTubeSegment(segIdx++, x0 + nx * railOffset, y0 + ny * railOffset, railZ, x1 + nx * railOffset, y1 + ny * railOffset, railZ, radius, isPipe = false)
-                        placeTubeSegment(segIdx++, x0 - nx * railOffset, y0 - ny * railOffset, railZ, x1 - nx * railOffset, y1 - ny * railOffset, railZ, radius, isPipe = false)
-                    }
+            // Sample the exact same trajectory as the marble. Twin rails sit behind/below
+            // its center in the tangent frame, not in front of the playable surface.
+            if(motion==Motion.LADDER)continue // ladder hops already have individual keys
+            val dt=timeline.beats[i+1]-timeline.beats[i]
+            val steps=8
+            val radius=.022f
+            val lateral=physicalBallRadius()*.57f
+            val drop=WallTrack3D.railDrop(physicalBallRadius(),lateral,radius)
+            for(s in 0 until steps){
+                if(segIdx+1>=RAIL_SEG_POOL)break
+                val u0=.12+.76*s/steps;val u1=.12+.76*(s+1)/steps
+                timeline.ballAt(timeline.beats[i]+dt*u0,samplePos)
+                val x0=wallX(samplePos.x);val y0=wallY(samplePos.y)
+                timeline.ballAt(timeline.beats[i]+dt*u1,samplePos)
+                val x1=wallX(samplePos.x);val y1=wallY(samplePos.y)
+                val nx=WallTrack3D.railNormalX(x1-x0,y1-y0)
+                val ny=WallTrack3D.railNormalY(x1-x0,y1-y0)
+                val z=WallTrack3D.DEPTH
+                // Chute is a twin curved guide until true hollow-tube collision is implemented.
+                for(side in -1..1 step 2){
+                    placeTubeSegment(segIdx++,x0-nx*drop,y0-ny*drop,z+side*lateral,
+                        x1-nx*drop,y1-ny*drop,z+side*lateral,radius,motion==Motion.CHUTE)
                 }
-                // Wall mounting pins extending cleanly back into the wall at Z=0!
-                if (s % 2 == 1 && pinIdx < RAIL_PIN_POOL) {
-                    val pe = railPinEntities[pinIdx]
-                    setTransform(pe, x0, y0, Z_PAD_FRONT * 0.5f, 0f, 0f, 0f, 0.024f, 0.024f, Z_PAD_FRONT)
-                    if (!railPinInScene[pinIdx]) { scene.addEntity(pe); railPinInScene[pinIdx] = true }
+                if(s%3==1 && pinIdx<RAIL_PIN_POOL){
+                    val pe=railPinEntities[pinIdx]
+                    setTransform(pe,x0-nx*drop,y0-ny*drop,z*.5f,0f,0f,0f,.022f,.022f,z)
+                    if(!railPinInScene[pinIdx]){scene.addEntity(pe);railPinInScene[pinIdx]=true}
                     pinIdx++
-                }
-            }
-            // Stepped ladder rungs!
-            if (motion == Motion.LADDER) {
-                for (r in 1..5) {
-                    if (segIdx >= RAIL_SEG_POOL) break
-                    val u = r / 6f
-                    val rx = ax + dx * u; val ry = ay + dy * u
-                    placeTubeSegment(segIdx++, rx - nx * 0.25f, ry - ny * 0.25f, Contact3D.SURFACE-.045f, rx + nx * 0.25f, ry + ny * 0.25f, Contact3D.SURFACE-.045f, 0.045f, isPipe = false)
                 }
             }
         }
@@ -874,6 +876,7 @@ class FilamentStage(
             if (Math.floorMod(i * 73 + j * 41, 6) != 0) continue
             val px = i * cell + cell * 0.5f
             val py = j * cell + cell * 0.5f
+            if(timeline.pads.any { abs(wallX(it.x)-px)<1.40f && abs(wallY(it.y)-py)<1.25f })continue
             val slot = propSlots[idx++]
             val col = palette[Math.floorMod(i * 3 + j * 5, palette.size)]
 
@@ -915,9 +918,8 @@ class FilamentStage(
                 val sampleTime=t-(k+2)*.016
                 timeline.ballAt(sampleTime,samplePos)
                 val f = 1f - k.toFloat() / count
-                val sx = (samplePos.x * WORLD_SCALE).toFloat()
-                val sy = (-samplePos.y * WORLD_SCALE).toFloat()
-                val sz = marbleHeight(sampleTime,samplePos,physicalBallRadius())
+                marblePose(sampleTime,samplePos,worldSample)
+                val sx=worldSample.x.toFloat();val sy=worldSample.y.toFloat();val sz=worldSample.z.toFloat()
                 // Do not draw an emissive bead on top of the marble.
                 if (sqrt((sx-ballX)*(sx-ballX)+(sy-ballY)*(sy-ballY)+(sz-ballZ)*(sz-ballZ)) < physicalBallRadius() + .12f) {
                     if (trailInScene[k]) { scene.removeEntity(trailEntities[k]); trailInScene[k] = false }
@@ -946,8 +948,8 @@ class FilamentStage(
             val life = theme.particle.lifetime
             if (age in 0.0..life) {
                 val pad = timeline.pads[bi]
-                val px = (pad.x * WORLD_SCALE).toFloat()
-                val py = (-pad.y * WORLD_SCALE).toFloat()
+                val px=wallX(pad.x)
+                val py=wallY(pad.y)-physicalBallRadius()
                 val burst = min(PARTICLE_POOL, theme.particle.count * 2)
                 val fade = (1.0 - age / life).toFloat().coerceIn(0f, 1f)
                 for (k in 0 until burst) {
@@ -956,8 +958,8 @@ class FilamentStage(
                     val spd = (0.9 + hash01(seed + 1) * 1.9).toFloat()
                     val vz = (1.2 + hash01(seed + 2) * 2.0).toFloat()
                     val x = px + (cos(ang) * spd * age).toFloat()
-                    val y = py + (sin(ang) * spd * age).toFloat()
-                    val z = Contact3D.SURFACE + max(0.05f, (vz * age - 2.6 * age * age).toFloat())
+                    val y = py + (sin(ang)*spd*age+vz*age-2.6*age*age).toFloat()
+                    val z = WallTrack3D.DEPTH + (vz*.18f*age).toFloat()
                     val r = (0.048f * fade).coerceAtLeast(0.008f)
                     val col = theme.particle.colors[k % theme.particle.colors.size]
                     setTransform(particleEntities[pIdx], x, y, z, 0f, 0f, 0f, r, r, r)
