@@ -25,7 +25,7 @@ class Timeline(input: DoubleArray, val pathStyle: PathStyle = PathStyle.CLASSIC,
         if (index !in 0 until hits.lastIndex) return Motion.BOUNCE
         val section = hits[index].section
         if (section != hits[index + 1].section) return Motion.RAIL
-        return score.plan?.scenes?.get(section)?.motion ?: Motion.BOUNCE
+        return score?.plan?.scenes?.get(section)?.motion ?: Motion.BOUNCE
     }
 
     fun hasRailAfter(index: Int): Boolean = when (motionAfter(index)) {
