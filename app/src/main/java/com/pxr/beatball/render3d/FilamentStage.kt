@@ -140,7 +140,7 @@ class FilamentStage(
     // Scene State (mirrors 2D Renderer API 1:1)
     private var theme: Theme = ThemeRegistry.default
     private var timeline: Timeline = Timeline(doubleArrayOf())
-    private var wallMotion = WallMotion3D(timeline)
+    private var cameraCtrl: CameraController = CameraController(timeline, theme.camera)
     private var backgroundOverride: BackgroundId? = null
     private var shot: ShotMode = ShotMode.THEME
     private var filter: SceneFilter = SceneFilter.ORIGINAL
@@ -152,7 +152,7 @@ class FilamentStage(
 
     private var viewportW = 1
     private var viewportH = 1
-    private val cameraSample = Timeline.Position()
+    private val ballPos = Timeline.Position()
     private val worldBall = Timeline.Position()
     private val worldSample = Timeline.Position()
     private val camPos = Timeline.Position()
@@ -160,7 +160,6 @@ class FilamentStage(
     private val tmpMat = FloatArray(16)
     private val tmpMat2 = FloatArray(16)
     private var readBuf: ByteBuffer? = null
-    private var rowTmp: ByteArray? = null
 
     init {
         ensureInit()
@@ -383,16 +382,18 @@ class FilamentStage(
 
     fun setTheme(value: Theme) {
         theme = value
+        cameraCtrl = CameraController(timeline, shot.camera ?: theme.camera)
     }
 
     fun setTimeline(value: Timeline) {
         timeline = value
-        wallMotion = WallMotion3D(value)
+        cameraCtrl = CameraController(value, shot.camera ?: theme.camera)
     }
 
     fun setBackground(id: BackgroundId?) { backgroundOverride = id }
     fun setShot(value: ShotMode) {
         shot = value
+        cameraCtrl = CameraController(timeline, shot.camera ?: theme.camera)
     }
     fun setFilter(value: SceneFilter) { filter = value }
     fun setTransition(value: TransitionStyle) { transition = value }
@@ -430,21 +431,8 @@ class FilamentStage(
             renderer.endFrame()
             engine.flushAndWait()
 
-            // Flip OpenGL bottom-up rows to top-down Android Bitmap
-            val rowBytes = w * 4
-            val tmp = rowTmp?.takeIf { it.size == rowBytes } ?: ByteArray(rowBytes).also { rowTmp = it }
-            val arr = ByteArray(byteCount)
-            buf.position(0)
-            buf.get(arr)
-            for (y in 0 until h / 2) {
-                val topOff = y * rowBytes
-                val botOff = (h - 1 - y) * rowBytes
-                System.arraycopy(arr, topOff, tmp, 0, rowBytes)
-                System.arraycopy(arr, botOff, arr, topOff, rowBytes)
-                System.arraycopy(tmp, 0, arr, botOff, rowBytes)
-            }
-            buf.position(0)
-            buf.put(arr)
+            // Filament readPixels delivers top-down rows, unlike raw glReadPixels.
+            // Keep this upright for the Android Bitmap and the subsequently drawn HUD.
             buf.position(0)
             outBitmap.copyPixelsFromBuffer(buf)
         }
@@ -479,21 +467,22 @@ class FilamentStage(
 
         val since = if (bi >= 0) t - timeline.beats[bi] else 9.0
         val pulse = exp(-since * 7.0) * timeline.impactAt(bi)
-        wallMotion.at(t,worldBall)
-        wallMotion.cameraAt(t,camPos,cameraSample)
+        WallFlight3D.at(timeline,t,ballPos)
+        cameraCtrl.at(t, camPos)
 
         // The machine is mounted on a vertical XY wall. Gravity is down (-Y).
         val ballRadius = physicalBallRadius()
+        marblePose(t,ballPos,worldBall)
         val bx=worldBall.x.toFloat();val by=worldBall.y.toFloat();val bz=worldBall.z.toFloat()
-        val cx=camPos.x.toFloat()
-        val cy=camPos.y.toFloat()-.28f
+        val cx=wallX(camPos.x)
+        val cy=wallY(camPos.y)+.28f
 
         val camStyle = shot.camera ?: theme.camera
         val framing = if (shot == ShotMode.THEME) plannedScene?.framing?.scale ?: 1f else shot.scale
         val endAge=(t-timeline.beats.last()).coerceIn(0.0,1.5)/1.5
         val reveal=1f+(.35*endAge*endAge*(3-2*endAge)).toFloat()
-        val dist = (11.8f*reveal / (zoom * framing.coerceIn(.85f,1.15f) * (1f + (camStyle.zoomPunch * pulse*.22).toFloat()))).coerceIn(5.2f, 22f)
-        val shake = if (started) (sin(t * 137.0) * camStyle.shake * pulse * 0.003).toFloat() else 0f
+        val dist = (14.0f*reveal / (zoom * framing * (1f + (camStyle.zoomPunch * pulse).toFloat()))).coerceIn(5.2f, 22f)
+        val shake = if (started) (sin(t * 137.0) * camStyle.shake * pulse * 0.015).toFloat() else 0f
 
         val eyeX = cx + shake + dist*.48f
         val eyeY = cy + dist*.27f
@@ -610,13 +599,13 @@ class FilamentStage(
 
         // Update Visible 3D Pads + Wall-Mounted Rods + Wall Sockets
         val first = max(0, max(bi, 0) - 4)
-        val last = min(timeline.beats.lastIndex, max(bi, 0) + 9)
+        val last = min(timeline.beats.lastIndex, max(bi, 0) + 12)
         var slotIdx = 0
         for (i in first..last) {
             if (slotIdx >= PAD_POOL) break
             val pad = timeline.pads[i]
-            val px = wallMotion.xs[i].toFloat()
-            val py = wallMotion.ys[i].toFloat()
+            val px = wallX(pad.x)
+            val py = wallY(pad.y)
             if (abs(px - cx) > 7.5f || abs(py - cy) > 10.5f) continue
 
             val slot = padSlots[slotIdx++]
@@ -640,9 +629,7 @@ class FilamentStage(
             val padCol = palette[Math.floorMod(pad.colorIndex, palette.size)]
             val recoil = padRecoil(i, age)
             val mesh = padMesh(shape)
-            val compact=wallMotion.scaleAt(i)
-            val base=Contact3D.key(shape)
-            val dimensions=base.copy(sx=base.sx*compact,sy=base.sy*compact,sz=base.sz*compact).withMeshBounds(mesh.minZ,mesh.maxZ)
+            val dimensions = Contact3D.key(shape).withMeshBounds(mesh.minZ,mesh.maxZ)
             // Rotate each top cap from +Z into +Y, then tilt around wall normal.
             // Beat anchor remains the marble center; the actual cap is one radius below it.
             val offset=WallTrack3D.offset(ballRadius,dimensions.upper,recoil)
@@ -659,7 +646,7 @@ class FilamentStage(
                         metallic = 0.68f, roughness = 0.24f, clearCoat = 0.55f, reflectance = 0.65f,
                         flash = flash, pulse = pulse.toFloat()
                     )
-                    placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0.34f*compact, rodLen = rodLen, twin = true)
+                    placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0.34f, rodLen = rodLen, twin = true)
                 }
                 PadShape.NEON_CYLINDER -> {
                     setTransform(slot.padEntity, mpx, mpy, centerZ, WallTrack3D.SHELF_RX, 0f, rotDeg, dimensions.sx, dimensions.sy, dimensions.sz)
@@ -698,7 +685,7 @@ class FilamentStage(
                         metallic = 0.18f, roughness = 0.26f, clearCoat = 0.78f,
                         flash = flash * 1.15f, pulse = pulse.toFloat()
                     )
-                    placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0.28f*compact, rodLen = rodLen, twin = true)
+                    placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0.28f, rodLen = rodLen, twin = true)
                 }
                 else -> {
                     setTransform(slot.padEntity, mpx, mpy, centerZ, WallTrack3D.SHELF_RX, 0f, rotDeg, dimensions.sx, dimensions.sy, dimensions.sz)
@@ -727,12 +714,31 @@ class FilamentStage(
     }
 
     private fun physicalBallRadius(): Float =
-        min((theme.ball.radius * WORLD_SCALE * .76f).coerceIn(.13f, .19f),wallMotion.radiusLimit)
+        (theme.ball.radius * WORLD_SCALE * .76f).coerceIn(.13f, .19f)
 
     private fun padRecoil(index:Int,age:Double):Float =
-        Contact3D.recoil(age,timeline.impactAt(index),0.0,index==timeline.beats.lastIndex)*wallMotion.scaleAt(index)*.35f
+        Contact3D.recoil(age,timeline.impactAt(index),timeline.contactDuration(index),index==timeline.beats.lastIndex)
 
-    private fun padAngle(index:Int):Float=wallMotion.angleAt(index)
+    private fun wallDirection():Float=WallTrack3D.direction(
+        timeline.pads.firstOrNull()?.y?:0.0,timeline.pads.lastOrNull()?.y?:0.0)
+    private fun wallX(x:Double)=WallTrack3D.x(x)
+    private fun wallY(y:Double)=WallTrack3D.y(y,wallDirection())
+    private fun padAngle(index:Int):Float {
+        val p=timeline.pads[index]
+        val prev=timeline.pads.getOrNull(index-1)?:p
+        val next=timeline.pads.getOrNull(index+1)?:p
+        return WallTrack3D.tilt(wallX(p.x-prev.x),wallX(next.x-p.x))
+    }
+    private fun marblePose(time:Double,position:Timeline.Position,out:Timeline.Position) {
+        val i=timeline.beatIndex(time)
+        val age=if(i>=0)time-timeline.beats[i] else -1.0
+        // A moving marble no longer dwells on the struck key; only the final rest follows recoil.
+        val recoil=if(i>=0 && i==timeline.beats.lastIndex && age<=timeline.contactDuration(i))padRecoil(i,age) else 0f
+        val angle=if(i>=0)padAngle(i) else 0f
+        out.x=(wallX(position.x)-WallTrack3D.nx(angle)*recoil).toDouble()
+        out.y=(wallY(position.y)+WallTrack3D.lift(position.z)-WallTrack3D.ny(angle)*recoil).toDouble()
+        out.z=WallTrack3D.DEPTH.toDouble()
+    }
 
     private fun ensurePadMesh(slot: PadSlot, shape: PadShape) {
         if (slot.meshKey == shape) return
@@ -782,10 +788,10 @@ class FilamentStage(
             for(s in 0 until steps){
                 if(segIdx+1>=RAIL_SEG_POOL)break
                 val u0=.12+.76*s/steps;val u1=.12+.76*(s+1)/steps
-                wallMotion.at(timeline.beats[i]+dt*u0,samplePos)
-                val x0=samplePos.x.toFloat();val y0=samplePos.y.toFloat()
-                wallMotion.at(timeline.beats[i]+dt*u1,samplePos)
-                val x1=samplePos.x.toFloat();val y1=samplePos.y.toFloat()
+                timeline.ballAt(timeline.beats[i]+dt*u0,samplePos)
+                val x0=wallX(samplePos.x);val y0=wallY(samplePos.y)
+                timeline.ballAt(timeline.beats[i]+dt*u1,samplePos)
+                val x1=wallX(samplePos.x);val y1=wallY(samplePos.y)
                 val nx=WallTrack3D.railNormalX(x1-x0,y1-y0)
                 val ny=WallTrack3D.railNormalY(x1-x0,y1-y0)
                 val z=WallTrack3D.DEPTH
@@ -857,7 +863,7 @@ class FilamentStage(
             if (Math.floorMod(i * 73 + j * 41, 6) != 0) continue
             val px = i * cell + cell * 0.5f
             val py = j * cell + cell * 0.5f
-            if(wallMotion.xs.indices.any { abs(wallMotion.xs[it]-px)<1.40 && abs(wallMotion.ys[it]-py)<1.25 })continue
+            if(timeline.pads.any { abs(wallX(it.x)-px)<1.40f && abs(wallY(it.y)-py)<1.25f })continue
             val slot = propSlots[idx++]
             val col = palette[Math.floorMod(i * 3 + j * 5, palette.size)]
 
@@ -897,8 +903,9 @@ class FilamentStage(
         for (k in 0 until TRAIL_POOL) {
             if (k < count) {
                 val sampleTime=t-(k+2)*.016
+                WallFlight3D.at(timeline,sampleTime,samplePos)
                 val f = 1f - k.toFloat() / count
-                wallMotion.at(sampleTime,worldSample)
+                marblePose(sampleTime,samplePos,worldSample)
                 val sx=worldSample.x.toFloat();val sy=worldSample.y.toFloat();val sz=worldSample.z.toFloat()
                 // Do not draw an emissive bead on top of the marble.
                 if (sqrt((sx-ballX)*(sx-ballX)+(sy-ballY)*(sy-ballY)+(sz-ballZ)*(sz-ballZ)) < physicalBallRadius() + .12f) {
@@ -928,8 +935,8 @@ class FilamentStage(
             val life = theme.particle.lifetime
             if (age in 0.0..life) {
                 val pad = timeline.pads[bi]
-                val px=wallMotion.xs[bi].toFloat()
-                val py=wallMotion.ys[bi].toFloat()-physicalBallRadius()
+                val px=wallX(pad.x)
+                val py=wallY(pad.y)-physicalBallRadius()
                 val burst = min(PARTICLE_POOL, theme.particle.count * 2)
                 val fade = (1.0 - age / life).toFloat().coerceIn(0f, 1f)
                 for (k in 0 until burst) {
