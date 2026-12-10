@@ -2,9 +2,24 @@ package com.pxr.beatball.ui
 
 import android.content.Context
 import com.pxr.beatball.engine.PathStyle
+import com.pxr.beatball.audio.BeatDetector.HitMode
+import com.pxr.beatball.render.SceneFilter
+import com.pxr.beatball.render.ShotMode
 
 class SettingsStore(context: Context) {
     private val prefs = context.getSharedPreferences("beatball", Context.MODE_PRIVATE)
+    private inline fun <reified T : Enum<T>> option(key: String, default: T): T =
+        enumValues<T>().firstOrNull { it.name == prefs.getString(key, null) } ?: default
+
+    var hitMode: HitMode
+        get() = option("hitMode", HitMode.BALANCED)
+        set(value) { prefs.edit().putString("hitMode", value.name).apply() }
+    var shot: ShotMode
+        get() = option("shot", ShotMode.THEME)
+        set(value) { prefs.edit().putString("shot", value.name).apply() }
+    var filter: SceneFilter
+        get() = option("filter", SceneFilter.ORIGINAL)
+        set(value) { prefs.edit().putString("filter", value.name).apply() }
     var backgroundId: String
         get() = prefs.getString("background", "AUTO") ?: "AUTO"
         set(value) { prefs.edit().putString("background",value).apply() }

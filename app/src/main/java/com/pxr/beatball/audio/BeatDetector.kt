@@ -8,9 +8,13 @@ object BeatDetector {
     const val MAX_ANALYSIS_SECONDS = 90
     const val DEFAULT_SENSITIVITY = 1.1
     private const val HALF_WINDOW = 43
-    private const val MIN_GAP = 0.2
+    enum class HitMode(val gap: Double, val thresholdScale: Double) {
+        BALANCED(.20, 1.0),
+        MELODY(.115, .72),
+        ACCENTS(.32, 1.25)
+    }
 
-    data class Analysis(val flux: DoubleArray, val hopTime: Double)
+    data class Analysis(val flux: DoubleArray, val hopTime: Double, val windowOffset: Double = 0.0)
     data class Result(val beats: DoubleArray, val bpm: Int)
 
     fun analyze(mono: FloatArray, sampleRate: Int): Analysis {
@@ -34,10 +38,10 @@ object BeatDetector {
             }
             flux[frame] = sum
         }
-        return Analysis(flux, HOP.toDouble() / sampleRate)
+        return Analysis(flux, HOP.toDouble() / sampleRate, (FFT_SIZE - HOP) / (2.0 * sampleRate))
     }
 
-    fun pick(analysis: Analysis, sensitivity: Double = DEFAULT_SENSITIVITY): Result {
+    fun pick(analysis: Analysis, sensitivity: Double = DEFAULT_SENSITIVITY, mode: HitMode = HitMode.BALANCED): Result {
         val f = analysis.flux; val n = f.size
         if (n < 3) return Result(DoubleArray(0), 0)
         // Reference uses a local mean plus GLOBAL standard deviation.
@@ -45,13 +49,24 @@ object BeatDetector {
         val sd = sqrt(f.sumOf { (it - mu) * (it - mu) } / n)
         val prefix = DoubleArray(n + 1)
         for (i in f.indices) prefix[i + 1] = prefix[i] + f[i]
-        val out = DoubleArray(n); var size = 0; var last = -9.0
+        val out = DoubleArray(n); var size = 0; var last = Double.NEGATIVE_INFINITY; var lastPeak = 0.0; var clusterStart = last
         for (i in 1 until n - 1) {
             val a = max(0, i - HALF_WINDOW); val b = min(n, i + HALF_WINDOW)
             val lm = (prefix[b] - prefix[a]) / (b - a)
-            if (f[i] > f[i - 1] && f[i] >= f[i + 1] && f[i] > lm + sensitivity * sd) {
-                val time = i * analysis.hopTime
-                if (time - last >= MIN_GAP) { out[size++] = time; last = time }
+            if (f[i] > f[i - 1] && f[i] >= f[i + 1] && f[i] > lm + sensitivity * mode.thresholdScale * sd) {
+                val curvature = f[i - 1] - 2 * f[i] + f[i + 1]
+                val fraction = (.5 * (f[i - 1] - f[i + 1]) / curvature).coerceIn(-.5, .5)
+                val time = (i + fraction) * analysis.hopTime + analysis.windowOffset
+                if (time - clusterStart >= mode.gap && time - last >= mode.gap) {
+                    out[size++] = time
+                    clusterStart = time
+                } else {
+                    if (time - clusterStart >= mode.gap || f[i] <= lastPeak) continue
+                    // Keep the stronger attack in a cluster without shifting the previous cluster.
+                    out[size - 1] = time
+                }
+                last = time
+                lastPeak = f[i]
             }
         }
         val beats = out.copyOf(size)

@@ -11,6 +11,8 @@ class BeatView(context: Context, private val time: () -> Double, private val pla
     var offset = 0.0; set(value) { field=value; invalidate() }
     var zoom = 1f; set(value) { field=value; renderer.zoom=value; invalidate() }
     var trailLength = 46; set(value) { field=value; renderer.trailLength=value; invalidate() }
+    fun setFilter(filter: SceneFilter) { renderer.setFilter(filter); invalidate() }
+    fun setShot(shot: ShotMode) { renderer.setShot(shot); invalidate() }
     fun setBackground(id: com.pxr.beatball.theme.BackgroundId?) { renderer.setBackground(id); invalidate() }
     fun setTheme(theme: com.pxr.beatball.theme.Theme) { renderer.setTheme(theme); invalidate() }
     fun setTimeline(t: Timeline) { intro=(t.beats.firstOrNull() ?: 0.0)-.9; renderer.setTimeline(t); invalidate() }

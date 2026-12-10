@@ -24,4 +24,24 @@
 <string name="bg_waves">नरम लहरें</string>
 <string name="bg_rangoli">रंगोली</string>
 <string name="bg_bubbles">बुलबुले</string>
+<string name="shot">कैमरा</string>
+<string name="shot_theme">थीम कैमरा</string>
+<string name="shot_studio">स्टूडियो क्लोज़-अप</string>
+<string name="shot_wide">चौड़ा ट्रैक</string>
+<string name="shot_dynamic">डायनैमिक</string>
+<string name="filter">फ़िल्टर</string>
+<string name="filter_original">मूल</string>
+<string name="filter_vivid">चटख</string>
+<string name="filter_warm">गर्म</string>
+<string name="filter_cool">ठंडा</string>
+<string name="filter_mono">श्वेत-श्याम</string>
+<string name="hits">हिट मोड</string>
+<string name="hits_balanced">संतुलित</string>
+<string name="hits_melody">मेलोडी · ज़्यादा हिट</string>
+<string name="hits_accents">एक्सेंट · तेज़ हिट</string>
+<string name="path_switchback">स्विचबैक</string>
+<string name="path_braid">गुँथे मोड़</string>
+<string name="theme_glass_garden">ग्लास गार्डन</string>
+<string name="theme_pinball">पिनबॉल आर्केड</string>
+<string name="theme_orbit">स्पेस ऑर्बिट</string>
 </resources>

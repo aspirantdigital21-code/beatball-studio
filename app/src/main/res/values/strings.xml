@@ -24,4 +24,24 @@
 <string name="bg_waves">Soft waves</string>
 <string name="bg_rangoli">Rangoli</string>
 <string name="bg_bubbles">Bubble field</string>
+<string name="shot">Camera</string>
+<string name="shot_theme">Theme camera</string>
+<string name="shot_studio">Studio close-up</string>
+<string name="shot_wide">Wide track</string>
+<string name="shot_dynamic">Dynamic</string>
+<string name="filter">Filter</string>
+<string name="filter_original">Original</string>
+<string name="filter_vivid">Vivid</string>
+<string name="filter_warm">Warm</string>
+<string name="filter_cool">Cool</string>
+<string name="filter_mono">Monochrome</string>
+<string name="hits">Hit mode</string>
+<string name="hits_balanced">Balanced</string>
+<string name="hits_melody">Melody · dense hits</string>
+<string name="hits_accents">Accents · strong hits</string>
+<string name="path_switchback">Switchback</string>
+<string name="path_braid">Braided curves</string>
+<string name="theme_glass_garden">Glass Garden</string>
+<string name="theme_pinball">Pinball Arcade</string>
+<string name="theme_orbit">Space Orbit</string>
 </resources>

@@ -40,7 +40,7 @@ class Timeline(input: DoubleArray, val pathStyle: PathStyle = PathStyle.CLASSIC,
             val dt = beats[i + 1] - beats[i]; val u = (time - beats[i]) / dt
             val a = pads[i]; val b = pads[i + 1]
             out.x = a.x + (b.x - a.x) * u; out.y = a.y + (b.y - a.y) * u
-            out.z = 4 * (dt * 240).coerceIn(50.0, 210.0) * u * (1 - u)
+            out.z = 4 * (dt * 240).coerceIn(22.0, 210.0) * u * (1 - u)
         }
         return out
     }

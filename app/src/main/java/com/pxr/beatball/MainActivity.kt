@@ -25,6 +25,8 @@ import android.content.res.ColorStateList
 import com.google.android.material.button.MaterialButton
 import kotlin.math.roundToInt
 import com.pxr.beatball.render.BeatView
+import com.pxr.beatball.render.SceneFilter
+import com.pxr.beatball.render.ShotMode
 import kotlinx.coroutines.*
 
 class MainActivity : AppCompatActivity() {
@@ -64,7 +66,18 @@ class MainActivity : AppCompatActivity() {
         beatView.setTheme(ThemeRegistry.find(settings.themeId))
         val controls=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(12),dp(10),dp(12),dp(10)); background=GradientDrawable().apply { setColor(0xe610121a.toInt()); cornerRadius=dp(22).toFloat(); setStroke(dp(1),0x22ffffff) } }
         val params=FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM).apply { setMargins(dp(8),0,dp(8),dp(20)) }
-        val scroll=ScrollView(this).apply{isFillViewport=false;isVerticalScrollBarEnabled=false;addView(controls)}
+        val scroll = ScrollView(this).apply {
+            isFillViewport = false
+            addView(controls)
+        }
+        // Keep a visible stage even when all the editing controls are expanded.
+        controls.addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
+            val cap = (root.height * .48f).toInt()
+            val height = (bottom - top).coerceAtMost(cap)
+            if (height > 0 && scroll.layoutParams.height != height) {
+                scroll.layoutParams = scroll.layoutParams.apply { this.height = height }
+            }
+        }
         root.addView(scroll,params)
         val row=LinearLayout(this); controls.addView(row)
         val tinted=mutableListOf<Button>()
@@ -77,6 +90,34 @@ class MainActivity : AppCompatActivity() {
         fun button(label: Int,action: ()->Unit): Button = MaterialButton(this).apply { cornerRadius=dp(12);tinted.add(this);setText(label); setOnClickListener{action()}; row.addView(this,LinearLayout.LayoutParams(0,-2,1f)) }
         button(R.string.pick_song){picker.launch(arrayOf("audio/*"))}; play=button(R.string.play){if(ready)player.toggle()}; restart=button(R.string.restart){if(ready)player.restart()}
         controls.addView(ThemeChipsAdapter(this,settings.themeId){theme -> settings.themeId=theme.id;beatView.setTheme(theme);accent(theme.accent)})
+        fun <T> option(label: Int, values: List<T>, labels: List<Int>, selected: T, change: (T) -> Unit) {
+            val optionRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+            controls.addView(optionRow)
+            optionRow.addView(TextView(this).apply { setText(label) }, LinearLayout.LayoutParams(dp(105), -2))
+            optionRow.addView(Spinner(this).apply {
+                adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
+                    labels.map { getString(it) })
+                setSelection(values.indexOf(selected))
+                onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+                    override fun onNothingSelected(parent: AdapterView<*>?) = Unit
+                    override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
+                        change(values[position])
+                    }
+                }
+            }, LinearLayout.LayoutParams(0, dp(44), 1f))
+        }
+        beatView.setShot(settings.shot)
+        beatView.setFilter(settings.filter)
+        option(R.string.shot, ShotMode.entries, ShotMode.entries.map { it.label }, settings.shot) {
+            if (settings.shot != it) { settings.shot = it; beatView.setShot(it) }
+        }
+        option(R.string.filter, SceneFilter.entries, SceneFilter.entries.map { it.label }, settings.filter) {
+            if (settings.filter != it) { settings.filter = it; beatView.setFilter(it) }
+        }
+        option(R.string.hits, BeatDetector.HitMode.entries,
+            listOf(R.string.hits_balanced, R.string.hits_melody, R.string.hits_accents), settings.hitMode) {
+            if (settings.hitMode != it) { settings.hitMode = it; repick() }
+        }
         val backgroundIds=BackgroundId.values()
         val backgroundNames=intArrayOf(R.string.bg_auto,R.string.bg_tiles,R.string.bg_marble,R.string.bg_grid,R.string.bg_stars,R.string.bg_waves,R.string.bg_rangoli,R.string.bg_bubbles)
         val backgroundRow=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
@@ -96,7 +137,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         val paths=PathStyle.values()
-        val pathLabels=intArrayOf(R.string.path_classic,R.string.path_auto,R.string.path_zigzag,R.string.path_circle,R.string.path_spiral,R.string.path_wave,R.string.path_free)
+        val pathLabels=intArrayOf(R.string.path_classic,R.string.path_auto,R.string.path_zigzag,R.string.path_circle,R.string.path_spiral,R.string.path_wave,R.string.path_free,R.string.path_switchback,R.string.path_braid)
         val pathRow=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
         controls.addView(pathRow)
         pathRow.addView(TextView(this).apply { setText(R.string.path_style) },LinearLayout.LayoutParams(dp(105),-2))
@@ -125,7 +166,7 @@ class MainActivity : AppCompatActivity() {
     private fun repick() {
         val a=analysis?:return
         player.reset()
-        result=BeatDetector.pick(a,sensitivity)
+        result=BeatDetector.pick(a,sensitivity,settings.hitMode)
         rebuildTimeline()
     }
     private fun rebuildTimeline() {
@@ -133,14 +174,14 @@ class MainActivity : AppCompatActivity() {
         ready=r.beats.size>=2
         val peak=a.flux.maxOrNull()?.coerceAtLeast(1e-9) ?: 1.0
         val strengths=DoubleArray(r.beats.size) { i ->
-            val frame=(r.beats[i]/a.hopTime).roundToInt().coerceIn(0,a.flux.lastIndex)
+            val frame=((r.beats[i] - a.windowOffset)/a.hopTime).roundToInt().coerceIn(0,a.flux.lastIndex)
             (.35+.65*kotlin.math.sqrt(a.flux[frame]/peak)).coerceIn(.35,1.0)
         }
         beatView.setTimeline(Timeline(r.beats,settings.path,settings.seed,strengths))
         info.text=if(ready)getString(R.string.stats,r.beats.size,r.bpm) else getString(R.string.not_enough)
         sync()
     }
-    private fun sync(){ if(!::play.isInitialized)return; play.setText(if(player.playing)R.string.pause else R.string.play); play.isEnabled=ready; restart.isEnabled=ready; if(player.playing)window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); beatView.invalidate() }
+    private fun sync(){ if(!::play.isInitialized)return; play.setText(if(player.playing)R.string.pause else R.string.play); play.isEnabled=ready && player.isReady; restart.isEnabled=play.isEnabled; if(player.playing)window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); beatView.invalidate() }
     private fun dp(n:Int)=(n*resources.displayMetrics.density+.5f).toInt()
     override fun onStop(){super.onStop(); player.pause()}
     override fun onDestroy(){job?.cancel(); player.release(); super.onDestroy()}

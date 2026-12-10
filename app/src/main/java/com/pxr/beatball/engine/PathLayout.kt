@@ -2,7 +2,7 @@ package com.pxr.beatball.engine
 
 import kotlin.math.*
 
-enum class PathStyle { CLASSIC, AUTO, ZIGZAG, CIRCULAR, SPIRAL, WAVE, FREE_FLOW }
+enum class PathStyle { CLASSIC, AUTO, ZIGZAG, CIRCULAR, SPIRAL, WAVE, FREE_FLOW, SWITCHBACK, BRAID }
 
 /** Work in world and projected ground coordinates; camera roll preserves projected distances. */
 internal object PathLayout {
@@ -38,6 +38,8 @@ internal object PathLayout {
             }
             val desired = when(mode) {
                 PathStyle.ZIGZAG -> -PI/2 + if(i%2==0) .47 else -.47
+                PathStyle.SWITCHBACK -> -PI/2 + if ((i / 3) % 2 == 0) .88 else -.88
+                PathStyle.BRAID -> -PI/2 + .82*sin(i*.7+phase)
                 PathStyle.WAVE -> -PI/2 + .56*sin(i*.38+phase)
                 PathStyle.CIRCULAR -> angle + if((i/13)%2==0) .28 else -.28
                 PathStyle.SPIRAL -> angle + .40/(1+i*.017)

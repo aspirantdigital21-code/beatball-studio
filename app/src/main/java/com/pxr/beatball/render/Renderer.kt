@@ -17,6 +17,14 @@ class Renderer {
     fun setBackground(id:BackgroundId?){backgroundOverride=id}
     private var pads=PadRenderer(theme.pad);private var trail=TrailRenderer(theme.trail,theme.ball.radius)
     private var particles=ParticleSystem(theme.particle);private var sphere=BallRenderer(theme.ball)
+    private var shot = ShotMode.THEME
+    private val cameraStyle get() = shot.camera ?: theme.camera
+    private val filterPaint = Paint()
+    fun setFilter(filter: SceneFilter) { filterPaint.colorFilter = filter.colorFilter() }
+    fun setShot(value: ShotMode) {
+        shot = value
+        camera = CameraController(timeline, cameraStyle)
+    }
     private val p=Paint(Paint.ANTI_ALIAS_FLAG)
     private val drawOrder=IntArray(30)
     private val opacity=FloatArray(30)
@@ -25,21 +33,31 @@ class Renderer {
     private var vignette:RadialGradient?=null
     fun resize(w:Int,h:Int){if(h>0&&w>0)vignette=RadialGradient(w/2f,h/2f,h*.78f,intArrayOf(0,0,0xa5000000.toInt()),floatArrayOf(0f,.35f,1f),Shader.TileMode.CLAMP)}
     fun setTheme(value:Theme){
-        theme=value;camera=CameraController(timeline,theme.camera)
+        theme=value;camera=CameraController(timeline,cameraStyle)
         order=BackgroundSequence.order(theme.background)
         backgrounds=Array(order.size){BackgroundRegistry.create(order[it],theme)}
         pads=PadRenderer(theme.pad);trail=TrailRenderer(theme.trail,theme.ball.radius)
         particles=ParticleSystem(theme.particle);sphere=BallRenderer(theme.ball)
     }
-    fun setTimeline(value:Timeline){timeline=value;camera=CameraController(value,theme.camera)}
+    fun setTimeline(value:Timeline){timeline=value;camera=CameraController(value,cameraStyle)}
     fun draw(c:Canvas,w:Int,h:Int,t:Double,started:Boolean){
+        val layer = if (filterPaint.colorFilter != null) {
+            c.saveLayer(0f, 0f, w.toFloat(), h.toFloat(), filterPaint)
+        } else {
+            c.save()
+        }
+        drawScene(c, w, h, t, started)
+        c.restoreToCount(layer)
+    }
+
+    private fun drawScene(c: Canvas, w: Int, h: Int, t: Double, started: Boolean) {
         c.drawColor(theme.sky)
         if(timeline.beats.size<2||w==0||h==0)return
         val bi=timeline.beatIndex(t);val since=if(bi>=0)t-timeline.beats[bi] else 9.0
         val pulse=exp(-since*7)*timeline.impactAt(bi)
         timeline.ballAt(t,ball);camera.at(t,center)
-        val s=(w/340.0*zoom*(1+theme.camera.zoomPunch*pulse)).toFloat()
-        val shake=if(started)sin(t*137)*theme.camera.shake*pulse else 0.0
+        val s=(w/340.0*zoom*shot.scale*(1+cameraStyle.zoomPunch*pulse)).toFloat()
+        val shake=if(started)sin(t*137)*cameraStyle.shake*pulse else 0.0
         val ox=(w/2-center.x*s+shake).toFloat();val oy=(h*.49-center.y*s*.6).toFloat()
         val tile=TilesBackground.SIZE
         val hw=(w/2+h*.10)/s+tile;val hh=(h/2+w*.10)/(s*.6)+tile
