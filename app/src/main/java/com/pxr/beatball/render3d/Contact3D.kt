@@ -13,7 +13,8 @@ internal object Contact3D {
         fun base(recoil:Float)=center(recoil)-lower
     }
     private val bar=Key(1.05f,1f,.95f,.38f*.95f,.38f*.95f)
-    private val cylinder=Key(.27f,.27f,.88f*.95f,.88f*.95f*.5f,.88f*.95f*.5f)
+    // Leave room beneath the cylinder for its mount even at full recoil.
+    private val cylinder=Key(.27f,.27f,.64f,.32f,.32f)
     // Tube mesh uses 26 angular segments. Its highest vertex is at 6/26 of a turn.
     private val tubeTop=.22f*sin(2.0*PI*6/26).toFloat()*1.05f
     private val tube=Key(1.08f,1.05f,1.05f,tubeTop,tubeTop)
