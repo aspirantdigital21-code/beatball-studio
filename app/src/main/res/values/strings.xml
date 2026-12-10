@@ -1,5 +1,5 @@
 <resources>
-<string name="app_name">BeatBall Studio</string><string name="pick_song">Pick song</string><string name="play">Play</string><string name="pause">Pause</string><string name="restart">Restart</string><string name="empty">Pick a local song to begin.</string><string name="decoding">Analyzing song…</string><string name="decode_error">Could not decode this song.</string><string name="not_enough">Not enough beats. Try a rhythmic song.</string><string name="stats">%1$d beats | ~%2$d BPM</string><string name="diwali">Diwali</string><string name="sensitivity">Sensitivity</string><string name="offset">Offset ms</string>
+<string name="app_name">BeatBall Studio</string><string name="pick_song">Pick song</string><string name="play">Play</string><string name="pause">Pause</string><string name="restart">Restart</string><string name="empty">Pick a local song or MIDI to begin.</string><string name="decoding">Analyzing song…</string><string name="decode_error">Could not decode this song.</string><string name="not_enough">Not enough beats. Try a rhythmic song.</string><string name="stats">%1$d beats | ~%2$d BPM</string><string name="diwali">Diwali</string><string name="sensitivity">Sensitivity</string><string name="offset">Offset ms</string>
 <string name="path_classic">Classic upward</string>
 <string name="path_auto">Auto</string>
 <string name="path_zigzag">Zigzag</string>
@@ -7,6 +7,7 @@
 <string name="path_spiral">Spiral</string>
 <string name="path_wave">Wave</string>
 <string name="path_free">Free flow</string>
+<string name="path_fall">Falling zigzag</string>
 <string name="path_style">Path style</string>
 <string name="new_path">New</string>
 <string name="zoom">Zoom</string>
@@ -24,4 +25,13 @@
 <string name="bg_waves">Soft waves</string>
 <string name="bg_rangoli">Rangoli</string>
 <string name="bg_bubbles">Bubble field</string>
+<string name="export_mp4">Export 60fps MP4</string>
+<string name="exporting">Exporting %1$d%%…</string>
+<string name="exported">Saved 60fps MP4 to Movies/BeatBall</string>
+<string name="export_error">Export failed: %1$s</string>
+<string name="overlay_hint">Top title (e.g. 01 Faded)</string>
+<string name="fast_notes">Fast melody</string>
+<string name="band_full">Band: Full</string>
+<string name="band_bass">Band: Bass</string>
+<string name="band_melody">Band: Melody</string>
 </resources>
