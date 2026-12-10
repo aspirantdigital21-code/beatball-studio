@@ -758,7 +758,7 @@ class FilamentStage(
 
         // Elegant 3/4 studio dolly angle: clear 3D wall depth & brackets without any camera wobble
         val eyeX = cx + shake + if (isCeramicFloor) 0.65f else -2.25f
-        val eyeY = cy + if (isCeramicFloor) -4.4f else -0.55f
+        val eyeY = cy + if (isCeramicFloor) -4.4f else 2.50f
         val eyeZ = dist * if (isCeramicFloor) 1.0f else 0.96f
         camera.lookAt(
             eyeX.toDouble(), eyeY.toDouble(), eyeZ.toDouble(),
