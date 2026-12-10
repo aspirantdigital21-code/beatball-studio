@@ -1,0 +1,1086 @@
+package com.pxr.beatball.render3d
+
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.opengl.Matrix
+import android.view.Surface
+import com.google.android.filament.*
+import com.pxr.beatball.engine.*
+import com.pxr.beatball.render.PlannedLook
+import com.pxr.beatball.render.SceneFilter
+import com.pxr.beatball.render.ShotMode
+import com.pxr.beatball.render.TransitionStyle
+import com.pxr.beatball.render.backgrounds.BackgroundSequence
+import com.pxr.beatball.theme.BackgroundId
+import com.pxr.beatball.theme.Theme
+import com.pxr.beatball.theme.ThemeRegistry
+import com.pxr.beatball.theme.styles.BallMaterial
+import com.pxr.beatball.theme.styles.BallShape
+import com.pxr.beatball.theme.styles.PadShape
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.*
+
+/**
+ * Full Google Filament 3D PBR Scene Engine for BeatBall Studio.
+ * Renders real wall-mounted 3D bars/cylinders/hollow pipes/curved keys, chrome rods & wall sockets,
+ * refracting glass marbles & frosted glass pipes, beat-reactive 3D speakers, soft PCF + contact shadows,
+ * SSAO, ACES tone mapping, and HDR bloom — for both live 60fps preview and offline 1080x1920 MP4 export.
+ */
+class FilamentStage(
+    private val context: Context,
+    headlessWidth: Int = 0,
+    headlessHeight: Int = 0
+) {
+    companion object {
+        @Volatile private var filamentInited = false
+        fun ensureInit() {
+            if (!filamentInited) {
+                synchronized(this) {
+                    if (!filamentInited) {
+                        Filament.init()
+                        filamentInited = true
+                    }
+                }
+            }
+        }
+
+        private const val WORLD_SCALE = 0.0125f
+        private const val Z_PAD_FRONT = 0.88f
+        private const val PAD_POOL = 20
+        private const val RAIL_SEG_POOL = 64
+        private const val RAIL_PIN_POOL = 36
+        private const val PROP_POOL = 10
+        private const val TRAIL_POOL = 28
+        private const val PARTICLE_POOL = 42
+    }
+
+    private val engine: Engine
+    private val renderer: Renderer
+    private val scene: Scene
+    private val view: View
+    private val cameraEntity: Int
+    private val camera: Camera
+    private var swapChain: SwapChain? = null
+    private val colorGrading: ColorGrading
+    private val iblBundle: StudioIblBuilder.Bundle
+
+    // Lights
+    private val keyLightEntity: Int
+    private val rimLightEntity: Int
+
+    // Compiled Filament Materials
+    private val matLit: Material
+    private val matGlass: Material
+    private val matGlow: Material
+
+    // Shared 3D Meshes
+    private val meshWall: Mesh3D
+    private val meshSphere: Mesh3D
+    private val meshCrystal: Mesh3D
+    private val meshBox: Mesh3D
+    private val meshBar: Mesh3D
+    private val meshKey: Mesh3D
+    private val meshCyl: Mesh3D
+    private val meshTube: Mesh3D
+    private val meshHex: Mesh3D
+    private val meshToy: Mesh3D
+
+    // Wall entity + material
+    private val wallEntity: Int
+    private val wallMat: MaterialInstance
+
+    // Ball entities (lit + glass + crystal variants so we switch cleanly with 0 allocations)
+    private val ballLitEntity: Int
+    private val ballLitMat: MaterialInstance
+    private val ballGlassEntity: Int
+    private val ballGlassMat: MaterialInstance
+    private val ballCrystalEntity: Int
+    private val ballCrystalMat: MaterialInstance
+    private var activeBallEntity = -1
+
+    // Pooled Pad Entities (front pad + 2 rear mounting rods + 2 wall socket flanges!)
+    private class PadSlot(
+        val padEntity: Int, val padMat: MaterialInstance, var meshKey: PadShape,
+        val rodA: Int, val rodB: Int, val sockA: Int, val sockB: Int,
+        var inScene: Boolean = false
+    )
+    private val padSlots = ArrayList<PadSlot>(PAD_POOL)
+    private val metalRodMat: MaterialInstance
+    private val darkSocketMat: MaterialInstance
+    private val chromeRailMat: MaterialInstance
+    private val pipeGlassMat: MaterialInstance
+
+    // Pooled 3D Rail / Pipe / Ladder segments & wall mounting pins
+    private val railSegEntities = IntArray(RAIL_SEG_POOL)
+    private val railSegMats = Array<MaterialInstance?>(RAIL_SEG_POOL) { null }
+    private val railSegInScene = BooleanArray(RAIL_SEG_POOL)
+    private val railSegIsPipe = BooleanArray(RAIL_SEG_POOL)
+    private val railPinEntities = IntArray(RAIL_PIN_POOL)
+    private val railPinInScene = BooleanArray(RAIL_PIN_POOL)
+
+    // Pooled 3D Background Props (Speakers on floating shelves OR Sculpted Figurines on oak shelves)
+    private class PropSlot(
+        val shelf: Int, val body: Int, val bodyMat: MaterialInstance,
+        val detail1: Int, val detail2: Int, val detailMat: MaterialInstance,
+        var inScene: Boolean = false, var isToy: Boolean = false
+    )
+    private val propSlots = ArrayList<PropSlot>(PROP_POOL)
+    private val shelfMat: MaterialInstance
+
+    // Pooled 3D Trail Orbs & 3D Impact Particles
+    private val trailEntities = IntArray(TRAIL_POOL)
+    private val trailMats = Array<MaterialInstance?>(TRAIL_POOL) { null }
+    private val trailInScene = BooleanArray(TRAIL_POOL)
+    private val particleEntities = IntArray(PARTICLE_POOL)
+    private val particleMats = Array<MaterialInstance?>(PARTICLE_POOL) { null }
+    private val particleInScene = BooleanArray(PARTICLE_POOL)
+
+    // Scene State (mirrors 2D Renderer API 1:1)
+    private var theme: Theme = ThemeRegistry.default
+    private var timeline: Timeline = Timeline(doubleArrayOf())
+    private var cameraCtrl: CameraController = CameraController(timeline, theme.camera)
+    private var backgroundOverride: BackgroundId? = null
+    private var shot: ShotMode = ShotMode.THEME
+    private var filter: SceneFilter = SceneFilter.ORIGINAL
+    private var transition: TransitionStyle = TransitionStyle.CROSSFADE
+    var zoom: Float = 1f
+    var trailLength: Int = 46
+    var smoothPlayback: Boolean = false
+    var totalDuration: Double = 0.0
+
+    private var viewportW = 1
+    private var viewportH = 1
+    private val ballPos = Timeline.Position()
+    private val camPos = Timeline.Position()
+    private val samplePos = Timeline.Position()
+    private val tmpMat = FloatArray(16)
+    private val tmpMat2 = FloatArray(16)
+    private var readBuf: ByteBuffer? = null
+    private var rowTmp: ByteArray? = null
+
+    init {
+        ensureInit()
+        engine = Engine.create()
+        renderer = engine.createRenderer()
+        scene = engine.createScene()
+        view = engine.createView()
+
+        val em = EntityManager.get()
+        cameraEntity = em.create()
+        camera = engine.createCamera(cameraEntity)
+        camera.setExposure(16f, 1f / 125f, 100f)
+
+        view.scene = scene
+        view.camera = camera
+        view.isShadowingEnabled = true
+        view.shadowType = View.ShadowType.PCF
+        view.antiAliasing = View.AntiAliasing.FXAA
+        view.isPostProcessingEnabled = true
+
+        val ao = view.ambientOcclusionOptions
+        ao.enabled = true
+        ao.radius = 0.32f
+        ao.intensity = 1.15f
+        ao.quality = View.QualityLevel.MEDIUM
+        view.ambientOcclusionOptions = ao
+
+        val bloom = view.bloomOptions
+        bloom.enabled = true
+        bloom.strength = 0.16f
+        bloom.threshold = true
+        view.bloomOptions = bloom
+
+        colorGrading = ColorGrading.Builder()
+            .toneMapping(ColorGrading.ToneMapping.ACES)
+            .build(engine)
+        view.colorGrading = colorGrading
+
+        // Procedural Studio Softbox IBL
+        iblBundle = StudioIblBuilder.create(engine)
+        scene.indirectLight = iblBundle.indirectLight
+
+        // Primary Key Light with Soft PCF + Screen-Space Contact Shadows!
+        keyLightEntity = em.create()
+        val shadowOpts = LightManager.ShadowOptions().apply {
+            mapSize = 2048
+            constantBias = 0.0012f
+            normalBias = 0.65f
+            shadowFar = 45f
+            shadowBulbRadius = 0.10f
+            screenSpaceContactShadows = true
+            stepCount = 8
+            maxShadowDistance = 0.45f
+        }
+        LightManager.Builder(LightManager.Type.DIRECTIONAL)
+            .color(1.0f, 0.97f, 0.94f)
+            .intensity(92_000f)
+            .direction(-0.36f, -0.44f, -0.82f)
+            .castShadows(true)
+            .shadowOptions(shadowOpts)
+            .build(engine, keyLightEntity)
+        scene.addEntity(keyLightEntity)
+
+        // Cool Studio Rim/Fill Light to catch beveled edges
+        rimLightEntity = em.create()
+        LightManager.Builder(LightManager.Type.DIRECTIONAL)
+            .color(0.86f, 0.92f, 1.0f)
+            .intensity(26_000f)
+            .direction(0.55f, 0.35f, -0.76f)
+            .castShadows(false)
+            .build(engine, rimLightEntity)
+        scene.addEntity(rimLightEntity)
+
+        // Load compiled Filament PBR materials from assets/materials/
+        matLit = loadMaterial("materials/pbr_lit.filamat")
+        matGlass = loadMaterial("materials/pbr_glass.filamat")
+        matGlow = loadMaterial("materials/pbr_glow.filamat")
+
+        // Build shared 3D procedural meshes
+        meshWall = MeshFactory3D.createWallPlane(engine, 36f)
+        meshSphere = MeshFactory3D.createSphere(engine, 22, 30)
+        meshCrystal = MeshFactory3D.createCrystalGem(engine)
+        meshBox = MeshFactory3D.createUnitBox(engine)
+        meshBar = MeshFactory3D.createBeveledBar(engine)
+        meshKey = MeshFactory3D.createCurvedKey(engine)
+        meshCyl = MeshFactory3D.createCylinderZ(engine, 24)
+        meshTube = MeshFactory3D.createHollowTubeX(engine)
+        meshHex = MeshFactory3D.createHexPrismZ(engine)
+        meshToy = MeshFactory3D.createSculptedFigurine(engine)
+
+        // Shared hardware materials (dark steel wall sockets, brushed chrome rods, frosted glass pipes)
+        metalRodMat = matLit.createInstance().apply {
+            setLit(0xff282b33.toInt(), 0xff282b33.toInt(), 0xff8892a4.toInt(), metallic = 0.88f, roughness = 0.24f, clearCoat = 0.3f)
+        }
+        darkSocketMat = matLit.createInstance().apply {
+            setLit(0xff14161c.toInt(), 0xff14161c.toInt(), 0xff3a404c.toInt(), metallic = 0.78f, roughness = 0.32f, clearCoat = 0.2f)
+        }
+        chromeRailMat = matLit.createInstance().apply {
+            setLit(0xffd2dae6.toInt(), 0xffd2dae6.toInt(), 0xffffffff.toInt(), metallic = 0.95f, roughness = 0.14f, clearCoat = 0.6f)
+        }
+        pipeGlassMat = matGlass.createInstance().apply {
+            setGlass(0xffd8eef8.toInt(), 0xff8ce8ff.toInt(), roughness = 0.16f, transmission = 0.80f, ior = 1.46f, clearCoat = 0.95f, swirlMode = 0f, pulse = 0f)
+        }
+        shelfMat = matLit.createInstance().apply {
+            setLit(0xff9c744c.toInt(), 0xff9c744c.toInt(), 0xffcfa67a.toInt(), metallic = 0.05f, roughness = 0.58f, clearCoat = 0.12f)
+        }
+
+        // Studio Wall / Floor Plane
+        wallMat = matLit.createInstance()
+        wallEntity = createRenderable(meshWall, wallMat, castShadows = false, receiveShadows = true)
+        scene.addEntity(wallEntity)
+
+        // Ball Variants
+        ballLitMat = matLit.createInstance()
+        ballLitEntity = createRenderable(meshSphere, ballLitMat, castShadows = true, receiveShadows = true)
+        ballGlassMat = matGlass.createInstance()
+        ballGlassEntity = createRenderable(meshSphere, ballGlassMat, castShadows = true, receiveShadows = true)
+        ballCrystalMat = matGlass.createInstance()
+        ballCrystalEntity = createRenderable(meshCrystal, ballCrystalMat, castShadows = true, receiveShadows = true)
+
+        // Pre-allocate Pad Pool (each pad has its own 3D mesh + twin wall mounting rods + twin wall sockets!)
+        repeat(PAD_POOL) {
+            val pm = matLit.createInstance()
+            val pe = createRenderable(meshBar, pm, castShadows = true, receiveShadows = true)
+            val rA = createRenderable(meshCyl, metalRodMat, castShadows = true, receiveShadows = true)
+            val rB = createRenderable(meshCyl, metalRodMat, castShadows = true, receiveShadows = true)
+            val sA = createRenderable(meshCyl, darkSocketMat, castShadows = false, receiveShadows = true)
+            val sB = createRenderable(meshCyl, darkSocketMat, castShadows = false, receiveShadows = true)
+            padSlots.add(PadSlot(pe, pm, PadShape.PIANO_BAR, rA, rB, sA, sB))
+        }
+
+        // Pre-allocate Rail / Pipe / Ladder segments & wall pins
+        for (i in 0 until RAIL_SEG_POOL) {
+            val m = matLit.createInstance()
+            railSegMats[i] = m
+            railSegEntities[i] = createRenderable(meshCyl, chromeRailMat, castShadows = true, receiveShadows = true)
+        }
+        for (i in 0 until RAIL_PIN_POOL) {
+            railPinEntities[i] = createRenderable(meshCyl, metalRodMat, castShadows = true, receiveShadows = true)
+        }
+
+        // Pre-allocate 3D Background Props (Speakers + Shelf Figurines)
+        repeat(PROP_POOL) {
+            val sh = createRenderable(meshBox, shelfMat, castShadows = true, receiveShadows = true)
+            val bm = matLit.createInstance()
+            val body = createRenderable(meshBox, bm, castShadows = true, receiveShadows = true)
+            val dm = matLit.createInstance().apply {
+                setLit(0xff141720.toInt(), 0xff141720.toInt(), 0xff464f62.toInt(), metallic = 0.35f, roughness = 0.32f, clearCoat = 0.4f)
+            }
+            val d1 = createRenderable(meshCyl, dm, castShadows = true, receiveShadows = true)
+            val d2 = createRenderable(meshCyl, dm, castShadows = true, receiveShadows = true)
+            propSlots.add(PropSlot(sh, body, bm, d1, d2, dm))
+        }
+
+        // Pre-allocate 3D Trail Orbs & 3D Particles
+        for (i in 0 until TRAIL_POOL) {
+            val m = matGlow.createInstance()
+            trailMats[i] = m
+            trailEntities[i] = createRenderable(meshSphere, m, castShadows = false, receiveShadows = false)
+        }
+        for (i in 0 until PARTICLE_POOL) {
+            val m = matGlow.createInstance()
+            particleMats[i] = m
+            particleEntities[i] = createRenderable(meshSphere, m, castShadows = false, receiveShadows = false)
+        }
+
+        if (headlessWidth > 0 && headlessHeight > 0) {
+            swapChain = engine.createSwapChain(headlessWidth, headlessHeight, SwapChainFlags.CONFIG_READABLE)
+            resize(headlessWidth, headlessHeight)
+        }
+    }
+
+    private fun loadMaterial(assetPath: String): Material {
+        val bytes = context.assets.open(assetPath).use { it.readBytes() }
+        val buf = ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder())
+        buf.put(bytes); buf.flip()
+        return Material.Builder().payload(buf, buf.remaining()).build(engine)
+    }
+
+    private fun createRenderable(mesh: Mesh3D, mi: MaterialInstance, castShadows: Boolean, receiveShadows: Boolean): Int {
+        val e = EntityManager.get().create()
+        engine.transformManager.create(e)
+        RenderableManager.Builder(1)
+            .boundingBox(mesh.bounds)
+            .geometry(0, RenderableManager.PrimitiveType.TRIANGLES, mesh.vb, mesh.ib, 0, mesh.indexCount)
+            .material(0, mi)
+            .castShadows(castShadows)
+            .receiveShadows(receiveShadows)
+            .culling(false)
+            .build(engine, e)
+        return e
+    }
+
+    private fun swapEntityMesh(entity: Int, mesh: Mesh3D, mi: MaterialInstance) {
+        val rm = engine.renderableManager
+        val inst = rm.getInstance(entity)
+        if (inst != 0) {
+            rm.setGeometryAt(inst, 0, RenderableManager.PrimitiveType.TRIANGLES, mesh.vb, mesh.ib, 0, mesh.indexCount)
+            rm.setMaterialInstanceAt(inst, 0, mi)
+        }
+    }
+
+    fun attachSurface(surface: Surface) {
+        swapChain?.let { engine.destroySwapChain(it) }
+        swapChain = engine.createSwapChain(surface)
+    }
+
+    fun detachSurface() {
+        swapChain?.let { engine.destroySwapChain(it) }
+        swapChain = null
+    }
+
+    fun resize(w: Int, h: Int) {
+        if (w <= 0 || h <= 0) return
+        viewportW = w
+        viewportH = h
+        view.viewport = Viewport(0, 0, w, h)
+        camera.setProjection(38.0, w.toDouble() / h.toDouble(), 0.2, 80.0, Camera.Fov.VERTICAL)
+    }
+
+    fun setTheme(value: Theme) {
+        theme = value
+        cameraCtrl = CameraController(timeline, shot.camera ?: theme.camera)
+    }
+
+    fun setTimeline(value: Timeline) {
+        timeline = value
+        cameraCtrl = CameraController(value, shot.camera ?: theme.camera)
+    }
+
+    fun setBackground(id: BackgroundId?) { backgroundOverride = id }
+    fun setShot(value: ShotMode) {
+        shot = value
+        cameraCtrl = CameraController(timeline, shot.camera ?: theme.camera)
+    }
+    fun setFilter(value: SceneFilter) { filter = value }
+    fun setTransition(value: TransitionStyle) { transition = value }
+
+    /** Updates every 3D entity for timestamp t and renders one frame to the active SwapChain. */
+    fun renderFrame(t: Double, started: Boolean, frameTimeNanos: Long = System.nanoTime()): Boolean {
+        val sc = swapChain ?: return false
+        if (viewportW <= 0 || viewportH <= 0) return false
+        updateScene(t, started)
+        if (renderer.beginFrame(sc, frameTimeNanos)) {
+            renderer.render(view)
+            renderer.endFrame()
+            return true
+        }
+        return false
+    }
+
+    /** Renders one deterministic frame into the headless SwapChain and copies upright RGBA pixels into outBitmap. */
+    fun renderToBitmap(t: Double, started: Boolean, outBitmap: Bitmap, frameTimeNanos: Long) {
+        val sc = swapChain ?: error("Headless SwapChain not ready")
+        val w = outBitmap.width
+        val h = outBitmap.height
+        if (w != viewportW || h != viewportH) resize(w, h)
+        updateScene(t, started)
+
+        val byteCount = w * h * 4
+        val buf = readBuf?.takeIf { it.capacity() == byteCount }
+            ?: ByteBuffer.allocateDirect(byteCount).order(ByteOrder.nativeOrder()).also { readBuf = it }
+        buf.clear()
+
+        if (renderer.beginFrame(sc, frameTimeNanos)) {
+            renderer.render(view)
+            val desc = Texture.PixelBufferDescriptor(buf, Texture.Format.RGBA, Texture.Type.UBYTE)
+            renderer.readPixels(0, 0, w, h, desc)
+            renderer.endFrame()
+            engine.flushAndWait()
+
+            // Flip OpenGL bottom-up rows to top-down Android Bitmap
+            val rowBytes = w * 4
+            val tmp = rowTmp?.takeIf { it.size == rowBytes } ?: ByteArray(rowBytes).also { rowTmp = it }
+            val arr = ByteArray(byteCount)
+            buf.position(0)
+            buf.get(arr)
+            for (y in 0 until h / 2) {
+                val topOff = y * rowBytes
+                val botOff = (h - 1 - y) * rowBytes
+                System.arraycopy(arr, topOff, tmp, 0, rowBytes)
+                System.arraycopy(arr, botOff, arr, topOff, rowBytes)
+                System.arraycopy(tmp, 0, arr, botOff, rowBytes)
+            }
+            buf.position(0)
+            buf.put(arr)
+            buf.position(0)
+            outBitmap.copyPixelsFromBuffer(buf)
+        }
+    }
+
+    private fun updateScene(t: Double, started: Boolean) {
+        val score = timeline.score
+        val hasBeats = timeline.beats.size >= 2
+        val bi = if (hasBeats) timeline.beatIndex(t) else -1
+        val section = if (score != null && hasBeats) score.hits[max(0, bi)].section else BackgroundSequence.section(bi)
+        val plannedScene = score?.plan?.scenes?.getOrNull(section)
+
+        val skyColor = if (backgroundOverride == null && plannedScene != null) plannedScene.palette.sky else theme.sky
+        val tileA = if (backgroundOverride == null && plannedScene != null) plannedScene.palette.tileA else theme.tileA
+        val tileB = if (backgroundOverride == null && plannedScene != null) plannedScene.palette.tileB else theme.tileB
+        val accent = plannedScene?.palette?.accent ?: theme.accent
+        val activeBg = backgroundOverride
+            ?: plannedScene?.let { BackgroundId.valueOf(it.floor.name) }
+            ?: theme.background
+
+        val clear = renderer.clearOptions
+        clear.clear = true
+        clear.clearColor = floatArrayOf(srgb(Color.red(skyColor)), srgb(Color.green(skyColor)), srgb(Color.blue(skyColor)), 1f)
+        renderer.clearOptions = clear
+
+        if (!hasBeats) {
+            setBallVisible(-1)
+            hideAllPools()
+            camera.lookAt(0.0, 0.0, 11.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0)
+            return
+        }
+
+        val since = if (bi >= 0) t - timeline.beats[bi] else 9.0
+        val pulse = exp(-since * 7.0) * timeline.impactAt(bi)
+        val compression = timeline.compressionAt(bi, since)
+        timeline.ballAt(t, ballPos)
+        cameraCtrl.at(t, camPos)
+
+        val bx = (ballPos.x * WORLD_SCALE).toFloat()
+        val by = (-ballPos.y * WORLD_SCALE).toFloat()
+        val bz = Z_PAD_FRONT + (ballPos.z * WORLD_SCALE * 0.92f).toFloat()
+        val cx = (camPos.x * WORLD_SCALE).toFloat()
+        val cy = (-camPos.y * WORLD_SCALE).toFloat()
+
+        val camStyle = shot.camera ?: theme.camera
+        val framing = if (shot == ShotMode.THEME) plannedScene?.framing?.scale ?: 1f else shot.scale
+        val dist = (11.6f / (zoom * framing * (1f + (camStyle.zoomPunch * pulse).toFloat()))).coerceIn(5.2f, 22f)
+        val shake = if (started) (sin(t * 137.0) * camStyle.shake * pulse * 0.015).toFloat() else 0f
+
+        // Real 3D angled studio camera so wall-mounted rods, bar depth & diagonal shadows are visibly 3D!
+        val isCeramicFloor = activeBg in listOf(BackgroundId.PURPLE_TILES, BackgroundId.TILES, BackgroundId.MARBLE, BackgroundId.NEON_GRID)
+        val eyeX = cx + shake + if (isCeramicFloor) 0.55f else 1.45f
+        val eyeY = cy - if (isCeramicFloor) 4.4f else 1.55f
+        val eyeZ = dist
+        camera.lookAt(
+            eyeX.toDouble(), eyeY.toDouble(), eyeZ.toDouble(),
+            (cx + shake).toDouble(), cy.toDouble(), 0.55,
+            0.0, 1.0, 0.0
+        )
+
+        // Update Studio Wall / Floor Plane (snapped in grid increments so tile UVs stay rock-steady!)
+        val gridSnap = 4.0f
+        val wallX = floor(cx / gridSnap) * gridSnap
+        val wallY = floor(cy / gridSnap) * gridSnap
+        setTransform(wallEntity, wallX, wallY, 0f, 0f, 0f, 0f, 1f, 1f, 1f)
+        val wallMode = when (activeBg) {
+            BackgroundId.PURPLE_TILES, BackgroundId.TILES -> 1f
+            BackgroundId.CONCRETE_GRID -> 2f
+            BackgroundId.STUDIO_WALL, BackgroundId.SPEAKER_WALL, BackgroundId.TOY_WALL -> 3f
+            BackgroundId.NEON_GRID -> 4f
+            BackgroundId.MARBLE -> 5f
+            else -> 6f
+        }
+        val wallRough = when (activeBg) {
+            BackgroundId.PURPLE_TILES, BackgroundId.TILES -> 0.34f
+            BackgroundId.MARBLE -> 0.22f
+            BackgroundId.STUDIO_WALL, BackgroundId.SPEAKER_WALL, BackgroundId.TOY_WALL -> 0.78f
+            BackgroundId.CONCRETE_GRID -> 0.84f
+            else -> 0.65f
+        }
+        val wallClearCoat = if (activeBg in listOf(BackgroundId.PURPLE_TILES, BackgroundId.MARBLE)) 0.35f else 0.0f
+        val groutColor = if (activeBg == BackgroundId.PURPLE_TILES) 0xffeef0f8.toInt() else accent
+        wallMat.setLit(
+            tileA, tileB, groutColor,
+            metallic = 0.02f, roughness = wallRough, clearCoat = wallClearCoat, reflectance = 0.38f,
+            patternMode = wallMode, patternScale = 18f, pulse = pulse.toFloat()
+        )
+
+        // Update 3D Marble
+        val ballRadius = (theme.ball.radius * WORLD_SCALE * 1.18f * (1f + theme.ball.sizePulse * pulse.toFloat())).coerceIn(0.18f, 0.32f)
+        val ballMatType = plannedScene?.marble?.let { m ->
+            when (m) {
+                MarbleLook.POKE -> BallMaterial.POKE
+                MarbleLook.SWIRL -> BallMaterial.SWIRL
+                MarbleLook.RUBY -> BallMaterial.RUBY
+                MarbleLook.GLASS -> BallMaterial.GLASS
+                MarbleLook.EMBER_GLASS -> BallMaterial.EMBER_GLASS
+                MarbleLook.RAINBOW -> BallMaterial.RAINBOW_MARBLE
+                else -> BallMaterial.GLOSSY
+            }
+        } ?: theme.ball.material
+
+        val useGlass = ballMatType in listOf(BallMaterial.GLASS, BallMaterial.RUBY, BallMaterial.EMBER_GLASS, BallMaterial.RAINBOW_MARBLE, BallMaterial.CRYSTAL)
+        val useCrystalMesh = (ballMatType == BallMaterial.RUBY || theme.ball.shape == BallShape.DIAMOND)
+        val chosenBall = when {
+            useCrystalMesh -> ballCrystalEntity
+            useGlass -> ballGlassEntity
+            else -> ballLitEntity
+        }
+        setBallVisible(chosenBall)
+
+        val squashZ = (1f - 0.20f * compression.toFloat())
+        val squashXY = (1f + 0.10f * compression.toFloat())
+        val spinDeg = ((bx + by) * 145f) % 360f
+        setTransform(
+            chosenBall,
+            bx, by, bz + ballRadius * squashZ,
+            spinDeg * 0.7f, spinDeg, 0f,
+            ballRadius * squashXY, ballRadius * squashXY, ballRadius * squashZ
+        )
+
+        if (chosenBall == ballGlassEntity || chosenBall == ballCrystalEntity) {
+            val gm = if (chosenBall == ballCrystalEntity) ballCrystalMat else ballGlassMat
+            val swirlMode = when (ballMatType) {
+                BallMaterial.GLASS -> 1f
+                BallMaterial.RAINBOW_MARBLE -> 2f
+                BallMaterial.RUBY, BallMaterial.EMBER_GLASS -> 3f
+                else -> 0f
+            }
+            val glassCol = when (ballMatType) {
+                BallMaterial.RUBY -> 0xffff3878.toInt()
+                BallMaterial.EMBER_GLASS -> 0xffff541c.toInt()
+                BallMaterial.RAINBOW_MARBLE -> 0xfff4faff.toInt()
+                else -> 0xffeef6ff.toInt()
+            }
+            val trans = when (ballMatType) {
+                BallMaterial.RUBY -> 0.68f
+                BallMaterial.EMBER_GLASS -> 0.58f
+                else -> 0.90f
+            }
+            gm.setGlass(
+                glassCol, accent,
+                roughness = if (useCrystalMesh) 0.06f else 0.03f,
+                transmission = trans, ior = 1.52f, clearCoat = 1.0f,
+                swirlMode = swirlMode, pulse = pulse.toFloat()
+            )
+        } else {
+            val bMode = when (ballMatType) {
+                BallMaterial.POKE -> 7f
+                BallMaterial.SWIRL -> 8f
+                BallMaterial.FLAME, BallMaterial.LAVA, BallMaterial.MOLTEN -> 9f
+                else -> 0f
+            }
+            val bCol = theme.ball.colors.firstOrNull() ?: 0xffdde6f2.toInt()
+            val bCol2 = theme.ball.colors.getOrElse(1) { accent }
+            val isMetalBall = ballMatType == BallMaterial.GLOSSY || ballMatType == BallMaterial.PEARL
+            ballLitMat.setLit(
+                bCol, bCol2, theme.ball.glow,
+                metallic = if (isMetalBall) 0.85f else 0.12f,
+                roughness = if (isMetalBall) 0.16f else 0.18f,
+                clearCoat = 0.90f, reflectance = 0.7f,
+                patternMode = bMode, pulse = pulse.toFloat()
+            )
+        }
+
+        // Update Visible 3D Pads + Wall-Mounted Rods + Wall Sockets
+        val first = max(0, max(bi, 0) - 4)
+        val last = min(timeline.beats.lastIndex, max(bi, 0) + 12)
+        var slotIdx = 0
+        for (i in first..last) {
+            if (slotIdx >= PAD_POOL) break
+            val pad = timeline.pads[i]
+            val px = (pad.x * WORLD_SCALE).toFloat()
+            val py = (-pad.y * WORLD_SCALE).toFloat()
+            if (abs(px - cx) > 7.5f || abs(py - cy) > 10.5f) continue
+
+            val slot = padSlots[slotIdx++]
+            val age = t - timeline.beats[i]
+            val strength = timeline.impactAt(i)
+            val sp = if (age >= 0.0 && age < 0.45) exp(-age * 9.0) * cos(age * 28.0) * strength else 0.0
+            val flash = if (age >= 0.0) (exp(-age * 7.5) * strength).toFloat() else 0f
+
+            val inst = score?.hits?.getOrNull(i)?.instrument
+            val shape = when (inst) {
+                Instrument.WOOD -> PadShape.PIANO_BAR
+                Instrument.STEEL -> PadShape.PIANO_BAR
+                Instrument.GLASS -> PadShape.DRUM_DISC
+                Instrument.TUBE -> PadShape.NEON_CYLINDER
+                null -> theme.pad.shape
+            }
+            ensurePadMesh(slot, shape)
+
+            val rotDeg = (-pad.rotation * 180.0 / PI).toFloat()
+            val palette = theme.pad.colors
+            val padCol = palette[Math.floorMod(pad.colorIndex, palette.size)]
+            val recoilZ = -(sp * 0.10).toFloat()
+
+            // Position & scale the 3D pad protruding cleanly out from the wall!
+            when (shape) {
+                PadShape.PIANO_BAR -> {
+                    setTransform(slot.padEntity, px, py, Z_PAD_FRONT + recoilZ, 0f, 0f, rotDeg, 1.05f, 1.0f, 0.95f)
+                    slot.padMat.setLit(
+                        padCol, padCol, theme.pad.edge,
+                        metallic = 0.68f, roughness = 0.24f, clearCoat = 0.55f, reflectance = 0.65f,
+                        flash = flash, pulse = pulse.toFloat()
+                    )
+                    placeMountingPair(slot, px, py, rotDeg, spread = 0.34f, rodLen = Z_PAD_FRONT - 0.14f, twin = true)
+                }
+                PadShape.NEON_CYLINDER -> {
+                    setTransform(slot.padEntity, px, py, Z_PAD_FRONT * 0.62f + recoilZ, 0f, 0f, rotDeg, 0.27f, 0.27f, Z_PAD_FRONT * 0.78f)
+                    val idleDark = 0xff161a24.toInt()
+                    slot.padMat.setLit(
+                        idleDark, padCol, padCol,
+                        metallic = 0.20f, roughness = 0.36f, clearCoat = 0.65f,
+                        emissiveColor = padCol, emissiveStrength = 0.22f + flash * 3.8f,
+                        flash = flash * 0.65f, pulse = pulse.toFloat()
+                    )
+                    placeMountingPair(slot, px, py, rotDeg, spread = 0f, rodLen = Z_PAD_FRONT * 0.35f, twin = false)
+                }
+                PadShape.BOOMWHACKER, PadShape.TUBE -> {
+                    setTransform(slot.padEntity, px, py, Z_PAD_FRONT + recoilZ, 0f, 0f, rotDeg, 1.08f, 1.05f, 1.05f)
+                    slot.padMat.setLit(
+                        padCol, padCol, 0xffffffff.toInt(),
+                        metallic = 0.08f, roughness = 0.22f, clearCoat = 0.75f,
+                        flash = flash * 0.85f, pulse = pulse.toFloat()
+                    )
+                    placeMountingPair(slot, px, py, rotDeg, spread = 0f, rodLen = Z_PAD_FRONT - 0.16f, twin = false)
+                }
+                PadShape.DRUM_DISC, PadShape.PLATE -> {
+                    setTransform(slot.padEntity, px, py, Z_PAD_FRONT + recoilZ, 0f, 0f, rotDeg, 0.36f, 0.36f, 0.24f)
+                    slot.padMat.setLit(
+                        padCol, padCol, theme.pad.edge,
+                        metallic = 0.58f, roughness = 0.26f, clearCoat = 0.6f,
+                        emissiveColor = padCol, emissiveStrength = flash * 2.4f,
+                        flash = flash, pulse = pulse.toFloat()
+                    )
+                    placeMountingPair(slot, px, py, rotDeg, spread = 0f, rodLen = Z_PAD_FRONT - 0.10f, twin = false)
+                }
+                PadShape.MECHANICAL -> {
+                    setTransform(slot.padEntity, px, py, Z_PAD_FRONT * 0.70f + recoilZ, (sp * 10.0).toFloat(), 0f, rotDeg, 1.05f, 1.05f, 1.05f)
+                    slot.padMat.setLit(
+                        padCol, padCol, 0xffffffff.toInt(),
+                        metallic = 0.18f, roughness = 0.26f, clearCoat = 0.78f,
+                        flash = flash * 1.15f, pulse = pulse.toFloat()
+                    )
+                    placeMountingPair(slot, px, py, rotDeg, spread = 0.28f, rodLen = Z_PAD_FRONT * 0.58f, twin = true)
+                }
+                else -> {
+                    setTransform(slot.padEntity, px, py, Z_PAD_FRONT + recoilZ, 0f, 0f, rotDeg, 0.42f, 0.42f, 0.26f)
+                    slot.padMat.setLit(
+                        padCol, padCol, theme.pad.edge,
+                        metallic = 0.40f, roughness = 0.30f, clearCoat = 0.45f,
+                        flash = flash, pulse = pulse.toFloat()
+                    )
+                    placeMountingPair(slot, px, py, rotDeg, spread = 0f, rodLen = Z_PAD_FRONT - 0.12f, twin = false)
+                }
+            }
+            setSlotInScene(slot, true)
+        }
+        while (slotIdx < PAD_POOL) {
+            setSlotInScene(padSlots[slotIdx++], false)
+        }
+
+        // Update 3D Chrome Wire Rails, Frosted Translucent Glass Pipes & Stepped Ladders
+        updateRails3D(first, last, bi, accent)
+
+        // Update 3D Background Props (Beat-Reactive Speakers or Sculpted Figurines on Floating Shelves)
+        updateProps3D(cx, cy, activeBg, pulse)
+
+        // Update 3D Glowing Trail & 3D Impact Particles
+        updateTrailAndParticles3D(t, bi, started, accent)
+    }
+
+    private fun ensurePadMesh(slot: PadSlot, shape: PadShape) {
+        if (slot.meshKey == shape) return
+        slot.meshKey = shape
+        val mesh = when (shape) {
+            PadShape.PIANO_BAR, PadShape.ROUNDED, PadShape.PILL -> meshBar
+            PadShape.NEON_CYLINDER, PadShape.DRUM_DISC, PadShape.PLATE -> meshCyl
+            PadShape.BOOMWHACKER, PadShape.TUBE -> meshTube
+            PadShape.MECHANICAL -> meshKey
+            PadShape.HEXAGON, PadShape.ROCK -> meshHex
+            PadShape.PETAL -> meshKey
+        }
+        swapEntityMesh(slot.padEntity, mesh, slot.padMat)
+    }
+
+    private fun placeMountingPair(slot: PadSlot, px: Float, py: Float, rotDeg: Float, spread: Float, rodLen: Float, twin: Boolean) {
+        val rad = Math.toRadians(rotDeg.toDouble())
+        val dx = (cos(rad) * spread).toFloat()
+        val dy = (sin(rad) * spread).toFloat()
+        val len = rodLen.coerceAtLeast(0.15f)
+        setTransform(slot.rodA, px - dx, py - dy, len * 0.5f, 0f, 0f, 0f, 0.042f, 0.042f, len)
+        setTransform(slot.sockA, px - dx, py - dy, 0.03f, 0f, 0f, 0f, 0.105f, 0.105f, 0.06f)
+        if (twin) {
+            setTransform(slot.rodB, px + dx, py + dy, len * 0.5f, 0f, 0f, 0f, 0.042f, 0.042f, len)
+            setTransform(slot.sockB, px + dx, py + dy, 0.03f, 0f, 0f, 0f, 0.105f, 0.105f, 0.06f)
+        } else {
+            setTransform(slot.rodB, px, py, -10f, 0f, 0f, 0f, 0.001f, 0.001f, 0.001f)
+            setTransform(slot.sockB, px, py, -10f, 0f, 0f, 0f, 0.001f, 0.001f, 0.001f)
+        }
+    }
+
+    private fun updateRails3D(first: Int, last: Int, bi: Int, accent: Int) {
+        var segIdx = 0
+        var pinIdx = 0
+        for (i in first until last) {
+            val motion = timeline.motionAfter(i)
+            if (motion == Motion.BOUNCE) continue
+            val a = timeline.pads[i]
+            val b = timeline.pads[i + 1]
+            val ax = (a.x * WORLD_SCALE).toFloat(); val ay = (-a.y * WORLD_SCALE).toFloat()
+            val bx = (b.x * WORLD_SCALE).toFloat(); val by = (-b.y * WORLD_SCALE).toFloat()
+            val dx = bx - ax; val dy = by - ay
+            val dist = hypot(dx, dy).coerceAtLeast(0.01f)
+            val nx = -dy / dist; val ny = dx / dist
+            val bend = if (motion == Motion.LADDER) 0f else (timeline.railBend(i) * WORLD_SCALE).toFloat()
+
+            val steps = 6
+            for (s in 0 until steps) {
+                val u0 = s.toFloat() / steps; val u1 = (s + 1f) / steps
+                val x0 = ax + dx * u0 + nx * 4f * bend * u0 * (1f - u0)
+                val y0 = ay + dy * u0 + ny * 4f * bend * u0 * (1f - u0)
+                val x1 = ax + dx * u1 + nx * 4f * bend * u1 * (1f - u1)
+                val y1 = ay + dy * u1 + ny * 4f * bend * u1 * (1f - u1)
+
+                if (motion == Motion.CHUTE) {
+                    if (segIdx < RAIL_SEG_POOL) {
+                        placeTubeSegment(segIdx++, x0, y0, Z_PAD_FRONT + 0.14f, x1, y1, Z_PAD_FRONT + 0.14f, 0.28f, isPipe = true)
+                    }
+                } else {
+                    val railOffset = if (motion == Motion.LADDER) 0.24f else 0.12f
+                    val radius = if (motion == Motion.LADDER) 0.036f else 0.026f
+                    if (segIdx + 1 < RAIL_SEG_POOL) {
+                        placeTubeSegment(segIdx++, x0 + nx * railOffset, y0 + ny * railOffset, Z_PAD_FRONT, x1 + nx * railOffset, y1 + ny * railOffset, Z_PAD_FRONT, radius, isPipe = false)
+                        placeTubeSegment(segIdx++, x0 - nx * railOffset, y0 - ny * railOffset, Z_PAD_FRONT, x1 - nx * railOffset, y1 - ny * railOffset, Z_PAD_FRONT, radius, isPipe = false)
+                    }
+                }
+                // Wall mounting pins extending cleanly back into the wall at Z=0!
+                if (s % 2 == 1 && pinIdx < RAIL_PIN_POOL) {
+                    val pe = railPinEntities[pinIdx]
+                    setTransform(pe, x0, y0, Z_PAD_FRONT * 0.5f, 0f, 0f, 0f, 0.024f, 0.024f, Z_PAD_FRONT)
+                    if (!railPinInScene[pinIdx]) { scene.addEntity(pe); railPinInScene[pinIdx] = true }
+                    pinIdx++
+                }
+            }
+            // Stepped ladder rungs!
+            if (motion == Motion.LADDER) {
+                for (r in 1..5) {
+                    if (segIdx >= RAIL_SEG_POOL) break
+                    val u = r / 6f
+                    val rx = ax + dx * u; val ry = ay + dy * u
+                    placeTubeSegment(segIdx++, rx - nx * 0.25f, ry - ny * 0.25f, Z_PAD_FRONT, rx + nx * 0.25f, ry + ny * 0.25f, Z_PAD_FRONT, 0.045f, isPipe = false)
+                }
+            }
+        }
+        while (segIdx < RAIL_SEG_POOL) {
+            if (railSegInScene[segIdx]) { scene.removeEntity(railSegEntities[segIdx]); railSegInScene[segIdx] = false }
+            segIdx++
+        }
+        while (pinIdx < RAIL_PIN_POOL) {
+            if (railPinInScene[pinIdx]) { scene.removeEntity(railPinEntities[pinIdx]); railPinInScene[pinIdx] = false }
+            pinIdx++
+        }
+    }
+
+    private fun placeTubeSegment(idx: Int, x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float, radius: Float, isPipe: Boolean) {
+        val e = railSegEntities[idx]
+        if (railSegIsPipe[idx] != isPipe) {
+            railSegIsPipe[idx] = isPipe
+            val rm = engine.renderableManager
+            val inst = rm.getInstance(e)
+            if (inst != 0) rm.setMaterialInstanceAt(inst, 0, if (isPipe) pipeGlassMat else chromeRailMat)
+        }
+        val mx = (x0 + x1) * 0.5f; val my = (y0 + y1) * 0.5f; val mz = (z0 + z1) * 0.5f
+        val dx = x1 - x0; val dy = y1 - y0; val dz = z1 - z0
+        val len = sqrt(dx * dx + dy * dy + dz * dz).coerceAtLeast(0.01f)
+        val angZ = Math.toDegrees(atan2(dy.toDouble(), dx.toDouble())).toFloat()
+        // Cylinder is along Z; rotate 90° around Y to align with X, then rotate around Z by angZ
+        Matrix.setIdentityM(tmpMat, 0)
+        Matrix.translateM(tmpMat, 0, mx, my, mz)
+        Matrix.rotateM(tmpMat, 0, angZ, 0f, 0f, 1f)
+        Matrix.rotateM(tmpMat, 0, 90f, 0f, 1f, 0f)
+        Matrix.scaleM(tmpMat, 0, radius, radius, len * 1.04f)
+        val tm = engine.transformManager
+        tm.setTransform(tm.getInstance(e), tmpMat)
+        if (!railSegInScene[idx]) { scene.addEntity(e); railSegInScene[idx] = true }
+    }
+
+    private fun updateProps3D(cx: Float, cy: Float, bg: BackgroundId, pulse: Double) {
+        val showSpeakers = (bg == BackgroundId.SPEAKER_WALL)
+        val showToys = (bg == BackgroundId.TOY_WALL)
+        if (!showSpeakers && !showToys) {
+            for (slot in propSlots) setPropInScene(slot, false)
+            return
+        }
+        val cell = 3.2f
+        val ci0 = floor((cx - 5.5f) / cell).toInt(); val ci1 = ceil((cx + 5.5f) / cell).toInt()
+        val cj0 = floor((cy - 7.5f) / cell).toInt(); val cj1 = ceil((cy + 7.5f) / cell).toInt()
+        val palette = if (showSpeakers) intArrayOf(0xff2d5ce0.toInt(), 0xffde3896.toInt(), 0xffd9c834.toInt(), 0xff24b89c.toInt())
+        else intArrayOf(0xff28b842.toInt(), 0xff36b6eb.toInt(), 0xffe456c4.toInt(), 0xffe88524.toInt())
+
+        var idx = 0
+        val thump = (1.0 + 0.08 * pulse).toFloat()
+        val coneOut = (0.04 * pulse).toFloat()
+
+        for (i in ci0..ci1) for (j in cj0..cj1) {
+            if (idx >= PROP_POOL) break
+            if (Math.floorMod(i * 73 + j * 41, 6) != 0) continue
+            val px = i * cell + cell * 0.5f
+            val py = j * cell + cell * 0.5f
+            val slot = propSlots[idx++]
+            val col = palette[Math.floorMod(i * 3 + j * 5, palette.size)]
+
+            if (slot.isToy != showToys) {
+                slot.isToy = showToys
+                swapEntityMesh(slot.body, if (showToys) meshToy else meshBox, slot.bodyMat)
+            }
+            // Floating 3D wall shelf protruding from Z=0..0.75
+            setTransform(slot.shelf, px, py - 0.55f, 0.36f, 0f, 0f, 0f, 1.15f, 0.12f, 0.72f)
+
+            if (showSpeakers) {
+                // 3D beveled speaker box + tweeter + pulsing 3D woofer cone
+                setTransform(slot.body, px, py + 0.05f, 0.38f, 0f, 0f, 0f, 0.76f * thump, 1.08f * thump, 0.64f * thump)
+                slot.bodyMat.setLit(col, col, 0xffffffff.toInt(), metallic = 0.10f, roughness = 0.42f, clearCoat = 0.25f)
+                setTransform(slot.detail1, px, py + 0.34f, 0.70f + coneOut * 0.4f, 0f, 0f, 0f, 0.13f, 0.13f, 0.08f)
+                setTransform(slot.detail2, px, py - 0.12f, 0.70f + coneOut, 0f, 0f, 0f, 0.26f * thump, 0.26f * thump, 0.10f)
+            } else {
+                // 3D sculpted studio figurine bobbing gently on oak shelf
+                setTransform(slot.body, px, py - 0.48f, 0.38f, 0f, (sin(i * 1.7 + j) * 18.0).toFloat(), 0f, 0.85f / thump, 0.85f * thump, 0.85f / thump)
+                slot.bodyMat.setLit(col, col, 0xffffffff.toInt(), metallic = 0.04f, roughness = 0.26f, clearCoat = 0.72f)
+                // Two subtle glossy 3D eyes on front of head
+                setTransform(slot.detail1, px - 0.10f, py + 0.42f, 0.66f, 0f, 0f, 0f, 0.055f, 0.055f, 0.055f)
+                setTransform(slot.detail2, px + 0.10f, py + 0.42f, 0.66f, 0f, 0f, 0f, 0.055f, 0.055f, 0.055f)
+            }
+            setPropInScene(slot, true)
+        }
+        while (idx < PROP_POOL) {
+            setPropInScene(propSlots[idx++], false)
+        }
+    }
+
+    private fun updateTrailAndParticles3D(t: Double, bi: Int, started: Boolean, accent: Int) {
+        val showTrail = started && trailLength > 4 && theme.trail.additive
+        val count = if (showTrail) min(TRAIL_POOL, trailLength / 2) else 0
+        for (k in 0 until TRAIL_POOL) {
+            if (k < count) {
+                timeline.ballAt((t - (k + 1) * 0.015).coerceAtLeast(0.0), samplePos)
+                val f = 1f - k.toFloat() / count
+                val sx = (samplePos.x * WORLD_SCALE).toFloat()
+                val sy = (-samplePos.y * WORLD_SCALE).toFloat()
+                val sz = Z_PAD_FRONT + (samplePos.z * WORLD_SCALE * 0.92f).toFloat() + 0.20f
+                val r = (0.16f * f * f).coerceAtLeast(0.02f)
+                val col = theme.trail.colors.getOrElse((k * theme.trail.colors.size) / count) { accent }
+                setTransform(trailEntities[k], sx, sy, sz, 0f, 0f, 0f, r, r, r)
+                trailMats[k]?.setParameter(
+                    "baseColor",
+                    srgb(Color.red(col)) * f * 0.9f,
+                    srgb(Color.green(col)) * f * 0.9f,
+                    srgb(Color.blue(col)) * f * 0.9f,
+                    f * 0.65f
+                )
+                if (!trailInScene[k]) { scene.addEntity(trailEntities[k]); trailInScene[k] = true }
+            } else if (trailInScene[k]) {
+                scene.removeEntity(trailEntities[k]); trailInScene[k] = false
+            }
+        }
+
+        // 3D Hit Burst Particles
+        var pIdx = 0
+        if (started && bi >= 0) {
+            val age = t - timeline.beats[bi]
+            val life = theme.particle.lifetime
+            if (age in 0.0..life) {
+                val pad = timeline.pads[bi]
+                val px = (pad.x * WORLD_SCALE).toFloat()
+                val py = (-pad.y * WORLD_SCALE).toFloat()
+                val burst = min(PARTICLE_POOL, theme.particle.count * 2)
+                val fade = (1.0 - age / life).toFloat().coerceIn(0f, 1f)
+                for (k in 0 until burst) {
+                    val seed = 12345 + bi * 197 + k * 17
+                    val ang = hash01(seed) * 2.0 * PI
+                    val spd = (0.9 + hash01(seed + 1) * 1.9).toFloat()
+                    val vz = (1.2 + hash01(seed + 2) * 2.0).toFloat()
+                    val x = px + (cos(ang) * spd * age).toFloat()
+                    val y = py + (sin(ang) * spd * age).toFloat()
+                    val z = Z_PAD_FRONT + max(0.05f, (vz * age - 2.6 * age * age).toFloat())
+                    val r = (0.048f * fade).coerceAtLeast(0.008f)
+                    val col = theme.particle.colors[k % theme.particle.colors.size]
+                    setTransform(particleEntities[pIdx], x, y, z, 0f, 0f, 0f, r, r, r)
+                    particleMats[pIdx]?.setParameter(
+                        "baseColor",
+                        srgb(Color.red(col)) * fade * 1.4f,
+                        srgb(Color.green(col)) * fade * 1.4f,
+                        srgb(Color.blue(col)) * fade * 1.4f,
+                        fade
+                    )
+                    if (!particleInScene[pIdx]) { scene.addEntity(particleEntities[pIdx]); particleInScene[pIdx] = true }
+                    pIdx++
+                }
+            }
+        }
+        while (pIdx < PARTICLE_POOL) {
+            if (particleInScene[pIdx]) { scene.removeEntity(particleEntities[pIdx]); particleInScene[pIdx] = false }
+            pIdx++
+        }
+    }
+
+    private fun hash01(seed: Int): Double {
+        var x = seed * 1664525 + 1013904223
+        x = x xor (x ushr 16); x *= 0x45d9f3b; x = x xor (x ushr 16)
+        return (x.toLong() and 0xffffffffL) / 4294967296.0
+    }
+
+    private fun setBallVisible(entity: Int) {
+        if (activeBallEntity == entity) return
+        if (activeBallEntity != -1) scene.removeEntity(activeBallEntity)
+        if (entity != -1) scene.addEntity(entity)
+        activeBallEntity = entity
+    }
+
+    private fun setSlotInScene(slot: PadSlot, visible: Boolean) {
+        if (slot.inScene == visible) return
+        slot.inScene = visible
+        if (visible) {
+            scene.addEntity(slot.padEntity)
+            scene.addEntity(slot.rodA); scene.addEntity(slot.rodB)
+            scene.addEntity(slot.sockA); scene.addEntity(slot.sockB)
+        } else {
+            scene.removeEntity(slot.padEntity)
+            scene.removeEntity(slot.rodA); scene.removeEntity(slot.rodB)
+            scene.removeEntity(slot.sockA); scene.removeEntity(slot.sockB)
+        }
+    }
+
+    private fun setPropInScene(slot: PropSlot, visible: Boolean) {
+        if (slot.inScene == visible) return
+        slot.inScene = visible
+        if (visible) {
+            scene.addEntity(slot.shelf); scene.addEntity(slot.body)
+            scene.addEntity(slot.detail1); scene.addEntity(slot.detail2)
+        } else {
+            scene.removeEntity(slot.shelf); scene.removeEntity(slot.body)
+            scene.removeEntity(slot.detail1); scene.removeEntity(slot.detail2)
+        }
+    }
+
+    private fun hideAllPools() {
+        for (slot in padSlots) setSlotInScene(slot, false)
+        for (slot in propSlots) setPropInScene(slot, false)
+        for (i in 0 until RAIL_SEG_POOL) if (railSegInScene[i]) { scene.removeEntity(railSegEntities[i]); railSegInScene[i] = false }
+        for (i in 0 until RAIL_PIN_POOL) if (railPinInScene[i]) { scene.removeEntity(railPinEntities[i]); railPinInScene[i] = false }
+        for (i in 0 until TRAIL_POOL) if (trailInScene[i]) { scene.removeEntity(trailEntities[i]); trailInScene[i] = false }
+        for (i in 0 until PARTICLE_POOL) if (particleInScene[i]) { scene.removeEntity(particleEntities[i]); particleInScene[i] = false }
+    }
+
+    private fun setTransform(entity: Int, tx: Float, ty: Float, tz: Float, rx: Float, ry: Float, rz: Float, sx: Float, sy: Float, sz: Float) {
+        Matrix.setIdentityM(tmpMat, 0)
+        Matrix.translateM(tmpMat, 0, tx, ty, tz)
+        if (rz != 0f) Matrix.rotateM(tmpMat, 0, rz, 0f, 0f, 1f)
+        if (ry != 0f) Matrix.rotateM(tmpMat, 0, ry, 0f, 1f, 0f)
+        if (rx != 0f) Matrix.rotateM(tmpMat, 0, rx, 1f, 0f, 0f)
+        Matrix.scaleM(tmpMat, 0, sx, sy, sz)
+        val tm = engine.transformManager
+        tm.setTransform(tm.getInstance(entity), tmpMat)
+    }
+
+    private fun MaterialInstance.setLit(
+        base: Int, b: Int, acc: Int,
+        metallic: Float = 0.1f, roughness: Float = 0.45f, clearCoat: Float = 0.2f, reflectance: Float = 0.5f,
+        emissiveColor: Int = 0, emissiveStrength: Float = 0f,
+        patternMode: Float = 0f, patternScale: Float = 1f, flash: Float = 0f, pulse: Float = 0f
+    ) {
+        setParameter("baseColor", srgb(Color.red(base)), srgb(Color.green(base)), srgb(Color.blue(base)), 1f)
+        setParameter("colorB", srgb(Color.red(b)), srgb(Color.green(b)), srgb(Color.blue(b)), 1f)
+        setParameter("accentColor", srgb(Color.red(acc)), srgb(Color.green(acc)), srgb(Color.blue(acc)), 1f)
+        setParameter("emissive", srgb(Color.red(emissiveColor)), srgb(Color.green(emissiveColor)), srgb(Color.blue(emissiveColor)), emissiveStrength)
+        setParameter("pbrParams", metallic, roughness, clearCoat, reflectance)
+        setParameter("patternParams", patternMode, patternScale, flash, pulse)
+    }
+
+    private fun MaterialInstance.setGlass(
+        base: Int, acc: Int, roughness: Float, transmission: Float, ior: Float, clearCoat: Float,
+        swirlMode: Float, pulse: Float
+    ) {
+        setParameter("baseColor", srgb(Color.red(base)), srgb(Color.green(base)), srgb(Color.blue(base)), 1f)
+        setParameter("accentColor", srgb(Color.red(acc)), srgb(Color.green(acc)), srgb(Color.blue(acc)), 1f)
+        setParameter("glassParams", roughness, transmission, ior, clearCoat)
+        setParameter("swirlParams", swirlMode, pulse, 0f, 0f)
+    }
+
+    private fun srgb(v: Int): Float = (v.coerceIn(0, 255) / 255.0).pow(2.2).toFloat()
+
+    fun destroy() {
+        detachSurface()
+        val em = EntityManager.get()
+        fun kill(e: Int) {
+            scene.removeEntity(e)
+            engine.destroyEntity(e)
+            em.destroy(e)
+        }
+        kill(wallEntity); kill(ballLitEntity); kill(ballGlassEntity); kill(ballCrystalEntity)
+        kill(keyLightEntity); kill(rimLightEntity)
+        for (slot in padSlots) {
+            kill(slot.padEntity); kill(slot.rodA); kill(slot.rodB); kill(slot.sockA); kill(slot.sockB)
+            engine.destroyMaterialInstance(slot.padMat)
+        }
+        for (i in 0 until RAIL_SEG_POOL) { kill(railSegEntities[i]); railSegMats[i]?.let { engine.destroyMaterialInstance(it) } }
+        for (i in 0 until RAIL_PIN_POOL) kill(railPinEntities[i])
+        for (slot in propSlots) {
+            kill(slot.shelf); kill(slot.body); kill(slot.detail1); kill(slot.detail2)
+            engine.destroyMaterialInstance(slot.bodyMat); engine.destroyMaterialInstance(slot.detailMat)
+        }
+        for (i in 0 until TRAIL_POOL) { kill(trailEntities[i]); trailMats[i]?.let { engine.destroyMaterialInstance(it) } }
+        for (i in 0 until PARTICLE_POOL) { kill(particleEntities[i]); particleMats[i]?.let { engine.destroyMaterialInstance(it) } }
+
+        engine.destroyMaterialInstance(wallMat)
+        engine.destroyMaterialInstance(ballLitMat)
+        engine.destroyMaterialInstance(ballGlassMat)
+        engine.destroyMaterialInstance(ballCrystalMat)
+        engine.destroyMaterialInstance(metalRodMat)
+        engine.destroyMaterialInstance(darkSocketMat)
+        engine.destroyMaterialInstance(chromeRailMat)
+        engine.destroyMaterialInstance(pipeGlassMat)
+        engine.destroyMaterialInstance(shelfMat)
+
+        engine.destroyMaterial(matLit); engine.destroyMaterial(matGlass); engine.destroyMaterial(matGlow)
+        meshWall.destroy(engine); meshSphere.destroy(engine); meshCrystal.destroy(engine)
+        meshBox.destroy(engine); meshBar.destroy(engine); meshKey.destroy(engine)
+        meshCyl.destroy(engine); meshTube.destroy(engine); meshHex.destroy(engine); meshToy.destroy(engine)
+
+        engine.destroyIndirectLight(iblBundle.indirectLight)
+        engine.destroyTexture(iblBundle.reflections)
+        engine.destroyColorGrading(colorGrading)
+        engine.destroyCameraComponent(cameraEntity); em.destroy(cameraEntity)
+        engine.destroyView(view); engine.destroyScene(scene); engine.destroyRenderer(renderer)
+        engine.destroy()
+    }
+}

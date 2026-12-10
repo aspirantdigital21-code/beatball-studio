@@ -1,0 +1,150 @@
+material {
+    name : BeatBallPbrLit,
+    shadingModel : lit,
+    doubleSided : false,
+    parameters : [
+        { type : float4, name : baseColor },
+        { type : float4, name : colorB },
+        { type : float4, name : accentColor },
+        { type : float4, name : emissive },
+        { type : float4, name : pbrParams },
+        { type : float4, name : patternParams }
+    ],
+    requires : [
+        uv0
+    ]
+}
+
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+
+        vec2 uv = getUV0();
+        float mode = materialParams.patternParams.x;
+        float scale = materialParams.patternParams.y;
+        float flash = materialParams.patternParams.z;
+        float pulse = materialParams.patternParams.w;
+
+        vec3 col = materialParams.baseColor.rgb;
+        float metallic = materialParams.pbrParams.x;
+        float roughness = materialParams.pbrParams.y;
+        float clearCoat = materialParams.pbrParams.z;
+        float reflectance = materialParams.pbrParams.w;
+        vec3 em = materialParams.emissive.rgb * materialParams.emissive.a;
+
+        // Mode 1: Beveled Matte Ceramic Tiles with Bright Silver-White Grout (Videos 7, 8, 9)
+        if (mode > 0.5 && mode < 1.5) {
+            vec2 g = uv * scale;
+            vec2 cell = floor(g);
+            vec2 f = fract(g);
+            float checker = mod(cell.x + cell.y, 2.0);
+            vec3 tileCol = mix(materialParams.baseColor.rgb, materialParams.colorB.rgb, checker);
+            float edgeDist = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y));
+            float grout = 1.0 - smoothstep(0.016, 0.028, edgeDist);
+            float bevel = smoothstep(0.024, 0.060, edgeDist);
+            float microGrad = 0.90 + 0.14 * (1.0 - f.x * 0.45 - f.y * 0.45);
+            col = mix(tileCol * microGrad * (0.86 + 0.14 * bevel), materialParams.accentColor.rgb, grout);
+            roughness = mix(roughness, 0.88, grout);
+            clearCoat = mix(clearCoat, 0.0, grout);
+        }
+        // Mode 2: Architectural Concrete Panel Grid (Video 6 Boomwhackers)
+        else if (mode >= 1.5 && mode < 2.5) {
+            vec2 g = uv * scale;
+            vec2 f = fract(g);
+            float seam = 1.0 - smoothstep(0.008, 0.018, min(f.x, f.y));
+            float hi = smoothstep(0.018, 0.028, min(f.x, f.y)) * (1.0 - smoothstep(0.028, 0.044, min(f.x, f.y)));
+            float grad = 0.94 + 0.08 * (1.0 - f.x * 0.55);
+            col = materialParams.baseColor.rgb * grad;
+            col = mix(col, materialParams.colorB.rgb * 0.52, seam);
+            col += vec3(0.05) * hi;
+            roughness = mix(roughness, 0.94, seam);
+        }
+        // Mode 3: Studio Wall with Soft Lighting & Vertical Panel Seam (Videos 1-5)
+        else if (mode >= 2.5 && mode < 3.5) {
+            vec2 g = uv * scale;
+            float fx = fract(g.x * 0.5);
+            float seam = 1.0 - smoothstep(0.003, 0.009, min(fx, 1.0 - fx));
+            float grad = 0.96 + 0.06 * sin(g.x * 0.9 + g.y * 0.5);
+            col = mix(materialParams.baseColor.rgb, materialParams.colorB.rgb, 0.35 + 0.30 * sin(uv.x * 3.14159)) * grad;
+            col = mix(col, col * 0.78, seam * 0.60);
+        }
+        // Mode 4: Neon Grid Floor
+        else if (mode >= 3.5 && mode < 4.5) {
+            vec2 g = uv * scale;
+            vec2 f = fract(g);
+            float line = 1.0 - smoothstep(0.014, 0.030, min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y)));
+            vec2 fSub = fract(g * 4.0);
+            float sub = 1.0 - smoothstep(0.02, 0.05, min(min(fSub.x, 1.0 - fSub.x), min(fSub.y, 1.0 - fSub.y)));
+            col = materialParams.baseColor.rgb;
+            em += materialParams.accentColor.rgb * (line * (1.5 + pulse * 0.9) + sub * 0.25);
+        }
+        // Mode 5: Polished Marble Slab Floor
+        else if (mode >= 4.5 && mode < 5.5) {
+            vec2 g = uv * scale;
+            vec2 cell = floor(g);
+            float checker = mod(cell.x + cell.y, 2.0);
+            vec3 slab = mix(materialParams.baseColor.rgb, materialParams.colorB.rgb, checker);
+            float wave = abs(sin(g.x * 3.4 + sin(g.y * 4.1) * 1.5));
+            float vein = 1.0 - smoothstep(0.0, 0.075, wave);
+            col = mix(slab, materialParams.accentColor.rgb, vein * 0.32);
+            clearCoat = 0.65;
+        }
+        // Mode 6: Starfield / Rangoli / Soft Waves / Bubbles
+        else if (mode >= 5.5 && mode < 6.5) {
+            vec2 g = uv * scale;
+            vec2 f = fract(g) - 0.5;
+            float r = length(f);
+            float ring = smoothstep(0.28, 0.31, r) * (1.0 - smoothstep(0.31, 0.34, r));
+            float dotC = 1.0 - smoothstep(0.05, 0.09, r);
+            col = mix(materialParams.baseColor.rgb, materialParams.colorB.rgb, 0.5 + 0.5 * sin(g.y * 2.4));
+            em += materialParams.accentColor.rgb * (ring * 0.55 + dotC * (0.7 + pulse * 0.5));
+        }
+        // Mode 7: Glossy 3D Pokeball Sphere (Video 1)
+        else if (mode >= 6.5 && mode < 7.5) {
+            float eq = abs(uv.y - 0.5);
+            float band = 1.0 - smoothstep(0.055, 0.068, eq);
+            vec2 btnUv = vec2(fract(uv.x + 0.5) - 0.5, uv.y - 0.5);
+            float btnDist = length(btnUv * vec2(2.0, 1.0));
+            float btnOuter = 1.0 - smoothstep(0.11, 0.125, btnDist);
+            float btnInner = 1.0 - smoothstep(0.065, 0.078, btnDist);
+            vec3 hemi = (uv.y > 0.5) ? vec3(0.78, 0.05, 0.04) : vec3(0.92, 0.93, 0.96);
+            col = mix(hemi, vec3(0.02, 0.022, 0.03), max(band, btnOuter));
+            col = mix(col, vec3(0.98, 0.98, 1.0), btnInner);
+            roughness = mix(0.12, 0.38, band * (1.0 - btnInner));
+            clearCoat = 0.90;
+        }
+        // Mode 8: Midnight Obsidian Swirl Orb (Video 3)
+        else if (mode >= 7.5 && mode < 8.5) {
+            vec2 p = vec2(fract(uv.x + 0.5) - 0.5, uv.y - 0.5) * vec2(2.6, 2.2);
+            float curve = abs(p.y - 0.24 * sin(p.x * 5.2));
+            float mask = smoothstep(0.62, 0.45, length(p));
+            float swirl = (1.0 - smoothstep(0.055, 0.095, curve)) * mask;
+            col = mix(materialParams.baseColor.rgb, vec3(0.98, 0.94, 0.85), swirl);
+            em += materialParams.accentColor.rgb * swirl * (2.0 + pulse * 1.4);
+            clearCoat = 0.95;
+            roughness = 0.10;
+        }
+        // Mode 9: Blazing Fireball / Molten Lava Orb (Video 7 & Diwali/FireLava)
+        else if (mode >= 8.5 && mode < 9.5) {
+            float n = sin(uv.x * 18.84 + sin(uv.y * 12.56) * 2.0) * cos(uv.y * 15.7);
+            float hot = smoothstep(-0.2, 0.75, n);
+            col = mix(materialParams.baseColor.rgb, materialParams.colorB.rgb, hot);
+            em += mix(materialParams.accentColor.rgb, vec3(1.0, 0.92, 0.65), hot) * (1.9 + pulse * 1.6);
+            roughness = 0.25;
+        }
+
+        // Crisp HDR white + neon flash on bounce impact
+        if (flash > 0.005) {
+            col = mix(col, vec3(1.0), clamp(flash * 0.78, 0.0, 0.94));
+            em += mix(materialParams.accentColor.rgb, vec3(1.0), 0.52) * (flash * 3.0);
+        }
+
+        material.baseColor = vec4(col, 1.0);
+        material.metallic = clamp(metallic, 0.0, 1.0);
+        material.roughness = clamp(roughness, 0.04, 1.0);
+        material.reflectance = clamp(reflectance, 0.0, 1.0);
+        material.clearCoat = clamp(clearCoat, 0.0, 1.0);
+        material.clearCoatRoughness = 0.08;
+        material.emissive = vec4(em, 1.0);
+    }
+}

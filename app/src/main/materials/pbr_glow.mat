@@ -1,0 +1,17 @@
+material {
+    name : BeatBallPbrGlow,
+    shadingModel : unlit,
+    blending : add,
+    doubleSided : true,
+    depthWrite : false,
+    parameters : [
+        { type : float4, name : baseColor }
+    ]
+}
+
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        material.baseColor = materialParams.baseColor;
+    }
+}

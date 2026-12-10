@@ -25,7 +25,12 @@ import com.pxr.beatball.render.OverlayConfig
 import com.pxr.beatball.render.Renderer
 import com.pxr.beatball.render.SceneFilter
 import com.pxr.beatball.render.ShotMode
+import com.pxr.beatball.render.OverlayRenderer
 import com.pxr.beatball.render.TransitionStyle
+import com.pxr.beatball.render.backgrounds.BackgroundSequence
+import com.pxr.beatball.render3d.FilamentStage
+import java.util.concurrent.Executors
+import kotlin.math.exp
 import com.pxr.beatball.theme.BackgroundId
 import com.pxr.beatball.theme.Theme
 import kotlinx.coroutines.currentCoroutineContext
@@ -118,24 +123,46 @@ object VideoExporter {
         val inputSurface = encoder.createInputSurface()
         encoder.start()
 
-        val egl = EglSurfaceUploader(inputSurface, req.width, req.height)
+        // Run EglSurfaceUploader on its own single-thread executor so its EGL context NEVER collides with Filament 3D!
+        val eglExec = Executors.newSingleThreadExecutor()
+        val egl = eglExec.submit<EglSurfaceUploader> {
+            EglSurfaceUploader(inputSurface, req.width, req.height)
+        }.get()
         val bitmap = Bitmap.createBitmap(req.width, req.height, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
+        val hud = OverlayRenderer()
 
-        val renderer = Renderer().apply {
-            setTheme(req.theme)
-            setBackground(req.backgroundOverride)
-            setShot(req.shot)
-            setFilter(req.filter)
-            setTransition(req.transition)
-            smoothPlayback = false
-            setTimeline(req.timeline)
-            zoom = req.zoom
-            trailLength = req.trailLength
-            overlayConfig = req.overlayConfig
-            totalDuration = safeDuration
-            resize(req.width, req.height)
-        }
+        val stage3d = runCatching {
+            FilamentStage(context, req.width, req.height).apply {
+                setTheme(req.theme)
+                setBackground(req.backgroundOverride)
+                setShot(req.shot)
+                setFilter(req.filter)
+                setTransition(req.transition)
+                smoothPlayback = false
+                setTimeline(req.timeline)
+                zoom = req.zoom
+                trailLength = req.trailLength
+                totalDuration = safeDuration
+            }
+        }.getOrNull()
+
+        val fallback2d = if (stage3d == null) {
+            Renderer().apply {
+                setTheme(req.theme)
+                setBackground(req.backgroundOverride)
+                setShot(req.shot)
+                setFilter(req.filter)
+                setTransition(req.transition)
+                smoothPlayback = false
+                setTimeline(req.timeline)
+                zoom = req.zoom
+                trailLength = req.trailLength
+                overlayConfig = req.overlayConfig
+                totalDuration = safeDuration
+                resize(req.width, req.height)
+            }
+        } else null
 
         var videoTrack = -1
         var audioTrack = -1
@@ -190,9 +217,34 @@ object VideoExporter {
             for (frame in 0 until totalFrames) {
                 currentCoroutineContext().ensureActive()
                 val t = frame.toDouble() / req.fps + req.offset
-                renderer.draw(canvas, req.width, req.height, t, started = true)
-                // Exact EGL presentation timestamp prevents hardware encoders from dropping frames!
-                egl.drawBitmap(bitmap, frame.toLong() * frameNs)
+                val ptsNs = frame.toLong() * frameNs
+                if (stage3d != null) {
+                    stage3d.renderToBitmap(t, started = true, bitmap, ptsNs)
+                    val score = req.timeline.score
+                    val bi = req.timeline.beatIndex(t)
+                    val sec = if (score != null && req.timeline.beats.size >= 2) score.hits[max(0, bi)].section else BackgroundSequence.section(bi)
+                    val secCount = score?.sections ?: max(1, (req.timeline.beats.size + 15) / 16)
+                    val since = if (bi >= 0) t - req.timeline.beats[bi] else 9.0
+                    val pulse = exp(-since * 7.0) * req.timeline.impactAt(bi)
+                    val activeAccent = score?.plan?.scenes?.getOrNull(sec)?.palette?.accent ?: req.theme.accent
+                    val effectiveTitle = req.overlayConfig.title.ifBlank { score?.plan?.title.orEmpty() }
+                    val startBeat = if (score != null) {
+                        var k = max(0, bi)
+                        while (k > 0 && score.hits[k - 1].section == sec) k--
+                        k
+                    } else sec * BackgroundSequence.SECTION_BEATS
+                    val secAge = if (bi >= 0 && startBeat in req.timeline.beats.indices) (t - req.timeline.beats[startBeat]).coerceAtLeast(0.0) else 9.0
+                    val inst = score?.hits?.getOrNull(max(0, bi))?.instrument
+                    hud.draw(
+                        canvas, req.width, req.height, t, safeDuration, bi, pulse, activeAccent,
+                        req.overlayConfig.copy(title = effectiveTitle),
+                        section = sec, sectionCount = secCount, instrument = inst, sectionAge = secAge
+                    )
+                } else {
+                    fallback2d?.draw(canvas, req.width, req.height, t, started = true)
+                }
+                // Upload on isolated EGL thread with exact 60fps presentation timestamp
+                eglExec.submit { egl.drawBitmap(bitmap, ptsNs) }.get()
                 drainVideo(eos = false)
                 if (frame % 6 == 0 || frame == totalFrames - 1) {
                     val ratio = (frame + 1f) / totalFrames
@@ -217,8 +269,10 @@ object VideoExporter {
                 onProgress(1f)
             }
         } finally {
+            runCatching { stage3d?.destroy() }
+            runCatching { eglExec.submit { egl.release() }.get() }
+            eglExec.shutdown()
             bitmap.recycle()
-            runCatching { egl.release() }
             runCatching { encoder.stop() }
             encoder.release()
             inputSurface.release()
