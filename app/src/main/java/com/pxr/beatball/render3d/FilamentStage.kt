@@ -600,6 +600,15 @@ class FilamentStage(
             if (guide.hasClearExit(next, wallGuides.getOrNull(i + 1))) wallGuides[i] = guide
         }
         val contactPoints = Array(n) { PadContact.Point(xs[it], ys[it]) }
+        if (realisticMode) {
+            // Only retune ordinary pad surfaces when the fixed-gravity impact pair is feasible.
+            for (i in 1 until n-1) {
+                if (wallGuides.getOrNull(i-1)!=null || wallGuides.getOrNull(i)!=null) continue
+                val incoming=RealisticMotion.ballisticVelocity(contactPoints[i-1],contactPoints[i],tl.beats[i]-tl.beats[i-1],true)
+                val outgoing=RealisticMotion.ballisticVelocity(contactPoints[i],contactPoints[i+1],tl.beats[i+1]-tl.beats[i],false)
+                RealisticMotion.reboundTilt(incoming,outgoing)?.let { tilts[i]=it }
+            }
+        }
         val radius = stableGuideRadius()
         fun contacts() = Array<PadContact.Pad?>(n) { i ->
             if (wallGuides.getOrNull(i) != null) null
@@ -623,7 +632,8 @@ class FilamentStage(
             val obstacles = (max(0,i-3)..min(n-1,i+4)).mapNotNull { wallContacts[it] }
             val dt = tl.beats[i+1]-tl.beats[i]
             val physical = if (realisticMode && wallGuides[i] == null)
-                RealisticMotion.ballistic(contactPoints[i],contactPoints[i+1],dt,obstacles,wallGuides.getOrNull(i-1)) else null
+                RealisticMotion.ballistic(contactPoints[i],contactPoints[i+1],dt,obstacles,wallGuides.getOrNull(i-1),
+                    wallContacts[i],wallContacts[i+1]) else null
             physical ?: PadContact.plan(contactPoints[i], contactPoints[i+1], dt,
                 wallContacts[i], wallContacts[i+1], obstacles, wallGuides.getOrNull(i-1))
         }
@@ -633,12 +643,12 @@ class FilamentStage(
                     val travel = RealisticMotion.GuideTravel(guide,radius)
                     val obstacles = (max(0,i-3)..min(n-1,i+4)).mapNotNull { wallContacts[it] }
                     val previous = wallGuides.getOrNull(i-1)
-                    val safe = travel.offset <= 0f || (0..128).all { k ->
+                    val safe = !travel.refined || (0..128).all { k ->
                         val p = travel.point(k/128f)
                         obstacles.all { it.clearance(PadContact.Point(p.x,p.y)) >= -0.002f } &&
                             (previous == null || previous.clearance(p) >= 0f)
                     }
-                    if (safe) travel else RealisticMotion.GuideTravel(guide,radius,lowerBore=false)
+                    if (safe) travel else RealisticMotion.GuideTravel(guide,radius,lowerBore=false,refineLadder=false)
                 }
             }
             var angle = 0f

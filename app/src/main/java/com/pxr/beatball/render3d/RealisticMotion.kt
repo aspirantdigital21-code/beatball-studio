@@ -16,9 +16,39 @@ internal object RealisticMotion {
         return (2.1f - 0.5f*GRAVITY*elapsed*elapsed).coerceAtLeast(0f)
     }
 
+    data class Velocity(val x: Float, val y: Float) {
+        fun normal(nx: Float, ny: Float): Float = x*nx+y*ny
+    }
+
+    fun ballisticVelocity(from: PadContact.Point, to: PadContact.Point, seconds: Double,
+                          atEnd: Boolean): Velocity {
+        val t=seconds.coerceAtLeast(0.04).toFloat()
+        return Velocity((to.x-from.x)/t,(to.y-from.y)/t +
+            (if (atEnd) -1f else 1f)*GRAVITY*t/2f)
+    }
+
+    /**
+     * Choose a physically meaningful surface normal from the required change in momentum.
+     * Keep the old tilt when the beat-constrained velocities do not describe a feasible rebound.
+     * Restitution is evaluated along the normal; tangential impulse is zero in this model.
+     */
+    fun reboundTilt(incoming: Velocity, outgoing: Velocity): Float? {
+        val ix=outgoing.x-incoming.x; val iy=outgoing.y-incoming.y
+        val length=hypot(ix,iy)
+        if (iy<=0f || length<1e-5f) return null
+        val nx=ix/length; val ny=iy/length
+        val before=incoming.normal(nx,ny); val after=outgoing.normal(nx,ny)
+        if (before >= -0.05f || after <= 0.05f) return null
+        val restitution=after/-before
+        if (restitution !in 0.15f..0.98f) return null
+        val degrees=atan2(-nx,ny)*180f/PI.toFloat()
+        return degrees.takeIf { abs(it)<=22f }
+    }
+
     /** Fixed-gravity ballistic trajectory with both musical contact endpoints fixed. */
     fun ballistic(from: PadContact.Point, to: PadContact.Point, duration: Double,
-                  pads: List<PadContact.Pad>, previous: WallMechanics.Guide?): PadContact.Flight? {
+                  pads: List<PadContact.Pad>, previous: WallMechanics.Guide?,
+                  source: PadContact.Pad? = null, target: PadContact.Pad? = null): PadContact.Flight? {
         if (duration < 0.04 || !duration.isFinite()) return null
         val t = duration.toFloat()
         val h = GRAVITY * t*t / 8f
@@ -26,6 +56,10 @@ internal object RealisticMotion {
         val landingVy = vy - GRAVITY*t
         // A rebound must leave upwards, approach downwards and stay in the existing camera/layout.
         if (vy <= 0f || landingVy >= 0f || vy*vy/(2f*GRAVITY) > 1.1f) return null
+        val departure=ballisticVelocity(from,to,duration,false)
+        val arrival=ballisticVelocity(from,to,duration,true)
+        if (source != null && departure.normal(source.nx,source.ny)<=0f) return null
+        if (target != null && arrival.normal(target.nx,target.ny)>=0f) return null
         val flight = PadContact.Flight(from,to,h)
         return if (PadContact.minClearance(flight,pads,previous) >= -0.002f)
             flight.copy(checked=true) else null
@@ -43,13 +77,41 @@ internal object RealisticMotion {
         return (bore-radius-chordError-0.012f).coerceAtLeast(0f)
     }
 
+    /**
+     * Rung-to-rung contact path. At each rendered rung the marble is tangent to its
+     * cylindrical envelope. Between rungs a short parabolic hop follows the slope.
+     * Beyond the last rung, taper the final hop to the original landing anchor.
+     */
+    fun ladderPoint(guide: WallMechanics.Guide, radius: Float, parameter: Float): WallMechanics.Point {
+        val u=parameter.coerceIn(0f,1f)
+        val p=guide.center(u)
+        if (guide.motion!=Motion.LADDER || u<=0f || u>=guide.end) return p
+        val dx=guide.b.x-guide.a.x; val dy=guide.b.y-guide.a.y
+        val length=hypot(dx,dy).coerceAtLeast(1e-6f)
+        val sign=if(dx>=0f) 1f else -1f
+        val nx=-dy/length*sign; val ny=dx/length*sign
+        val spacing=guide.rungU(1)-guide.rungU(0)
+        val cell=(u-guide.start)/spacing
+        val r=floor(cell).toInt().coerceIn(0,guide.rungCount)
+        val lo=guide.rungU(r)
+        val hi=if(r<guide.rungCount) guide.rungU(r+1) else guide.end
+        val v=((u-lo)/(hi-lo).coerceAtLeast(1e-6f)).coerceIn(0f,1f)
+        val distance=(hi-lo)*length
+        val height=min(0.095f,min(radius*0.55f,distance*0.30f))
+        val lift=4f*height*v*(1f-v)
+        return WallMechanics.Point(p.x+nx*lift,p.y+ny*lift)
+    }
+
     /** Distance-parametrized guide, with a mild acceleration along the cleared contact path. */
     class GuideTravel(private val guide: WallMechanics.Guide, private val radius: Float,
-                      lowerBore: Boolean = true) {
+                      lowerBore: Boolean = true, refineLadder: Boolean = true) {
         val offset = if (lowerBore) pipeOffset(guide,radius) else 0f
+        val refinedLadder = refineLadder && guide.motion==Motion.LADDER
+        val refined = offset>0f || refinedLadder
 
         fun point(parameter: Float): WallMechanics.Point {
             val u = parameter.coerceIn(0f,1f)
+            if (refinedLadder) return ladderPoint(guide,radius,u)
             val p = guide.marble(u,radius,radius)
             if (offset <= 0f || u <= guide.start || u >= guide.end) return p
             val width = min(0.055f,(guide.end-guide.start)*0.25f)

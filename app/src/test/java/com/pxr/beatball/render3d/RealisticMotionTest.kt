@@ -60,6 +60,36 @@ class RealisticMotionTest {
         assertEquals(rolling.exitOmega.toDouble(),airborne.exitOmega.toDouble(),0.0001)
         assertTrue(airborne.at(1f)<airborne.at(0f))
     }
+    @Test fun reboundNormalMatchesMomentumAndRestitution() {
+        val incoming=RealisticMotion.Velocity(2f,-6f)
+        val outgoing=RealisticMotion.Velocity(0f,3f)
+        val tilt=RealisticMotion.reboundTilt(incoming,outgoing)!!
+        val rad=tilt*Math.PI/180.0
+        val nx=-kotlin.math.sin(rad).toFloat(); val ny=kotlin.math.cos(rad).toFloat()
+        assertTrue(tilt in 0f..22f)
+        assertTrue(incoming.normal(nx,ny)<0f)
+        assertTrue(outgoing.normal(nx,ny)>0f)
+        assertEquals((incoming.x*ny-incoming.y*nx).toDouble(),(outgoing.x*ny-outgoing.y*nx).toDouble(),0.0001)
+        assertNull(RealisticMotion.reboundTilt(RealisticMotion.Velocity(0f,-1f),RealisticMotion.Velocity(0f,4f)))
+    }
+    @Test fun individualRungsAreTangentAndHopsClearEveryRung() {
+        for (direction in listOf(-1f,1f)) for (variant in listOf(0,8,16)) {
+            val guide=WallMechanics.Guide(Motion.LADDER,variant,WallMechanics.Point(0f,0f),WallMechanics.Point(direction*2f,-1f))
+            val radius=0.16f
+            val rungs=(0..guide.rungCount).map { guide.surface(guide.rungU(it),radius) }
+            for (i in 0..guide.rungCount) {
+                val p=RealisticMotion.ladderPoint(guide,radius,guide.rungU(i))
+                val rung=rungs[i]
+                assertEquals((radius+guide.rungRadius).toDouble(),kotlin.math.hypot(p.x-rung.x,p.y-rung.y).toDouble(),0.0001)
+            }
+            for (i in 0..128) {
+                val p=RealisticMotion.ladderPoint(guide,radius,i/128f)
+                for(rung in rungs) assertTrue(kotlin.math.hypot(p.x-rung.x,p.y-rung.y)>=radius+guide.rungRadius-0.0001f)
+            }
+            assertEquals(guide.a,RealisticMotion.ladderPoint(guide,radius,0f))
+            assertEquals(guide.b,RealisticMotion.ladderPoint(guide,radius,1f))
+        }
+    }
     @Test fun impactDeflectionOnlyMovesAwayFromBall() {
         assertEquals(0.0,RealisticMotion.deflection(0.0,1.0).toDouble(),0.0)
         for(i in 0..200) assertTrue(RealisticMotion.deflection(i/1000.0,1.0)>=0f)
