@@ -36,7 +36,7 @@ jobs:
             "$MATC" --platform=mobile --api=opengl -o "app/src/main/assets/materials/${name}.filamat" "$mat"
           done
           ls -lh app/src/main/assets/materials/
-      - run: gradle testDebugUnitTest assembleDebug --stacktrace
+      - run: gradle testDebugUnitTest testReleaseUnitTest assembleDebug assembleRelease --stacktrace
       - name: Verify APK signature and checksum
         shell: bash
         run: |
@@ -68,6 +68,42 @@ jobs:
             gh release upload "$tag" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"
           else
             gh release create "$tag" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Debug build $GITHUB_RUN_NUMBER" --notes "Verified signed debug APK. CI run $GITHUB_RUN_ID."
+          fi
+          for asset in "${assets[@]}"; do
+            gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq ".assets[] | select(.name == \"$asset\") | .size" | grep -E '^[1-9][0-9]*$'
+          done
+          echo "APK distribution: private pre-release $tag" >> "$GITHUB_STEP_SUMMARY"
+      - name: Verify release-mode APK signature and checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd app/build/outputs/apk/release
+          test -s app-release.apk
+          signer=$(find "${ANDROID_HOME:?}/build-tools" -type f -name apksigner | sort -V | tail -n 1)
+          test -x "$signer"
+          "$signer" verify --verbose --print-certs app-release.apk | tee signing.txt
+          expected=$(keytool -exportcert -keystore "$GITHUB_WORKSPACE/debug.keystore" -storepass android -alias androiddebugkey | sha256sum | cut -d' ' -f1)
+          actual=$(sed -nE 's/^(Signer #[0-9]+|V[0-9]+(\.[0-9]+)? Signer( #[0-9]+)?):? certificate SHA-256 digest: ([[:xdigit:]]{64})[[:space:]]*$/\4/p' signing.txt | tr '[:upper:]' '[:lower:]' | sort -u)
+          if [[ "$expected" != "f29e31b9bff38e542dea9e47f963bac4efd2336e6a8c52080b266c121d65f143" || "$actual" != "$expected" ]]; then
+            echo "::error::APK signer fingerprint mismatch: expected $expected, actual $actual"
+            exit 1
+          fi
+          sha256sum app-release.apk > SHA256SUMS
+          printf 'Build: %s\nRun: %s\nCommit: %s\nSigner SHA-256: %s\n' "$GITHUB_RUN_NUMBER" "$GITHUB_RUN_ID" "$GITHUB_SHA" "$actual" > build-info.txt
+          cat build-info.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Publish verified APK to private release-mode test
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="ci-release-$GITHUB_RUN_ID"
+          cd app/build/outputs/apk/release
+          assets=(app-release.apk SHA256SUMS signing.txt build-info.txt)
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$tag" "${assets[@]}" --clobber --repo "$GITHUB_REPOSITORY"
+          else
+            gh release create "$tag" "${assets[@]}" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Release-mode test build $GITHUB_RUN_NUMBER" --notes "Verified optimized, non-debuggable private test APK (existing debug signer). CI run $GITHUB_RUN_ID."
           fi
           for asset in "${assets[@]}"; do
             gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json assets --jq ".assets[] | select(.name == \"$asset\") | .size" | grep -E '^[1-9][0-9]*$'
