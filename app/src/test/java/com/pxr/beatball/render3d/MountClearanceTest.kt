@@ -13,11 +13,11 @@ class MountClearanceTest {
         assertTrue(rod.clearance(PadContact.Point(0.5f,0f),0.16f)>0f)
     }
     @Test fun actualMountDimensionsAndAnchorClearance() {
-        for(shape in PadShape.values()) {
-            val pad=PadContact.Pad(PadContact.Point(0f,0f),shape,22f,0.16f)
-            val mounts=MountClearance.padHardware(pad,shape,22f)
+        for(shape in PadShape.values()) for(tilt in listOf(-22f,0f,22f)) for(radius in listOf(0.145f,0.16f,0.195f)) {
+            val pad=PadContact.Pad(PadContact.Point(0f,0f),shape,tilt,radius)
+            val mounts=MountClearance.padHardware(pad,shape,tilt)
             assertEquals(if(MountClearance.layout(shape).twin) 4 else 2,mounts.size)
-            assertTrue(shape.name,mounts.all { it.clearance(pad.anchor,pad.radius)>-0.002f })
+            assertTrue("${shape.name} tilt=$tilt radius=$radius",mounts.all { it.clearance(pad.anchor,pad.radius)>-0.002f })
         }
         assertEquals(0.26,MountClearance.layout(PadShape.NEON_CYLINDER).socketRadius.toDouble(),0.00001)
     }

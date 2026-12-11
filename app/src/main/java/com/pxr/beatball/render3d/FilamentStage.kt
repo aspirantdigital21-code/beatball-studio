@@ -1179,6 +1179,8 @@ class FilamentStage(
                     placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0f, rodLen = Z_PAD_FRONT - 0.12f, twin = false)
                 }
             }
+            // Render the exact same hardware layout used by the experimental clearance model.
+            if (wallBounce && realisticMode) placeRealisticMounts(slot,mpx,mpy,rotDeg,shape)
             setSlotInScene(slot, true)
         }
         while (slotIdx < PAD_POOL) {
@@ -1207,6 +1209,20 @@ class FilamentStage(
             PadShape.PETAL -> meshKey
         }
         swapEntityMesh(slot.padEntity, mesh, slot.padMat)
+    }
+
+    private fun placeRealisticMounts(slot: PadSlot, x: Float, y: Float, tilt: Float, shape: PadShape) {
+        val l=MountClearance.layout(shape)
+        val centers=MountClearance.centers(x,y,tilt,l)
+        fun place(rod: Int,socket: Int,p: PadContact.Point) {
+            setTransform(rod,p.x,p.y,l.length*0.5f,0f,0f,0f,l.rodRadius,l.rodRadius,l.length)
+            setTransform(socket,p.x,p.y,MountClearance.SOCKET_LENGTH*0.5f,0f,0f,0f,l.socketRadius,l.socketRadius,MountClearance.SOCKET_LENGTH)
+        }
+        place(slot.rodA,slot.sockA,centers[0])
+        if (l.twin) place(slot.rodB,slot.sockB,centers[1]) else {
+            setTransform(slot.rodB,x,y,-10f,0f,0f,0f,0.001f,0.001f,0.001f)
+            setTransform(slot.sockB,x,y,-10f,0f,0f,0f,0.001f,0.001f,0.001f)
+        }
     }
 
     private fun placeMountingPair(slot: PadSlot, px: Float, py: Float, rotDeg: Float, spread: Float, rodLen: Float, twin: Boolean) {

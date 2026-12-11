@@ -22,6 +22,8 @@ internal object MountClearance {
         PadShape.NEON_CYLINDER -> Layout(0f,0f,FRONT*0.68f,false,0.065f,0.26f)
         PadShape.BOOMWHACKER,PadShape.TUBE -> Layout(0.20f,-0.12f,FRONT,true)
         PadShape.MECHANICAL -> Layout(0.22f,0f,FRONT-0.12f,true)
+        // Thin curved PETAL mesh needs a lower rear rod so its rim clears the landing sphere.
+        PadShape.PETAL -> Layout(0f,-0.04f,FRONT-0.12f,false)
         else -> Layout(0f,0f,FRONT-0.12f,false)
     }
 
