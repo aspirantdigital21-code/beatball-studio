@@ -157,6 +157,10 @@ class FilamentStage(
     private var wallPadsX = FloatArray(0)
     private var wallPadsY = FloatArray(0)
     private var wallTilts = FloatArray(0)
+    private var wallGuides = emptyArray<WallMechanics.Guide?>()
+    private var wallFlights = emptyArray<WallMechanics.Flight>()
+    private val wallBall = FloatArray(3)
+    private val wallTrail = FloatArray(3)
 
     private var viewportW = 1
     private var viewportH = 1
@@ -166,7 +170,6 @@ class FilamentStage(
     private val tmpMat = FloatArray(16)
     private val tmpMat2 = FloatArray(16)
     private var readBuf: ByteBuffer? = null
-    private var rowTmp: ByteArray? = null
 
     init {
         ensureInit()
@@ -425,6 +428,7 @@ class FilamentStage(
         val tilts = FloatArray(n)
         if (n == 0) {
             wallPadsX = xs; wallPadsY = ys; wallTilts = tilts
+            wallGuides = emptyArray(); wallFlights = emptyArray()
             return
         }
         var x = 0f
@@ -572,6 +576,14 @@ class FilamentStage(
         wallPadsX = xs
         wallPadsY = ys
         wallTilts = tilts
+        val points = Array(n) { WallMechanics.Point(xs[it], ys[it]) }
+        wallGuides = Array(max(0, n - 1)) { i ->
+            val motion = tl.motionAfter(i)
+            if (motion == Motion.BOUNCE) null else WallMechanics.Guide(motion, i, points[i], points[i + 1], points.getOrNull(i + 2))
+        }
+        wallFlights = Array(max(0, n - 1)) { i ->
+            WallMechanics.flight(points[i], points[i + 1], tl.beats[i + 1] - tl.beats[i], wallGuides.getOrNull(i - 1))
+        }
     }
 
     /** Evaluates raw piecewise-linear wall path position at any time st (used by smooth camera filter). */
@@ -653,23 +665,42 @@ class FilamentStage(
             renderer.endFrame()
             engine.flushAndWait()
 
-            // Flip OpenGL bottom-up rows to top-down Android Bitmap
-            val rowBytes = w * 4
-            val tmp = rowTmp?.takeIf { it.size == rowBytes } ?: ByteArray(rowBytes).also { rowTmp = it }
-            val arr = ByteArray(byteCount)
-            buf.position(0)
-            buf.get(arr)
-            for (y in 0 until h / 2) {
-                val topOff = y * rowBytes
-                val botOff = (h - 1 - y) * rowBytes
-                System.arraycopy(arr, topOff, tmp, 0, rowBytes)
-                System.arraycopy(arr, botOff, arr, topOff, rowBytes)
-                System.arraycopy(tmp, 0, arr, botOff, rowBytes)
-            }
-            buf.position(0)
-            buf.put(arr)
-            buf.position(0)
+            // Filament readPixels supplies top-down RGBA; HUD is drawn afterwards in Bitmap coordinates.
+            buf.rewind()
             outBitmap.copyPixelsFromBuffer(buf)
+        }
+    }
+
+    private fun stableGuideRadius(): Float =
+        (theme.ball.radius * 0.0092f * (1f + max(0f, theme.ball.sizePulse))).coerceIn(0.145f, WallMechanics.MAX_BALL_RADIUS)
+
+    private fun wallBallAt(t: Double, out: FloatArray) {
+        val i = timeline.beatIndex(t)
+        out[2] = Z_PAD_FRONT
+        if (wallPadsX.isEmpty()) { out[0] = 0f; out[1] = 0f; return }
+        if (i < 0) {
+            val u = max(0.0, (t - (timeline.beats[0] - 0.9)) / 0.9).toFloat()
+            out[0] = wallPadsX[0]; out[1] = wallPadsY[0] + 2.1f * (1f - u) * (1f - u)
+            return
+        }
+        if (i >= wallPadsX.lastIndex) {
+            out[0] = wallPadsX[i]; out[1] = wallPadsY[i]; return
+        }
+        val guide = wallGuides.getOrNull(i)
+        val dt = (timeline.beats[i + 1] - timeline.beats[i]).coerceAtLeast(0.04)
+        val hold = if (guide != null) 0.0 else timeline.contactDuration(i)
+        val u = ((t - timeline.beats[i] - hold) / (dt - hold).coerceAtLeast(0.02)).coerceIn(0.0, 1.0).toFloat()
+        if (guide != null) {
+            val pulse = exp(-(t - timeline.beats[i]) * 7.0) * timeline.impactAt(i)
+            val radius = (theme.ball.radius * 0.0092f * (1f + theme.ball.sizePulse * pulse.toFloat())).coerceIn(0.145f, WallMechanics.MAX_BALL_RADIUS)
+            val p = guide.marble(u, radius, stableGuideRadius())
+            out[0] = p.x; out[1] = p.y
+        } else {
+            val flight = wallFlights[i]
+            val lift = 4f * u * (1f - u)
+            out[0] = wallPadsX[i] + (wallPadsX[i + 1] - wallPadsX[i]) * u
+            out[1] = wallPadsY[i] + (wallPadsY[i + 1] - wallPadsY[i]) * u + flight.height * lift
+            out[2] += flight.depth * lift
         }
     }
 
@@ -717,53 +748,13 @@ class FilamentStage(
         val bx: Float
         val by: Float
         val bz: Float
-        val baseBallY: Float
-
         if (wallBounce && wallPadsX.size == timeline.beats.size) {
-            if (bi < 0) {
-                val u = max(0.0, (t - (timeline.beats[0] - 0.9)) / 0.9).toFloat()
-                bx = wallPadsX[0]
-                baseBallY = wallPadsY[0]
-                by = baseBallY + 2.1f * (1f - u) * (1f - u)
-            } else if (bi >= wallPadsX.lastIndex) {
-                bx = wallPadsX[bi]
-                baseBallY = wallPadsY[bi]
-                by = baseBallY
-            } else {
-                val dt = (timeline.beats[bi + 1] - timeline.beats[bi]).coerceAtLeast(0.04)
-                val hold = timeline.contactDuration(bi)
-                val u = ((t - timeline.beats[bi] - hold) / (dt - hold).coerceAtLeast(0.02)).coerceIn(0.0, 1.0).toFloat()
-                val x0 = wallPadsX[bi]; val y0 = wallPadsY[bi]
-                val x1 = wallPadsX[bi + 1]; val y1 = wallPadsY[bi + 1]
-                if (timeline.hasRailAfter(bi)) {
-                    val motion = timeline.motionAfter(bi)
-                    val dx = x1 - x0; val dy = y1 - y0
-                    val dist = hypot(dx, dy).coerceAtLeast(0.01f)
-                    // Ladder is straight (bend = 0) with gentle step hops ON TOP of the rungs; sliders/chutes use shared downward sag!
-                    val bend = if (motion == Motion.LADDER) 0f else (if (dx >= 0f) -0.18f else 0.18f)
-                    val curve = 4f * bend * u * (1f - u) / dist
-                    bx = x0 + dx * u - dy * curve
-                    baseBallY = y0 + dy * u + dx * curve
-                    val stepHop = if (motion == Motion.LADDER) (abs(sin(u * 5.0 * PI)) * 0.055).toFloat() else 0f
-                    by = baseBallY + stepHop
-                } else {
-                    // Crisp, gravity-accurate parabolic drop with clear apex above pad[bi] so ball NEVER clips corners!
-                    val dy = y1 - y0
-                    val minApex = (dt * 0.92).coerceIn(0.32, 0.85).toFloat()
-                    val s1 = sqrt(abs(dy) + minApex)
-                    val s2 = sqrt(minApex)
-                    val arcH = ((s1 + s2) * (s1 + s2)) * 0.25f
-                    bx = x0 + (x1 - x0) * u
-                    baseBallY = y0 + dy * u
-                    by = baseBallY + 4f * arcH * u * (1f - u)
-                }
-            }
-            bz = Z_PAD_FRONT
+            wallBallAt(t, wallBall)
+            bx = wallBall[0]; by = wallBall[1]; bz = wallBall[2]
         } else {
             val bounceLift = (ballPos.z * scaleY * 0.82f).toFloat()
             bx = (ballPos.x * scaleX).toFloat()
-            baseBallY = (ballPos.y * scaleY * ySign).toFloat()
-            by = baseBallY
+            by = (ballPos.y * scaleY * ySign).toFloat()
             bz = Z_PAD_FRONT * 0.78f + bounceLift
         }
 
@@ -864,8 +855,9 @@ class FilamentStage(
         }
         setBallVisible(chosenBall)
 
-        val squash = (1f - 0.16f * compression.toFloat())
-        val stretch = (1f + 0.08f * compression.toFloat())
+        val guidedWall = wallBounce && wallGuides.getOrNull(bi) != null
+        val squash = if (guidedWall) 1f else (1f - 0.16f * compression.toFloat())
+        val stretch = if (guidedWall) 1f else (1f + 0.08f * compression.toFloat())
         // Gentle, natural physical rolling spin proportional to horizontal motion (no frantic 3-axis tumbling!)
         val rollDeg = (-bx * 48f) % 360f
         if (wallBounce) {
@@ -941,7 +933,7 @@ class FilamentStage(
             if (slotIdx >= PAD_POOL) break
             // NO BLOCKING SOLID BASE where a Ladder, Slider (RAIL) or Hollow Glass Pipe (CHUTE) starts!
             // The marble lands directly on the ladder/slider top step or enters the open hollow pipe mouth (zero pass-through!).
-            if (wallBounce && timeline.hasRailAfter(i)) continue
+            if (wallBounce && wallGuides.getOrNull(i) != null) continue
 
             val pad = timeline.pads[i]
             val px = if (wallBounce && i < wallPadsX.size) wallPadsX[i] else (pad.x * scaleX).toFloat()
@@ -1129,9 +1121,12 @@ class FilamentStage(
     private fun updateRails3D(t: Double, first: Int, last: Int, bi: Int, accent: Int, scaleX: Float, scaleY: Float, ySign: Float, wallBounce: Boolean, ballRadius: Float) {
         var segIdx = 0
         var pinIdx = 0
-        for (i in first until last) {
+        val indices = if (wallBounce) (first until last).sortedBy { abs(it - bi) } else (first until last).toList()
+        for (i in indices) {
             val motion = timeline.motionAfter(i)
             if (motion == Motion.BOUNCE) continue
+            val guide = if (wallBounce) wallGuides.getOrNull(i) else null
+            val guideRadius = stableGuideRadius()
             val a = timeline.pads[i]
             val b = timeline.pads[i + 1]
             val rawAx = if (wallBounce && i < wallPadsX.size) wallPadsX[i] else (a.x * scaleX).toFloat()
@@ -1161,23 +1156,25 @@ class FilamentStage(
                 else -> (timeline.railBend(i) * WORLD_SCALE).toFloat()
             }
 
-            val steps = 6
-            // Stop ladder/slider/pipe cleanly just before landing pad[i+1] so marble exits into open air and lands squarely ON TOP of pad[i+1]!
-            val uEnd = if (wallBounce) (if (motion == Motion.CHUTE) 0.78f else 0.84f) else 1.0f
+            val steps = WallMechanics.SEGMENTS
+            val uEnd = guide?.end ?: 1.0f
             for (s in 0 until steps) {
-                val u0 = (s.toFloat() / steps) * uEnd; val u1 = ((s + 1f) / steps) * uEnd
-                val x0 = ax + dx * u0 + nx * 4f * bend * u0 * (1f - u0)
-                val y0 = ay + dy * u0 + ny * 4f * bend * u0 * (1f - u0)
-                val x1 = ax + dx * u1 + nx * 4f * bend * u1 * (1f - u1)
-                val y1 = ay + dy * u1 + ny * 4f * bend * u1 * (1f - u1)
+                val u0 = guide?.segmentU(s) ?: (s.toFloat() / steps) * uEnd
+                val u1 = guide?.segmentU(s + 1) ?: ((s + 1f) / steps) * uEnd
+                val p0 = guide?.surface(u0, guideRadius)
+                val p1 = guide?.surface(u1, guideRadius)
+                val x0 = p0?.x ?: (ax + dx * u0 + nx * 4f * bend * u0 * (1f - u0))
+                val y0 = p0?.y ?: (ay + dy * u0 + ny * 4f * bend * u0 * (1f - u0))
+                val x1 = p1?.x ?: (ax + dx * u1 + nx * 4f * bend * u1 * (1f - u1))
+                val y1 = p1?.y ?: (ay + dy * u1 + ny * 4f * bend * u1 * (1f - u1))
 
                 if (motion == Motion.CHUTE) {
                     if (segIdx < RAIL_SEG_POOL) {
                         // True open-ended hollow glass pipe centered right on Z_PAD_FRONT so marble enters open top mouth & exits open bottom mouth!
-                        placeTubeSegment(segIdx++, x0, y0, Z_PAD_FRONT, x1, y1, Z_PAD_FRONT, 0.245f, isPipe = true)
+                        placeTubeSegment(segIdx++, x0, y0, Z_PAD_FRONT, x1, y1, Z_PAD_FRONT, if (guide != null) WallMechanics.PIPE_RADIUS else 0.245f, isPipe = true)
                     }
                 } else {
-                    val railOffset = if (motion == Motion.LADDER) 0.22f else 0.105f
+                    val railOffset = if (motion == Motion.LADDER) WallMechanics.LADDER_OFFSET else WallMechanics.RAIL_OFFSET
                     val radius = if (motion == Motion.LADDER) 0.032f else 0.020f
                     if (segIdx + 1 < RAIL_SEG_POOL) {
                         if (wallBounce) {
@@ -1192,7 +1189,7 @@ class FilamentStage(
                 // Wall mounting pins stop behind hollow pipes so they NEVER poke inside the glass tube!
                 if (s % 2 == 1 && pinIdx < RAIL_PIN_POOL) {
                     val pe = railPinEntities[pinIdx]
-                    val pinLen = if (motion == Motion.CHUTE) (Z_PAD_FRONT - 0.23f).coerceAtLeast(0.2f) else Z_PAD_FRONT
+                    val pinLen = if (motion == Motion.CHUTE) (Z_PAD_FRONT - (if (guide != null) WallMechanics.PIPE_RADIUS + 0.025f else 0.23f)).coerceAtLeast(0.2f) else Z_PAD_FRONT
                     setTransform(pe, x0, y0, pinLen * 0.5f, 0f, 0f, 0f, 0.024f, 0.024f, pinLen)
                     if (!railPinInScene[pinIdx]) { scene.addEntity(pe); railPinInScene[pinIdx] = true }
                     pinIdx++
@@ -1201,8 +1198,8 @@ class FilamentStage(
             // Mix 3 distinct premium 3D Ladder styles with PROPER Z-aligned rungs UNDER the marble (zero pass-through!):
             if (motion == Motion.LADDER) {
                 val ladderVariant = (i / 8) % 3
-                val rungCount = if (ladderVariant == 2) 4 else 5
-                val rungRadius = when (ladderVariant) {
+                val rungCount = guide?.rungCount ?: if (ladderVariant == 2) 4 else 5
+                val rungRadius = guide?.rungRadius ?: when (ladderVariant) {
                     0 -> 0.044f
                     1 -> 0.038f
                     else -> 0.052f
@@ -1210,8 +1207,9 @@ class FilamentStage(
                 val rungHalfSpan = 0.23f
                 for (r in 0..rungCount) {
                     if (segIdx >= RAIL_SEG_POOL) break
-                    val u = (r.toFloat() / (rungCount + 1)) * uEnd
-                    val rx = ax + dx * u; val ry = ay + dy * u
+                    val u = guide?.rungU(r) ?: (r.toFloat() / (rungCount + 1)) * uEnd
+                    val p = guide?.surface(u, guideRadius)
+                    val rx = p?.x ?: (ax + dx * u); val ry = p?.y ?: (ay + dy * u)
                     val ladAge = t - timeline.beats[i]
                     val ladFlash = if (ladAge >= 0.0 && ladAge < 0.30) (exp(-ladAge * 7.5)).toFloat() else 0f
                     val matOverride = if (ladderVariant == 1 || ladFlash > 0.02f) {
@@ -1338,12 +1336,19 @@ class FilamentStage(
         val count = if (showTrail) min(TRAIL_POOL, trailLength / 2) else 0
         for (k in 0 until TRAIL_POOL) {
             if (k < count) {
-                timeline.ballAt((t - (k + 2) * 0.016).coerceAtLeast(0.0), samplePos)
+                val st = (t - (k + 2) * 0.016).coerceAtLeast(0.0)
                 val f = 1f - k.toFloat() / count
-                val lift = (samplePos.z * scaleY * 0.88f).toFloat()
-                val sx = (samplePos.x * scaleX).toFloat()
-                val sy = (samplePos.y * scaleY * ySign).toFloat() + if (wallBounce) lift else 0f
-                val sz = if (wallBounce) (Z_PAD_FRONT - 0.06f) else (Z_PAD_FRONT * 0.78f + lift + 0.06f)
+                val sx: Float; val sy: Float; val sz: Float
+                if (wallBounce) {
+                    wallBallAt(st, wallTrail)
+                    sx = wallTrail[0]; sy = wallTrail[1]; sz = wallTrail[2] - 0.06f
+                } else {
+                    timeline.ballAt(st, samplePos)
+                    val lift = (samplePos.z * scaleY * 0.88f).toFloat()
+                    sx = (samplePos.x * scaleX).toFloat()
+                    sy = (samplePos.y * scaleY * ySign).toFloat()
+                    sz = Z_PAD_FRONT * 0.78f + lift + 0.06f
+                }
                 val r = (0.13f * f * f).coerceAtLeast(0.015f)
                 val col = theme.trail.colors.getOrElse((k * theme.trail.colors.size) / count) { accent }
                 setTransform(trailEntities[k], sx, sy, sz, 0f, 0f, 0f, r, r, r)
