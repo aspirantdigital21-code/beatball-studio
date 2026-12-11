@@ -37,6 +37,15 @@ class BeatView(
 
     private var currentTheme: Theme = ThemeRegistry.default
     private var currentBackground: BackgroundId? = null
+    var propDirection: com.pxr.beatball.engine.PropDirection?=null
+        private set
+    fun applyPropDirection(direction: com.pxr.beatball.engine.PropDirection?): Boolean {
+        val active=stage ?: return false
+        active.propDirection=direction
+        propDirection=direction
+        requestRender()
+        return true
+    }
     var aiBackgroundPath: String? = null
         private set
     fun applyAiBackground(path: String?): Boolean {
@@ -203,6 +212,7 @@ class BeatView(
                 setPlanarCourse(this@BeatView.planarCourse)
                 setRealisticMode(this@BeatView.realisticMode)
                 setBackground(currentBackground)
+                propDirection=this@BeatView.propDirection
                 if(!setAiBackground(this@BeatView.aiBackgroundPath)) { destroy(); error("AI background unavailable") }
                 setShot(currentShot)
                 setFilter(currentFilter)

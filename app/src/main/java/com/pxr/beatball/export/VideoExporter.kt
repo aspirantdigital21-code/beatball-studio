@@ -66,7 +66,8 @@ object VideoExporter {
         val realisticMode: Boolean = false,
         val mechanicalAudio: Boolean = false,
         val planarCourse: Boolean = false,
-        val aiBackgroundPath: String? = null
+        val aiBackgroundPath: String? = null,
+        val propDirection: com.pxr.beatball.engine.PropDirection? = null
     )
 
     private data class AudioPacket(val offset: Int, val size: Int, val ptsUs: Long, val flags: Int)
@@ -143,6 +144,7 @@ object VideoExporter {
                 setPlanarCourse(req.planarCourse)
                 setRealisticMode(req.realisticMode)
                 setBackground(req.backgroundOverride)
+                propDirection=req.propDirection
                 if(!setAiBackground(req.aiBackgroundPath)) { destroy(); error("AI background unavailable") }
                 setShot(req.shot)
                 setFilter(req.filter)
@@ -219,7 +221,7 @@ object VideoExporter {
         }
 
         try {
-            check(!(req.realisticMode || req.planarCourse || req.aiBackgroundPath!=null) || stage3d != null) {
+            check(!(req.realisticMode || req.planarCourse || req.aiBackgroundPath!=null || req.propDirection!=null) || stage3d != null) {
                 "Selected 3D course could not be initialized; refusing a mismatched 2D export"
             }
             if (req.mechanicalAudio) {

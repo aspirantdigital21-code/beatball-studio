@@ -85,6 +85,39 @@ internal object GeminiPlanner {
         return models.sortedWith(compareBy<String> { !it.contains("flash") }.thenByDescending { it })
     }
 
+    fun directProps(key: String,model: String,brief: String): PropDirection {
+        require(brief.trim().length in 1..1200)
+        fun choices(values: List<Enum<*>>) = JSONObject().put("type","STRING").put("enum",JSONArray(values.map{it.name}))
+        val fields=JSONObject()
+            .put("kind",choices(PropDirection.Kind.entries))
+            .put("density",choices(PropDirection.Density.entries))
+            .put("arrangement",choices(PropDirection.Arrangement.entries))
+            .put("finish",choices(PropDirection.Finish.entries))
+        val schema=JSONObject().put("type","OBJECT").put("properties",fields)
+            .put("required",JSONArray(listOf("kind","density","arrangement","finish")))
+        val prompt="You are a visual art director for BeatBall. Select a restrained decorative shelf composition " +
+            "using only existing 3D speakers and figurines. Choose NONE if a clean scene is better. " +
+            "Keep the marble corridor empty; the engine places all props. Do not invent new models, coordinates, " +
+            "physics, paths or camera settings. Return only the requested JSON fields. User brief: ${brief.trim()}"
+        val body=JSONObject().put("contents",JSONArray().put(JSONObject().put("parts",
+            JSONArray().put(JSONObject().put("text",prompt)))))
+            .put("generationConfig",JSONObject().put("responseMimeType","application/json")
+                .put("responseSchema",schema).put("maxOutputTokens",2048).put("temperature",.4))
+        val response=request(key,model,"POST",body)
+        try {
+            val candidate=response.getJSONArray("candidates").getJSONObject(0)
+            require(candidate.optString("finishReason") in listOf("STOP",""))
+            val parts=candidate.getJSONObject("content").getJSONArray("parts")
+            val raw=(0 until parts.length()).map{parts.getJSONObject(it)}.filterNot{it.optBoolean("thought")}
+                .joinToString(""){it.optString("text")}.trim()
+            val json=JSONObject(raw)
+            return PropDirection(PropDirection.Kind.valueOf(json.getString("kind")),
+                PropDirection.Density.valueOf(json.getString("density")),
+                PropDirection.Arrangement.valueOf(json.getString("arrangement")),
+                PropDirection.Finish.valueOf(json.getString("finish")))
+        } catch(e: Exception) { throw RequestError(Failure.RESPONSE) }
+    }
+
     internal fun requestImage(key: String,model: String,prompt: String): JSONObject {
         val body=JSONObject().put("contents",JSONArray().put(JSONObject().put("parts",
             JSONArray().put(JSONObject().put("text",prompt)))))

@@ -434,6 +434,15 @@ class MainActivity : AppCompatActivity() {
             text="Use selected built-in background"
             setOnClickListener { aiBackgroundJob?.cancel(); beatView.applyAiBackground(null) }
         })
+        lookPage.addView(Button(this).apply {
+            text="AI prop director (wall)"
+            isEnabled=beatView.supportsRealisticMode
+            setOnClickListener { showPropDirectionDialog() }
+        })
+        lookPage.addView(Button(this).apply {
+            text="Reset prop direction"
+            setOnClickListener { aiBackgroundJob?.cancel();beatView.applyPropDirection(null) }
+        })
         val paths=PathStyle.values()
         val pathLabels=intArrayOf(R.string.path_classic,R.string.path_auto,R.string.path_zigzag,R.string.path_circle,R.string.path_spiral,R.string.path_wave,R.string.path_free,R.string.path_switchback,R.string.path_braid,R.string.path_fall,R.string.path_cascade,R.string.path_orbit_drop,R.string.path_pendulum,R.string.path_double_step,R.string.path_pinball_bounce,R.string.path_square)
         val pathRow=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
@@ -952,6 +961,53 @@ class MainActivity : AppCompatActivity() {
             sync()
         }
     }
+    private fun showPropDirectionDialog() {
+        if(aiBackgroundJob?.isActive==true || exporting || ExportController.isRunning) return
+        if(beatView.planarCourse) {
+            Toast.makeText(this,"Prop direction supports Vertical wall only",Toast.LENGTH_LONG).show()
+            return
+        }
+        if(!gemini.hasKey) {
+            Toast.makeText(this,R.string.ai_key_missing,Toast.LENGTH_LONG).show()
+            return
+        }
+        val brief=EditText(this).apply {
+            hint="Describe the shelf composition"
+            setText("Elegant sparse brass speakers on alternating sides")
+            filters=arrayOf(android.text.InputFilter.LengthFilter(1200))
+        }
+        MaterialAlertDialogBuilder(this).setTitle("AI prop director (optional)")
+            .setMessage("Uses the existing Gemini text model. One request may use quota. Existing speakers and figurines only; the engine chooses safe positions. No changes to music, camera or physics.")
+            .setView(brief).setNegativeButton(android.R.string.cancel,null)
+            .setPositiveButton("Plan") { _,_ ->
+                val text=brief.text.toString().trim()
+                if(text.isBlank()) return@setPositiveButton
+                aiBackgroundJob=lifecycleScope.launch {
+                    val progress=MaterialAlertDialogBuilder(this@MainActivity).setTitle("Planning props")
+                        .setMessage("Current scene stays unchanged.")
+                        .setNegativeButton(android.R.string.cancel){_,_->aiBackgroundJob?.cancel()}
+                        .setCancelable(false).show()
+                    try {
+                        val direction=withContext(Dispatchers.IO) {
+                            val key=gemini.readKey() ?: throw GeminiPlanner.RequestError(GeminiPlanner.Failure.MISSING)
+                            GeminiPlanner.directProps(key,gemini.model,text)
+                        }
+                        progress.dismiss()
+                        MaterialAlertDialogBuilder(this@MainActivity).setTitle("Review prop direction")
+                            .setMessage("Props: ${direction.kind.name}\nDensity: ${direction.density.name}\nArrangement: ${direction.arrangement.name}\nFinish: ${direction.finish.name}\n\nApplies to Vertical wall; reset anytime.")
+                            .setNegativeButton(android.R.string.cancel,null)
+                            .setPositiveButton("Apply"){_,_->
+                                if(!beatView.planarCourse && !ExportController.isRunning)
+                                    beatView.applyPropDirection(direction)
+                            }.show()
+                    } catch(e: CancellationException) { throw e }
+                    catch(e: Exception) {
+                        Toast.makeText(this@MainActivity,"${aiError(e)}. Previous props unchanged.",Toast.LENGTH_LONG).show()
+                    } finally { progress.dismiss() }
+                }
+            }.show()
+    }
+
     private fun showAiBackgroundDialog() {
         if(aiBackgroundJob?.isActive==true || exporting || ExportController.isRunning) return
         if(!gemini.hasKey) {
@@ -1042,7 +1098,8 @@ class MainActivity : AppCompatActivity() {
             realisticMode = beatView.realisticMode,
             mechanicalAudio = beatView.realisticMode && mechanicalAudioExport,
             planarCourse = beatView.planarCourse,
-            aiBackgroundPath = beatView.aiBackgroundPath
+            aiBackgroundPath = beatView.aiBackgroundPath,
+            propDirection = beatView.propDirection
         )
         val label = beatView.overlayConfig.title.ifBlank { score?.plan?.title.orEmpty() }
         ExportController.startMp4Export(this, req, targetUri, label)

@@ -99,6 +99,7 @@ class FilamentStage(
     private var aiWallInstance: MaterialInstance?=null
     private var aiWallTexture: Texture?=null
     private var aiWallPath: String?=null
+    var propDirection: PropDirection?=null
 
     // Ball entities (lit + glass + crystal variants so we switch cleanly with 0 allocations)
     private val ballLitEntity: Int
@@ -1448,6 +1449,16 @@ class FilamentStage(
     }
 
     private fun updateProps3D(cx: Float, cy: Float, bg: BackgroundId, pulse: Double) {
+        val directed=propDirection
+        if(directed!=null) {
+            val placements=DirectedProps.visible(directed,cy)
+            var idx=0
+            for(p in placements.take(PROP_POOL)) {
+                renderProp(propSlots[idx++],p.x,p.y,p.toy,p.color,0f,1f,0.018f*pulse.toFloat())
+            }
+            while(idx<PROP_POOL) setPropInScene(propSlots[idx++],false)
+            return
+        }
         val showSpeakers = (bg == BackgroundId.SPEAKER_WALL)
         val showToys = (bg == BackgroundId.TOY_WALL)
         if (!showSpeakers && !showToys) {
@@ -1474,32 +1485,36 @@ class FilamentStage(
             val slot = propSlots[idx++]
             val col = palette[Math.floorMod(i * 3 + j * 5, palette.size)]
 
-            if (slot.isToy != showToys) {
-                slot.isToy = showToys
-                swapEntityMesh(slot.body, if (showToys) meshToy else meshBox, slot.bodyMat)
-            }
-            // Floating 3D wall shelf protruding from Z=0..0.75
-            setTransform(slot.shelf, px, py - 0.55f, 0.36f, 0f, 0f, 0f, 1.15f, 0.12f, 0.72f)
-
-            if (showSpeakers) {
-                // 3D beveled speaker box + tweeter + pulsing 3D woofer cone
-                setTransform(slot.body, px, py + 0.05f, 0.38f, 0f, 0f, 0f, 0.76f * thump, 1.08f * thump, 0.64f * thump)
-                slot.bodyMat.setLit(col, col, 0xffffffff.toInt(), metallic = 0.10f, roughness = 0.42f, clearCoat = 0.25f)
-                setTransform(slot.detail1, px, py + 0.34f, 0.70f + coneOut * 0.4f, 0f, 0f, 0f, 0.13f, 0.13f, 0.08f)
-                setTransform(slot.detail2, px, py - 0.12f, 0.70f + coneOut, 0f, 0f, 0f, 0.26f * thump, 0.26f * thump, 0.10f)
-            } else {
-                // 3D sculpted studio figurine bobbing gently on oak shelf
-                setTransform(slot.body, px, py - 0.48f, 0.38f, 0f, (sin(i * 1.7 + j) * 18.0).toFloat(), 0f, 0.85f / thump, 0.85f * thump, 0.85f / thump)
-                slot.bodyMat.setLit(col, col, 0xffffffff.toInt(), metallic = 0.04f, roughness = 0.26f, clearCoat = 0.72f)
-                // Two subtle glossy 3D eyes on front of head
-                setTransform(slot.detail1, px - 0.10f, py + 0.42f, 0.66f, 0f, 0f, 0f, 0.055f, 0.055f, 0.055f)
-                setTransform(slot.detail2, px + 0.10f, py + 0.42f, 0.66f, 0f, 0f, 0f, 0.055f, 0.055f, 0.055f)
-            }
-            setPropInScene(slot, true)
+            renderProp(slot,px,py,showToys,col,(sin(i * 1.7 + j) * 18.0).toFloat(),thump,coneOut)
         }
         while (idx < PROP_POOL) {
             setPropInScene(propSlots[idx++], false)
         }
+    }
+
+    private fun renderProp(slot: PropSlot,px: Float,py: Float,toy: Boolean,col: Int,yaw: Float,thump: Float,coneOut: Float) {
+        if (slot.isToy != toy) {
+            slot.isToy = toy
+            swapEntityMesh(slot.body, if (toy) meshToy else meshBox, slot.bodyMat)
+        }
+        // Floating 3D wall shelf protruding from Z=0..0.75
+        setTransform(slot.shelf, px, py - 0.55f, 0.36f, 0f, 0f, 0f, 1.15f, 0.12f, 0.72f)
+
+        if (!toy) {
+            // 3D beveled speaker box + tweeter + pulsing 3D woofer cone
+            setTransform(slot.body, px, py + 0.05f, 0.38f, 0f, 0f, 0f, 0.76f * thump, 1.08f * thump, 0.64f * thump)
+            slot.bodyMat.setLit(col, col, 0xffffffff.toInt(), metallic = 0.10f, roughness = 0.42f, clearCoat = 0.25f)
+            setTransform(slot.detail1, px, py + 0.34f, 0.70f + coneOut * 0.4f, 0f, 0f, 0f, 0.13f, 0.13f, 0.08f)
+            setTransform(slot.detail2, px, py - 0.12f, 0.70f + coneOut, 0f, 0f, 0f, 0.26f * thump, 0.26f * thump, 0.10f)
+        } else {
+            // 3D sculpted studio figurine bobbing gently on oak shelf
+            setTransform(slot.body, px, py - 0.48f, 0.38f, 0f, yaw, 0f, 0.85f / thump, 0.85f * thump, 0.85f / thump)
+            slot.bodyMat.setLit(col, col, 0xffffffff.toInt(), metallic = 0.04f, roughness = 0.26f, clearCoat = 0.72f)
+            // Two subtle glossy 3D eyes on front of head
+            setTransform(slot.detail1, px - 0.10f, py + 0.42f, 0.66f, 0f, 0f, 0f, 0.055f, 0.055f, 0.055f)
+            setTransform(slot.detail2, px + 0.10f, py + 0.42f, 0.66f, 0f, 0f, 0f, 0.055f, 0.055f, 0.055f)
+        }
+        setPropInScene(slot, true)
     }
 
     private fun updateTrailAndParticles3D(t: Double, bi: Int, started: Boolean, accent: Int, wallBounce: Boolean, scaleX: Float, scaleY: Float, ySign: Float) {
