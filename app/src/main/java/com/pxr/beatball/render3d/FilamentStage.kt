@@ -706,6 +706,7 @@ class FilamentStage(
     }
 
     private val camSample = FloatArray(2)
+    private val cinematicPlanner = CinematicFraming.Planner()
 
     /** 11-tap raised-cosine (Hann) dolly filter over [t - 0.55s, t + 0.75s]: zero jitter, zero stop-start lurch! */
     private fun smoothWallCameraAt(t: Double, out: FloatArray) {
@@ -994,11 +995,17 @@ class FilamentStage(
         val eyeX = cx + shake + if (isCeramicFloor) 0.65f else -2.25f
         val eyeY = cy + if (isCeramicFloor) -4.4f else 3.35f
         val eyeZ = dist * if (isCeramicFloor) 1.0f else 0.96f
-        camera.lookAt(
-            eyeX.toDouble(), eyeY.toDouble(), eyeZ.toDouble(),
-            (cx + shake).toDouble(), cy.toDouble(), 0.52,
-            0.0, 1.0, 0.0
-        )
+        if (wallBounce && realisticMode && wallPadsX.size == timeline.beats.size) {
+            val pose=cinematicPlanner.at(t,zoom,framing,viewportW.toDouble()/viewportH.coerceAtLeast(1),
+                stableGuideRadius(),::wallBallAt)
+            camera.lookAt(pose.eyeX,pose.eyeY,pose.eyeZ,pose.x,pose.y,pose.z,0.0,1.0,0.0)
+        } else {
+            camera.lookAt(
+                eyeX.toDouble(), eyeY.toDouble(), eyeZ.toDouble(),
+                (cx + shake).toDouble(), cy.toDouble(), 0.52,
+                0.0, 1.0, 0.0
+            )
+        }
 
         val wallMode = when (activeBg) {
             BackgroundId.PURPLE_TILES, BackgroundId.TILES -> 1f
