@@ -162,6 +162,8 @@ class FilamentStage(
 
     private var wallPadsX = FloatArray(0)
     private var geometricWall=false
+    private var geometricPadBeat=Int.MIN_VALUE
+    private var geometricPadSelection:List<Int> = emptyList()
     private var wallPadsY = FloatArray(0)
     private var wallTilts = FloatArray(0)
     private var wallGuides = emptyArray<WallMechanics.Guide?>()
@@ -463,6 +465,8 @@ class FilamentStage(
         val startedNs=System.nanoTime()
         val n=tl.beats.size
         geometricWall=VerticalPatterns.supports(tl.pathStyle)
+        geometricPadBeat=Int.MIN_VALUE
+        geometricPadSelection=emptyList()
         val preferred=if(geometricWall) VerticalPatterns.build(n,tl.pathStyle,tl.seed)
         else WallPathLayout.build(tl.beats,tl.pathStyle,tl.seed) { i ->
             val hit=tl.score?.hits?.getOrNull(i)
@@ -1137,10 +1141,20 @@ class FilamentStage(
         if (hitLightInst != 0) lm.setIntensity(hitLightInst, 0f)
 
         // Loops can bring older and later pads back into the same visible area.
-        val visiblePads=if(wallBounce && geometricWall) timeline.beats.indices
-            .filter{abs(wallPadsX[it]-cx)<=8.5f && abs(wallPadsY[it]-cy)<=12f}
-            .sortedBy{if(it==bi || it==bi+1) -1f else hypot(wallPadsX[it]-cx,wallPadsY[it]-cy)}
-            else first..last
+        val visiblePads:Iterable<Int> = if(wallBounce && geometricWall) {
+            if(geometricPadBeat!=bi) {
+                geometricPadBeat=bi
+                val current=bi.coerceIn(0,timeline.beats.lastIndex)
+                val next=(current+1).coerceAtMost(timeline.beats.lastIndex)
+                val mid=(timeline.beats[current]+timeline.beats[next])*.5
+                val mx=stableCamera.targetX(mid,::evalWallPathAt).toFloat()
+                val my=stableCamera.targetY(mid,::evalWallPathAt).toFloat()
+                geometricPadSelection=timeline.beats.indices.sortedBy {
+                    if(it==current || it==next) -1f else hypot(wallPadsX[it]-mx,wallPadsY[it]-my)
+                }.take(PAD_POOL).sorted()
+            }
+            geometricPadSelection
+        } else first..last
         for (i in visiblePads) {
             if (slotIdx >= PAD_POOL) break
             // NO BLOCKING SOLID BASE where a Ladder, Slider (RAIL) or Hollow Glass Pipe (CHUTE) starts!
@@ -1150,7 +1164,7 @@ class FilamentStage(
             val pad = timeline.pads[i]
             val px = if (wallBounce && i < wallPadsX.size) wallPadsX[i] else (pad.x * scaleX).toFloat()
             val py = if (wallBounce && i < wallPadsY.size) wallPadsY[i] else (pad.y * scaleY * ySign).toFloat()
-            if (abs(px - cx) > 8.5f || abs(py - cy) > 12.0f) continue
+            if (!(wallBounce && geometricWall) && (abs(px - cx) > 8.5f || abs(py - cy) > 12.0f)) continue
 
             val slot = padSlots[slotIdx++]
             val age = t - timeline.beats[i]
