@@ -99,7 +99,7 @@ internal object PadContact {
         for (factor in paraFactors) consider(Flight(from,to,preferred*factor))?.let { return it }
         for (factor in normFactors) consider(Flight(from,to,h*factor))?.let { return it }
         // The cubic leaves and approaches along the surface normals instead of cutting corners.
-        for (depth in floatArrayOf(0f, 0.25f, 0.45f, 0.65f, 0.85f)) {
+        for (depth in floatArrayOf(0f, 0.10f, 0.22f, 0.36f)) {
             for (handle in floatArrayOf(0.42f, 0.65f, 0.90f, 1.20f, 1.55f)) {
                 val a = Point(from.x + (source?.nx ?: 0f)*handle, from.y + (source?.ny ?: 1f)*handle)
                 val b = Point(to.x + (target?.nx ?: 0f)*handle, to.y + (target?.ny ?: 1f)*handle)

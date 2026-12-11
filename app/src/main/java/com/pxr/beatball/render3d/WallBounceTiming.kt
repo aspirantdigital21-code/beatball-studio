@@ -2,9 +2,7 @@ package com.pxr.beatball.render3d
 
 import kotlin.math.*
 
-/** Authored fallback motion: preserve contacts, minimize unnecessary upward speed.
- * This is not a physical simulation when the musical interval cannot support fixed gravity.
- */
+/** Smooth rhythmic parabolic arc: every beat gets a real upward pop and clean gravity drop. */
 internal object WallBounceTiming {
     fun progress(time:Double,start:Double,end:Double):Float {
         val span=end-start
@@ -17,18 +15,21 @@ internal object WallBounceTiming {
         val dx=to.x-from.x
         val dy=to.y-from.y
         val t=(if(dt.isFinite()) dt.toFloat() else .001f).coerceAtLeast(.001f)
-        // Derivatives of the parabola at u=0 and 1 are (dx,dy +/- 4h).
-        // Require a small positive outgoing and negative incoming normal velocity.
         val snx=source?.nx ?: 0f;val sny=(source?.ny ?: 1f).coerceAtLeast(.15f)
         val tnx=target?.nx ?: 0f;val tny=(target?.ny ?: 1f).coerceAtLeast(.15f)
         val margin=.35f*t
         val depart=(margin-dx*snx-dy*sny)/(4f*sny)
         val arrive=(margin+dx*tnx+dy*tny)/(4f*tny)
         val minimum=max(0f,max(depart,arrive))+.005f
-        val gravity=RealisticMotion.GRAVITY*t*t/8f
-        // Do not impose a large nominal-gravity apex over long, authored intervals.
-        return max(minimum,min(gravity,WallMechanics.normalHeight(dy,dt)))
+        // Real upward bounce apex proportional to beat duration (smooth, weighty parabola)
+        val drop=max(0f,-dy)
+        val apex=(t*0.72f).coerceIn(0.14f,0.58f)
+        val s1=sqrt(drop+apex); val s2=sqrt(apex)
+        val smoothArc=((s1+s2)*(s1+s2))*0.25f
+        val normal=WallMechanics.normalHeight(dy,dt)
+        return max(minimum,min(smoothArc,normal*0.92f))
     }
+
     fun peakSpeed(f:PadContact.Flight,dt:Double):Float {
         if(!dt.isFinite() || dt<=0.0) return 0f
         var peak=0f

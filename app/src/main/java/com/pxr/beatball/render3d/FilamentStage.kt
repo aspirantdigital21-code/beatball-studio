@@ -905,8 +905,8 @@ class FilamentStage(
             view.setDynamicResolutionOptions(View.DynamicResolutionOptions().apply {
                 enabled=fastPreview
                 homogeneousScaling=true
-                minScale=0.55f
-                maxScale=0.85f
+                minScale=0.80f
+                maxScale=0.80f
                 quality=View.QualityLevel.LOW
             })
         }
