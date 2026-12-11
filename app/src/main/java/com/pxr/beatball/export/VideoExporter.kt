@@ -233,7 +233,7 @@ object VideoExporter {
                     if (uri != null) preparedAudio = requireNotNull(prepareAudio(context,uri,safeDuration)) { "Unable to prepare source audio" }
                 } else {
                     require(safeDuration <= 185.0) { "Mechanical audio supports exports up to 185 seconds" }
-                    val source = if (uri != null) requireNotNull(decodeAudioForExport(context,uri,safeDuration,true)) { "Unable to decode source audio" }
+                    val source = if (uri != null) requireNotNull(decodeAudioForExport(context,uri,safeDuration)) { "Unable to decode source audio" }
                         else AudioDecoder.Pcm(FloatArray(0),48_000)
                     val coroutine = currentCoroutineContext()
                     val mixed = MechanicalAudio.mix(source.samples,source.sampleRate,safeDuration,events) { coroutine.ensureActive() }
@@ -420,7 +420,7 @@ object VideoExporter {
         return outFormat?.let { PreparedAudio(it, out.toByteArray(), packets) }
     }
 
-    private suspend fun decodeAudioForExport(context: Context, uri: Uri, durationSec: Double, fullDuration: Boolean = false): AudioDecoder.Pcm? {
+    private suspend fun decodeAudioForExport(context: Context, uri: Uri, durationSec: Double): AudioDecoder.Pcm? {
         if (uri.scheme == "file" && uri.path != null) {
             val file = File(requireNotNull(uri.path))
             if (file.exists() && file.length() > 44) {
@@ -445,7 +445,10 @@ object VideoExporter {
                 }
             }
         }
-        return if (fullDuration) AudioDecoder.decode(context,uri,ceil(durationSec).toInt().coerceIn(1,185)) else AudioDecoder.decode(context, uri)
+        // Audio analysis is capped at 90 seconds, export decoding is not.
+        // The supported decoder bound is explicit rather than silently truncating audio.
+        require(durationSec<=185.0) { "PCM export supports up to 185 seconds" }
+        return AudioDecoder.decode(context,uri,ceil(durationSec).toInt().coerceIn(1,185))
     }
 
     private fun createMediaStoreMuxer(context: Context, fileName: String): MuxerHandle {

@@ -98,7 +98,10 @@ class BeatView(
                 val began=System.nanoTime()
                 val hasStarted=started()
                 // The audio clock is the master. HUD and 3D use the same submitted timestamp.
-                val t=if(hasStarted) time()+offset+(if(isPlaying) 0.016 else 0.0) else intro
+                // One display interval is a presentation estimate, separate from the user's sync offset.
+                val refresh=display?.refreshRate?.takeIf{it.isFinite() && it>=30f} ?: 60f
+                val lead=if(isPlaying) (1.0/refresh).coerceIn(.008,.025) else 0.0
+                val t=if(hasStarted) time()+offset+lead else intro
                 val accepted=s.renderFrame(t,hasStarted,frameTimeNanos)
                 if(isPlaying) previewStats.record(frameTimeNanos,System.nanoTime()-began,accepted)?.let {
                     android.util.Log.i("BeatBallPerf",it)
@@ -196,6 +199,7 @@ class BeatView(
 
     fun setTimeline(t: Timeline) {
         currentTimeline = t
+        lastSceneTime=null
         intro = (t.beats.firstOrNull() ?: 0.0) - .9
         stage?.setTimeline(t)
         fallback2d?.renderer?.setTimeline(t)
