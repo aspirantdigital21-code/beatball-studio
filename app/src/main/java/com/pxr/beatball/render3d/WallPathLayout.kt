@@ -5,7 +5,7 @@ import kotlin.math.*
 
 /** Redesigned downward wall choreography with bisector pad tilt and timing-aware drops. */
 internal object WallPathLayout {
-    const val LIMIT=1.42f
+    const val LIMIT=1.78f
     const val MIN_DISTANCE=1.30f
     const val MIN_DX=0.46f
     data class Layout(val x: FloatArray,val y: FloatArray,val tilt: FloatArray)
@@ -25,7 +25,7 @@ internal object WallPathLayout {
         val xs=FloatArray(n); val ys=FloatArray(n); val tilts=FloatArray(n)
         val mirror=if ((seed and 1L)==0L) 1f else -1f
         val phase=((seed ushr 1) and 255L).toFloat()*0.19f
-        val width=0.94f+((seed ushr 9) and 15L).toFloat()*0.004f
+        val width=1.18f+((seed ushr 9) and 15L).toFloat()*0.004f
         var rng=(seed xor 0x9e3779b9L) and 0xffffffffL
         fun random(): Float {
             rng=(rng*1664525L+1013904223L) and 0xffffffffL

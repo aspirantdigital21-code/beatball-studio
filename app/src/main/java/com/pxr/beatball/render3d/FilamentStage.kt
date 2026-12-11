@@ -593,7 +593,7 @@ class FilamentStage(
         var reboundCandidates=0
         var reboundCorrected=0
         var reboundUnresolved=0
-        for(i in 1 until wallFlights.size) {
+        if (realisticMode) for(i in 1 until wallFlights.size) {
             if(wallGuides[i-1]!=null || wallGuides[i]!=null) continue
             val source=wallContacts[i] ?: continue
             if(wallContacts[i+1]==null) continue

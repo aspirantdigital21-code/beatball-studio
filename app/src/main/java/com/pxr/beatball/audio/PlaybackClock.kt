@@ -26,8 +26,11 @@ internal class PlaybackClock {
         val error=target-predicted
         // After a long scheduling pause, use a fresh forward audio anchor.
         // Do not turn a small negative correction into backwards marble motion.
-        val next=if(dt>.25 || abs(error)>.25) target
-            else predicted+error.coerceIn(-dt*.20,dt*.20)
+        val next=when {
+            dt>.25 || abs(error)>.25 -> target
+            abs(error)<.035 -> predicted
+            else -> predicted+error.coerceIn(-dt*.08,dt*.08)
+        }
         position=next.coerceIn(position.coerceAtMost(duration),duration)
         return position
     }
