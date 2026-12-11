@@ -26,7 +26,7 @@ class PathLayoutTest {
                 for(i in 2 until a.pads.size) {
                     val p=a.pads[i-2];val q=a.pads[i-1];val r=a.pads[i]
                     val delta=atan2(r.y-q.y,r.x-q.x)-atan2(q.y-p.y,q.x-p.x)
-                    assertTrue(abs(atan2(sin(delta),cos(delta)))<=1.200001)
+                    assertTrue(abs(atan2(sin(delta),cos(delta)))<=if(mode==PathStyle.SQUARE) PI/2+0.000001 else 1.200001)
                 }
             }
         }

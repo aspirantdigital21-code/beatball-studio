@@ -50,6 +50,7 @@ internal object WallPathLayout {
                 PathStyle.PENDULUM -> alternating*(0.74f+0.65f*abs(sin(k*0.21f)))
                 PathStyle.DOUBLE_STEP -> { drop=if(k%2==0) 0.88f else 1.19f; val side=if(((k-1)/2)%2==0) 1f else -1f; side*(if(k%2==1) 0.66f else 1.34f) }
                 PathStyle.PINBALL_BOUNCE -> floatArrayOf(-1.36f,1.36f,-0.22f,1.24f,-1.18f)[k%5]
+                PathStyle.SQUARE -> { drop=if(k%3==0) 1.70f else 0.92f; floatArrayOf(-1.32f,-0.44f,0.44f,1.32f,0.44f,-0.44f)[(k-1)%6] }
                 else -> random()*2.70f-1.35f
             }*mirror*width
             val desired=target.coerceIn(-LIMIT,LIMIT)

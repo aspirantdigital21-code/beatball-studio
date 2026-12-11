@@ -36,12 +36,20 @@ class BeatView(
     private val hudView = HudOverlayView(context)
 
     private var currentTheme: Theme = ThemeRegistry.default
+    private var currentBackground: BackgroundId? = null
+    private var currentShot = ShotMode.THEME
+    private var currentFilter = SceneFilter.ORIGINAL
+    private var currentTransition = TransitionStyle.CROSSFADE
+    private var currentSmooth = false
     private var currentTimeline: Timeline = Timeline(doubleArrayOf())
     private var intro = 0.0
     private var attached = false
     private var lastHudNs = 0L
 
-    var realisticMode = false; set(value) { field = value; stage?.setRealisticMode(value); requestRender() }
+    var planarCourse = false
+        set(value) { field = value; if(value && realisticMode) realisticMode=false; stage?.setPlanarCourse(value); requestRender() }
+    var realisticMode = false
+        set(value) { field = value; if(value && planarCourse) planarCourse=false; stage?.setRealisticMode(value); requestRender() }
     val supportsRealisticMode: Boolean get() = stage != null
 
     var offset = 0.0; set(value) { field = value; fallback2d?.invalidate(); requestRender() }
@@ -108,30 +116,35 @@ class BeatView(
     }
 
     fun setSmoothPlayback(enabled: Boolean) {
+        currentSmooth = enabled
         stage?.smoothPlayback = enabled
         fallback2d?.renderer?.smoothPlayback = enabled
         requestRender()
     }
 
     fun setFilter(filter: SceneFilter) {
+        currentFilter = filter
         stage?.setFilter(filter)
         fallback2d?.renderer?.setFilter(filter)
         requestRender()
     }
 
     fun setShot(shot: ShotMode) {
+        currentShot = shot
         stage?.setShot(shot)
         fallback2d?.renderer?.setShot(shot)
         requestRender()
     }
 
     fun setTransition(transition: TransitionStyle) {
+        currentTransition = transition
         stage?.setTransition(transition)
         fallback2d?.renderer?.setTransition(transition)
         requestRender()
     }
 
     fun setBackground(id: BackgroundId?) {
+        currentBackground = id
         stage?.setBackground(id)
         fallback2d?.renderer?.setBackground(id)
         requestRender()
@@ -177,7 +190,13 @@ class BeatView(
         val headless = runCatching {
             FilamentStage(context, width, height).apply {
                 setTheme(currentTheme)
+                setPlanarCourse(this@BeatView.planarCourse)
                 setRealisticMode(this@BeatView.realisticMode)
+                setBackground(currentBackground)
+                setShot(currentShot)
+                setFilter(currentFilter)
+                setTransition(currentTransition)
+                smoothPlayback = currentSmooth
                 setTimeline(currentTimeline)
                 zoom = this@BeatView.zoom
                 trailLength = this@BeatView.trailLength

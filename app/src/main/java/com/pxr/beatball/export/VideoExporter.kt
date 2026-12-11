@@ -64,7 +64,8 @@ object VideoExporter {
         val fps: Int = 60,
         val bitRate: Int = 12_000_000,
         val realisticMode: Boolean = false,
-        val mechanicalAudio: Boolean = false
+        val mechanicalAudio: Boolean = false,
+        val planarCourse: Boolean = false
     )
 
     private data class AudioPacket(val offset: Int, val size: Int, val ptsUs: Long, val flags: Int)
@@ -138,6 +139,7 @@ object VideoExporter {
         val stage3d = runCatching {
             FilamentStage(context, req.width, req.height).apply {
                 setTheme(req.theme)
+                setPlanarCourse(req.planarCourse)
                 setRealisticMode(req.realisticMode)
                 setBackground(req.backgroundOverride)
                 setShot(req.shot)

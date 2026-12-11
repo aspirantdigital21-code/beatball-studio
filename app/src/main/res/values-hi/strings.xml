@@ -155,4 +155,8 @@
 <string name="theme_crystal_aqua">क्रिस्टल एक्वा</string>
     <string name="realistic_motion_experimental">वास्तविक गति (प्रायोगिक, दीवार वाले दृश्य)</string>
     <string name="mechanical_audio_export">मैकेनिकल ASMR ध्वनि (केवल वास्तविक MP4 निर्यात)</string>
+    <string name="course_geometry">कोर्स की ज्यामिति</string>
+    <string name="course_wall">वर्टिकल वॉल</string>
+    <string name="course_planar">समतल पैटर्न (क्लासिक)</string>
+    <string name="path_square">वर्ग</string>
 </resources>

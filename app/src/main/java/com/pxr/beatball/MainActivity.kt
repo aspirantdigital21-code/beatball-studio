@@ -348,14 +348,25 @@ class MainActivity : AppCompatActivity() {
         beatView.setFilter(settings.filter)
         beatView.setTransition(settings.transition)
         beatView.setSmoothPlayback(settings.smoothPlayback)
+        beatView.planarCourse = settings.planarCourse
         val physicsCheck = CheckBox(this).apply {
             setText(R.string.realistic_motion_experimental)
             setTextColor(0xffd1d5e7.toInt())
             isChecked = false
-            isEnabled = beatView.supportsRealisticMode
+            isEnabled = beatView.supportsRealisticMode && !settings.planarCourse
             setOnCheckedChangeListener { _, enabled ->
                 player.pause()
                 beatView.realisticMode = enabled
+            }
+        }
+        option(lookPage,R.string.course_geometry,listOf(false,true),
+            listOf(R.string.course_wall,R.string.course_planar),settings.planarCourse) { planar ->
+            if (settings.planarCourse != planar) {
+                player.pause()
+                if (planar) physicsCheck.isChecked=false
+                settings.planarCourse=planar
+                beatView.planarCourse=planar
+                physicsCheck.isEnabled=beatView.supportsRealisticMode && !planar
             }
         }
         lookPage.addView(physicsCheck, LinearLayout.LayoutParams(-1, -2))
@@ -413,7 +424,7 @@ class MainActivity : AppCompatActivity() {
             }
         }
         val paths=PathStyle.values()
-        val pathLabels=intArrayOf(R.string.path_classic,R.string.path_auto,R.string.path_zigzag,R.string.path_circle,R.string.path_spiral,R.string.path_wave,R.string.path_free,R.string.path_switchback,R.string.path_braid,R.string.path_fall,R.string.path_cascade,R.string.path_orbit_drop,R.string.path_pendulum,R.string.path_double_step,R.string.path_pinball_bounce)
+        val pathLabels=intArrayOf(R.string.path_classic,R.string.path_auto,R.string.path_zigzag,R.string.path_circle,R.string.path_spiral,R.string.path_wave,R.string.path_free,R.string.path_switchback,R.string.path_braid,R.string.path_fall,R.string.path_cascade,R.string.path_orbit_drop,R.string.path_pendulum,R.string.path_double_step,R.string.path_pinball_bounce,R.string.path_square)
         val pathRow=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
         lookPage.addView(pathRow)
         val titleInput = EditText(this).apply {
@@ -878,6 +889,9 @@ class MainActivity : AppCompatActivity() {
         val path = settings.path
         val seed = settings.seed
         layoutJob?.cancel()
+        player.pause()
+        ready = false
+        sync()
         layoutJob = lifecycleScope.launch {
             val timeline = withContext(Dispatchers.Default) {
                 if (generated != null) {
@@ -894,6 +908,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             currentTimeline = timeline
+            savedRun = savedRun?.copy(path=path)
             beatView.setTimeline(timeline)
             ready = timeline.beats.size >= 2
             if (r != null) {
@@ -928,7 +943,8 @@ class MainActivity : AppCompatActivity() {
             audioUri = currentAudioUri,
             durationSec = dur,
             realisticMode = beatView.realisticMode,
-            mechanicalAudio = beatView.realisticMode && mechanicalAudioExport
+            mechanicalAudio = beatView.realisticMode && mechanicalAudioExport,
+            planarCourse = beatView.planarCourse
         )
         val label = beatView.overlayConfig.title.ifBlank { score?.plan?.title.orEmpty() }
         ExportController.startMp4Export(this, req, targetUri, label)

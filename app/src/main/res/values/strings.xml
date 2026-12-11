@@ -155,4 +155,8 @@
 <string name="theme_crystal_aqua">Crystal Aqua</string>
     <string name="realistic_motion_experimental">Realistic motion (experimental, wall scenes)</string>
     <string name="mechanical_audio_export">Mechanical ASMR audio (realistic MP4 export only)</string>
+    <string name="course_geometry">Course geometry</string>
+    <string name="course_wall">Vertical wall</string>
+    <string name="course_planar">Planar patterns (Classic)</string>
+    <string name="path_square">Square</string>
 </resources>

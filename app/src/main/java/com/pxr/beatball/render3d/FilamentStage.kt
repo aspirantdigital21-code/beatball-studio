@@ -162,6 +162,7 @@ class FilamentStage(
     private var wallFlights = emptyArray<PadContact.Flight>()
     private var wallContacts = emptyArray<PadContact.Pad?>()
     private var realisticMode = false
+    private var planarCourse = false
     private var clearPipeLook = false
     private val headlessLighting = headlessWidth > 0 && headlessHeight > 0
     private var lightingProfile: StudioLighting.Profile? = null
@@ -412,8 +413,14 @@ class FilamentStage(
         camera.setProjection(38.0, w.toDouble() / h.toDouble(), 0.2, 80.0, Camera.Fov.VERTICAL)
     }
 
+    fun setPlanarCourse(enabled: Boolean) {
+        planarCourse = enabled
+        if (enabled && realisticMode) setRealisticMode(false)
+    }
+
     fun setRealisticMode(enabled: Boolean) {
         if (realisticMode == enabled) return
+        if (enabled) planarCourse = false
         realisticMode = enabled
         buildWallLayout(timeline)
     }
@@ -454,6 +461,7 @@ class FilamentStage(
             wallPadsX = xs; wallPadsY = ys; wallTilts = tilts
             wallGuides = emptyArray(); wallFlights = emptyArray(); wallContacts = emptyArray()
             realisticGuides = emptyArray(); realisticSpins = emptyArray()
+            cameraEnvelope = StableWallCamera.Envelope()
             return
         }
         wallPadsX = xs
@@ -557,6 +565,7 @@ class FilamentStage(
         } else {
             realisticGuides = emptyArray(); realisticSpins = emptyArray()
         }
+        cameraEnvelope=stableCamera.envelope(tl.beats,::evalWallPathAt,::wallBallAt)
     }
 
     /** Evaluates raw piecewise-linear wall path position at any time st (used by smooth camera filter). */
@@ -566,14 +575,15 @@ class FilamentStage(
         if (st <= timeline.beats[0]) { out[0] = wallPadsX[0]; out[1] = wallPadsY[0]; return }
         if (st >= timeline.beats[n - 1]) { out[0] = wallPadsX[n - 1]; out[1] = wallPadsY[n - 1]; return }
         val idx = timeline.beatIndex(st).coerceIn(0, n - 2)
-        val dt = (timeline.beats[idx + 1] - timeline.beats[idx]).coerceAtLeast(0.02)
+        val dt = timeline.beats[idx + 1] - timeline.beats[idx]
         val u = ((st - timeline.beats[idx]) / dt).coerceIn(0.0, 1.0).toFloat()
         out[0] = wallPadsX[idx] + (wallPadsX[idx + 1] - wallPadsX[idx]) * u
         out[1] = wallPadsY[idx] + (wallPadsY[idx + 1] - wallPadsY[idx]) * u
     }
 
     private val camSample = FloatArray(2)
-    private val cinematicPlanner = CinematicFraming.Planner()
+    private val stableCamera = StableWallCamera()
+    private var cameraEnvelope = StableWallCamera.Envelope()
 
     /** 11-tap raised-cosine (Hann) dolly filter over [t - 0.55s, t + 0.75s]: zero jitter, zero stop-start lurch! */
     private fun smoothWallCameraAt(t: Double, out: FloatArray) {
@@ -666,20 +676,13 @@ class FilamentStage(
 
     /** Foley events from the retained wall guides, not the requested guides that may have been rejected. */
     internal fun mechanicalEvents(offset: Double): List<MechanicalAudio.Event> {
-        if (!realisticMode || timeline.beats.size<2) return emptyList()
+        if (!realisticMode || planarCourse || timeline.beats.size<2) return emptyList()
         val events=ArrayList<MechanicalAudio.Event>()
-        fun wallAt(time: Double): Boolean {
-            val i=timeline.beatIndex(time).coerceIn(0,timeline.beats.lastIndex)
-            val section=timeline.score?.hits?.getOrNull(i)?.section ?: BackgroundSequence.section(i)
-            val bg=backgroundOverride ?: timeline.score?.plan?.scenes?.getOrNull(section)?.let { BackgroundId.valueOf(it.floor.name) } ?: theme.background
-            return bg !in listOf(BackgroundId.PURPLE_TILES,BackgroundId.TILES,BackgroundId.MARBLE,BackgroundId.NEON_GRID)
-        }
         fun emit(t: Double,kind: MechanicalAudio.Kind,strength: Float) {
-            if(wallAt(t)) events.add(MechanicalAudio.Event(t-offset,kind,strength.coerceIn(0f,1f)))
+            events.add(MechanicalAudio.Event(t-offset,kind,strength.coerceIn(0f,1f)))
         }
         for(i in timeline.beats.indices) {
             val t=timeline.beats[i]
-            if(!wallAt(t)) continue
             val guide=wallGuides.getOrNull(i)
             val strength=timeline.impactAt(i).toFloat()
             if(guide==null) {
@@ -693,7 +696,7 @@ class FilamentStage(
                 continue
             }
             val travel=realisticGuides.getOrNull(i) ?: continue
-            val dt=(timeline.beats[i+1]-t).coerceAtLeast(0.04)
+            val dt=timeline.beats[i+1]-t
             fun timeAtParameter(p: Float): Double {
                 var lo=0f; var hi=1f
                 repeat(20) { val mid=(lo+hi)*0.5f; if(travel.parameter(mid)<p) lo=mid else hi=mid }
@@ -730,9 +733,9 @@ class FilamentStage(
             out[0] = wallPadsX[i]; out[1] = wallPadsY[i]; return
         }
         val guide = wallGuides.getOrNull(i)
-        val dt = (timeline.beats[i + 1] - timeline.beats[i]).coerceAtLeast(0.04)
+        val dt = timeline.beats[i + 1] - timeline.beats[i]
         val hold = if (realisticMode || guide != null) 0.0 else timeline.contactDuration(i)
-        val u = ((t - timeline.beats[i] - hold) / (dt - hold).coerceAtLeast(0.02)).coerceIn(0.0, 1.0).toFloat()
+        val u = ((t - timeline.beats[i] - hold) / (dt - hold)).coerceIn(0.0, 1.0).toFloat()
         if (guide != null) {
             val radius = stableGuideRadius()
             val p = realisticGuides.getOrNull(i)?.at(u) ?: guide.marble(u, radius, radius)
@@ -789,8 +792,9 @@ class FilamentStage(
             ?: plannedScene?.let { BackgroundId.valueOf(it.floor.name) }
             ?: theme.background
 
-        val isCeramicFloor = activeBg in listOf(BackgroundId.PURPLE_TILES, BackgroundId.TILES, BackgroundId.MARBLE, BackgroundId.NEON_GRID)
-        val wallBounce = !isCeramicFloor
+        // Background changes materials only. Course orientation is an explicit independent setting.
+        val isCeramicFloor = planarCourse
+        val wallBounce = !planarCourse
         val studio = applyStudioLighting(wallBounce && realisticMode)
 
         val clear = renderer.clearOptions
@@ -822,7 +826,8 @@ class FilamentStage(
         val scaleX = if (wallBounce) WORLD_SCALE_X else WORLD_SCALE
         val scaleY = if (wallBounce) WORLD_SCALE_Y else WORLD_SCALE
         // Ensure ALL path styles fall naturally DOWNWARD (-Y in 3D) in wall-mounted mode!
-        val isDownwardLayout = timeline.pathStyle in listOf(PathStyle.FALL_ZIGZAG, PathStyle.CASCADE, PathStyle.ORBIT_DROP)
+        val isDownwardLayout = timeline.pathStyle in listOf(PathStyle.FALL_ZIGZAG, PathStyle.CASCADE, PathStyle.ORBIT_DROP,
+            PathStyle.PENDULUM,PathStyle.DOUBLE_STEP,PathStyle.PINBALL_BOUNCE)
         val ySign = if (wallBounce && !isDownwardLayout) 1f else -1f
 
         val bx: Float
@@ -842,16 +847,19 @@ class FilamentStage(
         val cx: Float
         val cy: Float
         if (wallBounce && wallPadsX.size == timeline.beats.size) {
-            smoothWallCameraAt(t, camSample)
-            cx = camSample[0]
-            cy = camSample[1]
+            cx = 0f
+            cy = stableCamera.targetY(t,::evalWallPathAt).toFloat()
         } else {
             cx = (camPos.x * scaleX).toFloat()
             cy = (camPos.y * scaleY * ySign).toFloat()
         }
 
         val camStyle = shot.camera ?: theme.camera
-        val framing = if (shot == ShotMode.THEME) plannedScene?.framing?.scale ?: 1f else shot.scale
+        // Never let a theme scene change zoom or camera pose in the middle of a wall course.
+        val framing = if (shot == ShotMode.THEME) {
+            if (wallBounce) timeline.score?.plan?.scenes?.firstOrNull()?.framing?.scale ?: 1f
+            else plannedScene?.framing?.scale ?: 1f
+        } else shot.scale
         // Respect Smooth mode & Dynamic shot: rock-steady tripod/dolly by default (zero dizzy shake or zoom-punch!)
         val allowMotionFx = !smoothPlayback && shot == ShotMode.DYNAMIC
         val zoomPulse = if (allowMotionFx) (camStyle.zoomPunch * 0.22 * pulse).toFloat() else 0f
@@ -862,9 +870,9 @@ class FilamentStage(
         val eyeX = cx + shake + if (isCeramicFloor) 0.65f else -2.25f
         val eyeY = cy + if (isCeramicFloor) -4.4f else 3.35f
         val eyeZ = dist * if (isCeramicFloor) 1.0f else 0.96f
-        if (wallBounce && realisticMode && wallPadsX.size == timeline.beats.size) {
-            val pose=cinematicPlanner.at(t,zoom,framing,viewportW.toDouble()/viewportH.coerceAtLeast(1),
-                stableGuideRadius(),::wallBallAt)
+        if (wallBounce) {
+            val d=stableCamera.distance(cameraEnvelope,zoom,framing,viewportW.toDouble()/viewportH.coerceAtLeast(1),stableGuideRadius())
+            val pose=CinematicFraming.Pose(0.0,cy.toDouble(),StableWallCamera.TARGET_Z,d)
             camera.lookAt(pose.eyeX,pose.eyeY,pose.eyeZ,pose.x,pose.y,pose.z,0.0,1.0,0.0)
         } else {
             camera.lookAt(
@@ -933,7 +941,7 @@ class FilamentStage(
         } ?: theme.ball.material
 
         val useGlass = ballMatType in listOf(BallMaterial.GLASS, BallMaterial.RUBY, BallMaterial.EMBER_GLASS, BallMaterial.RAINBOW_MARBLE, BallMaterial.CRYSTAL)
-        val useCrystalMesh = (ballMatType == BallMaterial.RUBY || theme.ball.shape == BallShape.DIAMOND)
+        val useCrystalMesh = !realisticMode && (ballMatType == BallMaterial.RUBY || theme.ball.shape == BallShape.DIAMOND)
         val chosenBall = when {
             useCrystalMesh -> ballCrystalEntity
             useGlass -> ballGlassEntity
@@ -949,7 +957,7 @@ class FilamentStage(
                 bi < 0 -> 0f
                 bi >= timeline.beats.lastIndex -> realisticSpins.lastOrNull()?.at(1f) ?: 0f
                 else -> {
-                    val dt = (timeline.beats[bi+1]-timeline.beats[bi]).coerceAtLeast(0.04)
+                    val dt = timeline.beats[bi+1]-timeline.beats[bi]
                     val u = ((t-timeline.beats[bi])/dt).coerceIn(0.0,1.0).toFloat()
                     realisticSpins.getOrNull(bi)?.at(u) ?: 0f
                 }
@@ -1167,7 +1175,9 @@ class FilamentStage(
         updateRails3D(t, first, last, bi, accent, scaleX, scaleY, ySign, wallBounce, ballRadius)
 
         // Update 3D Background Props (Beat-Reactive Speakers or Sculpted Figurines on Floating Shelves)
-        updateProps3D(cx, cy, activeBg, pulse)
+        if (wallBounce && realisticMode) {
+            for (slot in propSlots) setPropInScene(slot,false)
+        } else updateProps3D(cx, cy, activeBg, pulse)
 
         // Update 3D Glowing Trail & 3D Impact Particles
         updateTrailAndParticles3D(t, bi, started, accent, wallBounce, scaleX, scaleY, ySign)
@@ -1474,7 +1484,7 @@ class FilamentStage(
                 val pad = timeline.pads[bi]
                 val px = if (wallBounce && bi < wallPadsX.size) wallPadsX[bi] else (pad.x * scaleX).toFloat()
                 val py = if (wallBounce && bi < wallPadsY.size) wallPadsY[bi] else (pad.y * scaleY * ySign).toFloat()
-                val burst = min(14, theme.particle.count)
+                val burst = min(if (wallBounce && realisticMode) 3 else 14, theme.particle.count)
                 val fade = (1.0 - age / life).toFloat().coerceIn(0f, 1f)
                 for (k in 0 until burst) {
                     val seed = 12345 + bi * 197 + k * 17
