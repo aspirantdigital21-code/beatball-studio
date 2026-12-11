@@ -161,6 +161,7 @@ class FilamentStage(
     private var wallFlights = emptyArray<PadContact.Flight>()
     private var wallContacts = emptyArray<PadContact.Pad?>()
     private var realisticMode = false
+    private var clearPipeLook = false
     private var realisticGuides = emptyArray<RealisticMotion.GuideTravel?>()
     private var realisticSpins = emptyArray<RealisticMotion.Spin>()
     private val wallBall = FloatArray(3)
@@ -627,11 +628,24 @@ class FilamentStage(
                 wallContacts[i], wallContacts[i+1], obstacles, wallGuides.getOrNull(i-1))
         }
         if (realisticMode) {
-            realisticGuides = Array(max(0,n-1)) { i -> wallGuides[i]?.let { RealisticMotion.GuideTravel(it,radius) } }
+            realisticGuides = Array(max(0,n-1)) { i ->
+                wallGuides[i]?.let { guide ->
+                    val travel = RealisticMotion.GuideTravel(guide,radius)
+                    val obstacles = (max(0,i-3)..min(n-1,i+4)).mapNotNull { wallContacts[it] }
+                    val previous = wallGuides.getOrNull(i-1)
+                    val safe = travel.offset <= 0f || (0..128).all { k ->
+                        val p = travel.point(k/128f)
+                        obstacles.all { it.clearance(PadContact.Point(p.x,p.y)) >= -0.002f } &&
+                            (previous == null || previous.clearance(p) >= 0f)
+                    }
+                    if (safe) travel else RealisticMotion.GuideTravel(guide,radius,lowerBore=false)
+                }
+            }
             var angle = 0f
+            var omega: Float? = null
             realisticSpins = Array(max(0,n-1)) { i ->
-                RealisticMotion.spin(angle,contactPoints[i],contactPoints[i+1],tl.beats[i+1]-tl.beats[i],radius,realisticGuides[i])
-                    .also { angle = it.at(1f) % 360f }
+                RealisticMotion.spin(angle,contactPoints[i],contactPoints[i+1],tl.beats[i+1]-tl.beats[i],radius,realisticGuides[i],omega)
+                    .also { angle = it.at(1f) % 360f; omega = it.exitOmega }
             }
         } else {
             realisticGuides = emptyArray(); realisticSpins = emptyArray()
@@ -761,8 +775,7 @@ class FilamentStage(
         val u = ((t - timeline.beats[i] - hold) / (dt - hold).coerceAtLeast(0.02)).coerceIn(0.0, 1.0).toFloat()
         if (guide != null) {
             val radius = stableGuideRadius()
-            val progress = realisticGuides.getOrNull(i)?.parameter(u) ?: u
-            val p = guide.marble(progress, radius, radius)
+            val p = realisticGuides.getOrNull(i)?.at(u) ?: guide.marble(u, radius, radius)
             out[0] = p.x; out[1] = p.y
         } else {
             val p = wallFlights[i].at(u)
@@ -805,6 +818,14 @@ class FilamentStage(
 
         val isCeramicFloor = activeBg in listOf(BackgroundId.PURPLE_TILES, BackgroundId.TILES, BackgroundId.MARBLE, BackgroundId.NEON_GRID)
         val wallBounce = !isCeramicFloor
+        val wantClearPipe = wallBounce && realisticMode
+        if (clearPipeLook != wantClearPipe) {
+            clearPipeLook = wantClearPipe
+            pipeGlassMat.setGlass(0xffd8eef8.toInt(), 0xff8ce8ff.toInt(),
+                roughness = if (wantClearPipe) 0.045f else 0.16f,
+                transmission = if (wantClearPipe) 0.96f else 0.80f,
+                ior = 1.46f, clearCoat = 0.95f, swirlMode = 0f, pulse = 0f)
+        }
         val scaleX = if (wallBounce) WORLD_SCALE_X else WORLD_SCALE
         val scaleY = if (wallBounce) WORLD_SCALE_Y else WORLD_SCALE
         // Ensure ALL path styles fall naturally DOWNWARD (-Y in 3D) in wall-mounted mode!

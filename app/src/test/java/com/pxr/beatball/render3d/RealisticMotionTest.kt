@@ -33,6 +33,33 @@ class RealisticMotionTest {
         assertTrue(travel.distance(0.75f)-travel.distance(0.5f)>travel.distance(0.25f))
         assertEquals(-travel.length/0.16*180/Math.PI,travel.spin(1f).toDouble(),0.001)
     }
+    @Test fun boreOffsetIsDownwardAndMaintainsEndpoints() {
+        for (direction in listOf(-1f,1f)) {
+            val guide=WallMechanics.Guide(Motion.CHUTE,0,WallMechanics.Point(0f,0f),WallMechanics.Point(direction*2f,-1f))
+            for (r in listOf(0.145f,0.16f,0.195f)) {
+                val travel=RealisticMotion.GuideTravel(guide,r)
+                val mid=(guide.start+guide.end)*0.5f
+                val center=guide.center(mid)
+                val p=travel.point(mid)
+                assertTrue(travel.offset>0f)
+                assertTrue(p.y<center.y)
+                assertTrue(kotlin.math.hypot(p.x-center.x,p.y-center.y)+r < WallMechanics.PIPE_RADIUS*WallMechanics.PIPE_INNER_RATIO)
+                assertEquals(guide.a,travel.at(0f))
+                assertEquals(guide.b,travel.at(1f))
+                assertEquals(guide.center(guide.start),travel.point(guide.start))
+                assertEquals(guide.center(guide.end),travel.point(guide.end))
+            }
+        }
+    }
+    @Test fun airborneSpinContinuesAcrossReversingFlight() {
+        val guide=WallMechanics.Guide(Motion.CHUTE,0,WallMechanics.Point(-1f,0f),WallMechanics.Point(1f,-1f))
+        val travel=RealisticMotion.GuideTravel(guide,0.16f)
+        val rolling=RealisticMotion.spin(0f,p(-1f,0f),p(1f,-1f),0.7,0.16f,travel)
+        val airborne=RealisticMotion.spin(rolling.at(1f),p(1f,-1f),p(-1f,-2f),0.4,0.16f,null,rolling.exitOmega)
+        assertEquals(rolling.at(1f).toDouble(),airborne.at(0f).toDouble(),0.0001)
+        assertEquals(rolling.exitOmega.toDouble(),airborne.exitOmega.toDouble(),0.0001)
+        assertTrue(airborne.at(1f)<airborne.at(0f))
+    }
     @Test fun impactDeflectionOnlyMovesAwayFromBall() {
         assertEquals(0.0,RealisticMotion.deflection(0.0,1.0).toDouble(),0.0)
         for(i in 0..200) assertTrue(RealisticMotion.deflection(i/1000.0,1.0)>=0f)
