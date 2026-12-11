@@ -189,6 +189,7 @@ class FilamentStage(
     private val samplePos = Timeline.Position()
     private val tmpMat = FloatArray(16)
     private val transformStamps=android.util.SparseArray<TransformStamp>()
+    private val tubeStamps=Array(RAIL_SEG_POOL){TransformStamp()}
     private val railMaterialBindings=arrayOfNulls<MaterialInstance>(RAIL_SEG_POOL)
     private class LitStamp {
         var base:Int?=null;var b:Int?=null;var acc:Int?=null;var em:Int?=null
@@ -789,9 +790,9 @@ class FilamentStage(
         // The wall-clock time is for Filament; the caller's media timestamp controls scene animation.
         var accepted=renderer.beginFrame(sc,System.nanoTime())
         var retries=0
-        while(!accepted && retries<8) {
+        while(!accepted && retries<60) {
             engine.flushAndWait()
-            Thread.sleep(4)
+            Thread.sleep(10)
             retries++
             accepted=renderer.beginFrame(sc,System.nanoTime())
         }
@@ -1192,7 +1193,8 @@ class FilamentStage(
                 val mid=(timeline.beats[current]+timeline.beats[next])*.5
                 val mx=stableCamera.targetX(mid,::evalWallPathAt).toFloat()
                 val my=stableCamera.targetY(mid,::evalWallPathAt).toFloat()
-                geometricPadSelection=timeline.beats.indices.sortedBy {
+                val padCount=min(timeline.beats.size,min(wallPadsX.size,wallPadsY.size))
+                geometricPadSelection=(0 until padCount).sortedBy {
                     if(it==current || it==next) -1f else hypot(wallPadsX[it]-mx,wallPadsY[it]-my)
                 }.take(PAD_POOL).sorted()
             }
@@ -1534,7 +1536,7 @@ class FilamentStage(
             railMaterialBindings[idx]=material
         }
         // Tube endpoints, radius and derived transform remain constant until a pool slot is reused.
-        val stamp=transformStamps[e] ?: TransformStamp().also{transformStamps.put(e,it)}
+        val stamp=tubeStamps[idx]
         if(!stamp.changed(x0,y0,z0,x1,y1,z1,radius,-1f,-1f)) {
             if(!railSegInScene[idx]) {scene.addEntity(e);railSegInScene[idx]=true}
             return

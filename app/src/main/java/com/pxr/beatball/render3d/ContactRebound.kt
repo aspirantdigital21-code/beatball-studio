@@ -13,6 +13,7 @@ internal object ContactRebound {
     }
 
     fun velocity(f:PadContact.Flight,dt:Double,end:Boolean):Velocity {
+        if(!dt.isFinite() || dt<=0.0) return Velocity(0f,0f)
         val t=dt.toFloat()
         val a=f.c1;val b=f.c2
         return if(a!=null && b!=null) {
@@ -54,6 +55,7 @@ internal object ContactRebound {
             val impulse=-(1f+e)*normal
             val vx=incoming.x+impulse*source.nx
             val vy=incoming.y+impulse*source.ny
+            if(!consistent(incoming,Velocity(vx,vy),source)) continue
             val a=PadContact.Point(current.from.x+vx*t/3f,current.from.y+vy*t/3f)
             val b=PadContact.Point(current.to.x-arrival.x*t/3f,current.to.y-arrival.y*t/3f)
             val minX=min(current.from.x,current.to.x)-1f

@@ -109,7 +109,7 @@ class Renderer {
             c.save()
             c.scale(scale,scale*.6f)
             val tile=TilesBackground.SIZE
-            backgrounds[order.indexOf(id)].draw(c,0,ceil(w/scale/tile).toInt(),0,ceil(h/(scale*.6f)/tile).toInt())
+            backgrounds[order.indexOf(id).coerceAtLeast(0)].draw(c,0,ceil(w/scale/tile).toInt(),0,ceil(h/(scale*.6f)/tile).toInt())
             c.restore()
             return
         }
