@@ -1007,7 +1007,8 @@ class MainActivity : AppCompatActivity() {
                         dialog.show()
                     } catch(e: CancellationException) { throw e }
                     catch(e: Exception) {
-                        Toast.makeText(this@MainActivity,"AI background failed. Previous background unchanged.",Toast.LENGTH_LONG).show()
+                        val detail=if(e is GeminiPlanner.RequestError) aiError(e) else "Unable to decode or store the image"
+                        Toast.makeText(this@MainActivity,"$detail. Previous background unchanged.",Toast.LENGTH_LONG).show()
                     } finally { progress.dismiss() }
                 }
             }.show()

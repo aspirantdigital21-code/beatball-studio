@@ -203,7 +203,7 @@ class BeatView(
                 setPlanarCourse(this@BeatView.planarCourse)
                 setRealisticMode(this@BeatView.realisticMode)
                 setBackground(currentBackground)
-                check(setAiBackground(this@BeatView.aiBackgroundPath))
+                if(!setAiBackground(this@BeatView.aiBackgroundPath)) { destroy(); error("AI background unavailable") }
                 setShot(currentShot)
                 setFilter(currentFilter)
                 setTransition(currentTransition)

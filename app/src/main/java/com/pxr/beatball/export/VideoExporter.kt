@@ -143,7 +143,7 @@ object VideoExporter {
                 setPlanarCourse(req.planarCourse)
                 setRealisticMode(req.realisticMode)
                 setBackground(req.backgroundOverride)
-                check(setAiBackground(req.aiBackgroundPath)) { "AI background unavailable" }
+                if(!setAiBackground(req.aiBackgroundPath)) { destroy(); error("AI background unavailable") }
                 setShot(req.shot)
                 setFilter(req.filter)
                 setTransition(req.transition)
