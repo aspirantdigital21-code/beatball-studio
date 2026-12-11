@@ -1249,7 +1249,7 @@ class FilamentStage(
                     if (!(wallBounce && realisticMode)) slot.padMat.setLit(
                         padCol, padCol, theme.pad.edge,
                         metallic = 0.62f, roughness = 0.22f, clearCoat = 0.60f, reflectance = 0.68f,
-                        emissiveColor = padCol, emissiveStrength = flash * 2.2f,
+                        emissiveColor = padCol, emissiveStrength = flash * 1.65f,
                         flash = flash, pulse = pulse.toFloat()
                     )
                     if (!(wallBounce && realisticMode)) placeMountingPair(slot, mpx, mpy - 0.05f, rotDeg, spread = 0.22f, rodLen = Z_PAD_FRONT, twin = true)
@@ -1257,7 +1257,7 @@ class FilamentStage(
                 PadShape.DRUM_DISC, PadShape.PLATE -> {
                     // Horizontal cantilevered drum/cymbal paddle (rx = 90 deg puts circular flat face UP +Y!) sticking out from wall!
                     setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT + recoilZ, if(wallBounce) 90f else 0f, 0f, rotDeg, 0.34f, 0.34f, 0.12f)
-                    val idleMetal = 0xff2b313e.toInt()
+                    val idleMetal = Color.rgb((Color.red(padCol)*0.42f+46f).toInt().coerceIn(0,255),(Color.green(padCol)*0.42f+50f).toInt().coerceIn(0,255),(Color.blue(padCol)*0.42f+62f).toInt().coerceIn(0,255))
                     if (!(wallBounce && realisticMode)) slot.padMat.setLit(
                         if (wallBounce) idleMetal else padCol, padCol, padCol,
                         metallic = 0.72f, roughness = 0.24f, clearCoat = 0.72f,
@@ -1269,7 +1269,7 @@ class FilamentStage(
                 PadShape.NEON_CYLINDER -> {
                     // Wall-mounted neon cylinder with visible rear stem + wide steel wall flange bolted to Z=0!
                     setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT + recoilZ, 0f, 0f, rotDeg, 0.20f, 0.20f, 0.52f)
-                    val idleDark = 0xff181d28.toInt()
+                    val idleDark = Color.rgb((Color.red(padCol)*0.48f+28f).toInt().coerceIn(0,255),(Color.green(padCol)*0.48f+32f).toInt().coerceIn(0,255),(Color.blue(padCol)*0.48f+44f).toInt().coerceIn(0,255))
                     if (!(wallBounce && realisticMode)) slot.padMat.setLit(
                         if(wallBounce) idleDark else padCol, padCol, padCol,
                         metallic = 0.32f, roughness = 0.28f, clearCoat = 0.78f,

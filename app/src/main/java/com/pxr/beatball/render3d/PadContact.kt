@@ -88,13 +88,16 @@ internal object PadContact {
         // Prefer the least artificial arc which leaves and approaches the actual surfaces.
         // The old minimum apex was 0.32 world units even for sixteenth-note intervals.
         val preferred=WallBounceTiming.preferredHeight(from,to,dt,source,target)
-        for (factor in floatArrayOf(1f,1.08f,1.20f,1.40f)) {
-            consider(Flight(from,to,preferred*factor))?.let { return it }
+        val paraFactors=floatArrayOf(1f,1.08f,1.18f,1.32f,1.48f,1.65f)
+        val normFactors=floatArrayOf(0.55f,0.75f,0.95f,1.15f,1.35f,1.60f)
+        for (factor in paraFactors) {
+            val f=Flight(from,to,preferred*factor)
+            val d=minClearance(f,pads,previous,extra)
+            if (d>bestClearance) { best=f; bestClearance=d }
+            if (d>=0.006f) return f.copy(checked=true)
         }
-        // Preserve the existing escape candidates for difficult geometry.
-        for (factor in floatArrayOf(0.4f,0.6f,0.8f,1f,1.2f,1.4f)) {
-            consider(Flight(from,to,h*factor))?.let { return it }
-        }
+        for (factor in paraFactors) consider(Flight(from,to,preferred*factor))?.let { return it }
+        for (factor in normFactors) consider(Flight(from,to,h*factor))?.let { return it }
         // The cubic leaves and approaches along the surface normals instead of cutting corners.
         for (depth in floatArrayOf(0f, 0.25f, 0.45f, 0.65f, 0.85f)) {
             for (handle in floatArrayOf(0.42f, 0.65f, 0.90f, 1.20f, 1.55f)) {

@@ -3,19 +3,20 @@ package com.pxr.beatball.render3d
 import com.pxr.beatball.engine.PathStyle
 import kotlin.math.*
 
-/** Downward wall interpretation of each selected path. Geometry is deterministic and shared by preview/export. */
+/** Redesigned downward wall choreography with bisector pad tilt and timing-aware drops. */
 internal object WallPathLayout {
     const val LIMIT=1.42f
     const val MIN_DISTANCE=1.30f
     const val MIN_DX=0.46f
     data class Layout(val x: FloatArray,val y: FloatArray,val tilt: FloatArray)
 
-    fun autoStyle(index: Int): PathStyle = when ((index / 8) % 5) {
-        0 -> PathStyle.ZIGZAG
-        1 -> PathStyle.DOUBLE_STEP
-        2 -> PathStyle.WAVE
-        3 -> PathStyle.CASCADE
-        else -> PathStyle.PENDULUM
+    fun autoStyle(index: Int): PathStyle = when ((index / 12) % 6) {
+        0 -> PathStyle.WAVE
+        1 -> PathStyle.ZIGZAG
+        2 -> PathStyle.SWITCHBACK
+        3 -> PathStyle.PENDULUM
+        4 -> PathStyle.CASCADE
+        else -> PathStyle.PINBALL_BOUNCE
     }
 
     fun build(beats: DoubleArray, mode: PathStyle, seed: Long,
@@ -32,30 +33,64 @@ internal object WallPathLayout {
         }
         for(i in 0 until n-1) {
             val k=i+1
-            val dt=(beats[k]-beats[i]).coerceIn(0.10,1.35).toFloat()
+            val dt=(beats[k]-beats[i]).coerceIn(0.08,1.35).toFloat()
             val style=if(mode==PathStyle.AUTO) planned(i)?.takeUnless { it==PathStyle.AUTO } ?: autoStyle(i) else mode
-            val alternating=if(k%2==1) 1f else -1f
-            var drop=0.82f+min(0.44f,dt*0.62f)
+            val alt=if(k%2==1) 1f else -1f
+            var drop=0.78f+min(0.68f,dt*0.85f)
             val target=when(style) {
-                PathStyle.CLASSIC -> 0.72f*sin(k*1.35f+phase)
-                PathStyle.ZIGZAG -> alternating*(0.99f+min(0.32f,dt*0.38f))
-                PathStyle.FALL_ZIGZAG -> { drop+=0.36f; alternating*0.91f }
-                PathStyle.SWITCHBACK -> floatArrayOf(-1.30f,-0.62f,0.05f,0.73f,1.36f,0.67f,0f,-0.67f)[k%8]
-                PathStyle.CASCADE -> { drop=if(k%4==0) 1.62f else 0.87f; floatArrayOf(-1.32f,-0.66f,0f,0.66f,1.32f,0.66f,0f,-0.66f)[k%8] }
-                PathStyle.WAVE -> 1.30f*sin(k*0.60f+phase)
-                PathStyle.BRAID -> 0.85f*sin(k*0.82f+phase)+0.46f*sin(k*1.64f+0.5f)
-                PathStyle.CIRCULAR -> { val a=k*PI.toFloat()/5f; drop=1.04f+0.30f*abs(sin(a)); 1.37f*cos(a) }
-                PathStyle.SPIRAL -> (0.72f+0.62f*(0.5f+0.5f*sin(k*0.26f)))*sin(k*0.98f+phase)
-                PathStyle.ORBIT_DROP -> { drop=1.05f+0.48f*abs(cos(k*0.62f)); 1.35f*sin(k*0.62f) }
-                PathStyle.PENDULUM -> alternating*(0.74f+0.65f*abs(sin(k*0.21f)))
-                PathStyle.DOUBLE_STEP -> { drop=if(k%2==0) 0.88f else 1.19f; val side=if(((k-1)/2)%2==0) 1f else -1f; side*(if(k%2==1) 0.66f else 1.34f) }
-                PathStyle.PINBALL_BOUNCE -> floatArrayOf(-1.36f,1.36f,-0.22f,1.24f,-1.18f)[k%5]
-                PathStyle.SQUARE -> { drop=if(k%3==0) 1.70f else 0.92f; floatArrayOf(-1.32f,-0.44f,0.44f,1.32f,0.44f,-0.44f)[(k-1)%6] }
-                else -> random()*2.70f-1.35f
+                PathStyle.CLASSIC -> { drop*=0.94f; 0.88f*sin(k*1.18f+phase) }
+                PathStyle.ZIGZAG -> alt*(1.04f+min(0.32f,dt*0.36f))
+                PathStyle.FALL_ZIGZAG -> { drop+=0.48f; alt*0.84f }
+                PathStyle.SWITCHBACK -> {
+                    drop=0.84f+min(0.42f,dt*0.55f)
+                    floatArrayOf(-1.36f,-0.46f,0.46f,1.36f,0.46f,-0.46f)[k%6]
+                }
+                PathStyle.CASCADE -> {
+                    drop=if(k%4==0) 1.72f else 0.86f
+                    floatArrayOf(-1.32f,-0.66f,0f,0.66f,1.32f,0.66f,0f,-0.66f)[k%8]
+                }
+                PathStyle.WAVE -> {
+                    drop=0.82f+0.26f*abs(cos(k*0.56f+phase))+min(0.38f,dt*0.50f)
+                    1.34f*sin(k*0.56f+phase)
+                }
+                PathStyle.BRAID -> {
+                    drop=0.86f+0.22f*abs(sin(k*0.78f))+min(0.34f,dt*0.48f)
+                    0.88f*sin(k*0.78f+phase)+0.48f*cos(k*1.56f+phase)
+                }
+                PathStyle.CIRCULAR -> {
+                    val a=k*PI.toFloat()/5f
+                    drop=0.98f+0.36f*abs(sin(a))
+                    1.36f*cos(a)
+                }
+                PathStyle.SPIRAL -> {
+                    val amp=0.55f+0.82f*(0.5f+0.5f*sin(k*0.24f))
+                    amp*sin(k*1.05f+phase)
+                }
+                PathStyle.ORBIT_DROP -> {
+                    drop=0.95f+0.62f*abs(cos(k*0.58f))
+                    1.36f*sin(k*0.58f+phase*0.25f)
+                }
+                PathStyle.PENDULUM -> alt*(0.56f+0.82f*abs(sin(k*0.19f)))
+                PathStyle.DOUBLE_STEP -> {
+                    drop=if(k%2==0) 0.86f else 1.28f
+                    val side=if(((k-1)/2)%2==0) 1f else -1f
+                    side*(if(k%2==1) 0.58f else 1.34f)
+                }
+                PathStyle.PINBALL_BOUNCE -> {
+                    drop=0.88f+0.34f*((k%3)*0.5f)
+                    floatArrayOf(-1.36f,1.34f,-0.32f,1.28f,-1.24f,0.36f)[k%6]
+                }
+                PathStyle.SQUARE -> {
+                    drop=if(k%3==0) 1.68f else 0.90f
+                    floatArrayOf(-1.32f,-0.44f,0.44f,1.32f,0.44f,-0.44f)[(k-1)%6]
+                }
+                else -> {
+                    val bias=if(xs[i]>=0f) -1f else 1f
+                    bias*(0.45f+random()*0.90f)
+                }
             }*mirror*width
             val desired=target.coerceIn(-LIMIT,LIMIT)
             val prev=xs[i]
-            // Preserve intended target; when too close choose the nearest legal side, not always the opposite wall.
             val left=prev-MIN_DX
             val right=prev+MIN_DX
             val nx=if(abs(desired-prev)>=MIN_DX-0.00001f) desired else {
@@ -64,11 +99,25 @@ internal object WallPathLayout {
                 if(abs(desired-l)<=abs(desired-r)) l else r
             }
             val dx=nx-prev
-            // Small lateral steps get extra vertical clearance instead of turning into full-width zigzags.
             val minimumDrop=sqrt((MIN_DISTANCE*MIN_DISTANCE-dx*dx).coerceAtLeast(0f))
             xs[k]=nx
-            ys[k]=ys[i]-max(drop,minimumDrop+0.02f).coerceAtLeast(0.88f)
-            tilts[i]=(-dx*9.5f).coerceIn(-22f,22f)
+            ys[k]=ys[i]-max(drop,minimumDrop+0.02f).coerceAtLeast(0.86f)
+        }
+        // Bisector tilt aligns each pad's surface normal to reflect incoming motion toward next pad.
+        for(i in 0 until n) {
+            if(i==n-1) { tilts[i]=0f; continue }
+            val outDx=xs[i+1]-xs[i]; val outDy=ys[i+1]-ys[i]
+            val outLen=hypot(outDx,outDy).coerceAtLeast(0.001f)
+            val ox=outDx/outLen; val oy=outDy/outLen
+            val ix: Float; val iy: Float
+            if(i>0) {
+                val inDx=xs[i]-xs[i-1]; val inDy=ys[i]-ys[i-1]
+                val inLen=hypot(inDx,inDy).coerceAtLeast(0.001f)
+                ix=inDx/inLen; iy=inDy/inLen
+            } else { ix=0f; iy=-1f }
+            val nx=ox-ix*0.45f
+            val ny=(oy-iy).coerceAtLeast(0.65f)
+            tilts[i]=(-atan2(nx,ny)*180f/PI.toFloat()).coerceIn(-22f,22f)
         }
         return Layout(xs,ys,tilts)
     }
