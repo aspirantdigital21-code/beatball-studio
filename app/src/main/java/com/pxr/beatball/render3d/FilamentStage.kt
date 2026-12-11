@@ -437,157 +437,24 @@ class FilamentStage(
      * - Bounded horizontally in [-1.52, +1.52] so 5-7 stands stay framed on screen (no empty wall gaps!)
      */
     private fun buildWallLayout(tl: Timeline) {
-        val n = tl.beats.size
-        val xs = FloatArray(n)
-        val ys = FloatArray(n)
-        val tilts = FloatArray(n)
+        val n=tl.beats.size
+        val layout=WallPathLayout.build(tl.beats,tl.pathStyle,tl.seed) { i ->
+            val hit=tl.score?.hits?.getOrNull(i)
+            val scene=hit?.let { tl.score?.plan?.scenes?.getOrNull(it.section) }
+            scene?.path?.takeUnless { it==PathStyle.AUTO } ?: when(hit?.instrument) {
+                Instrument.WOOD -> PathStyle.ZIGZAG
+                Instrument.STEEL -> PathStyle.WAVE
+                Instrument.GLASS -> PathStyle.BRAID
+                Instrument.TUBE -> PathStyle.CIRCULAR
+                null -> null
+            }
+        }
+        val xs=layout.x; val ys=layout.y; val tilts=layout.tilt
         if (n == 0) {
             wallPadsX = xs; wallPadsY = ys; wallTilts = tilts
             wallGuides = emptyArray(); wallFlights = emptyArray(); wallContacts = emptyArray()
             realisticGuides = emptyArray(); realisticSpins = emptyArray()
             return
-        }
-        var x = 0f
-        var y = 0f
-        var side = if ((tl.seed and 1L) == 0L) 1f else -1f
-        var rng = (tl.seed xor 0x9e3779b9L) and 0xffffffffL
-        fun nextRand(): Float {
-            rng = (rng * 1664525L + 1013904223L) and 0xffffffffL
-            return (rng and 0xffffL) / 65535f
-        }
-        val phase = ((tl.seed and 0xffL) * 0.19).toFloat()
-
-        for (i in 0 until n) {
-            xs[i] = x
-            ys[i] = y
-            if (i == n - 1) break
-            val dt = (tl.beats[i + 1] - tl.beats[i]).coerceIn(0.10, 1.35).toFloat()
-            var dy = -(0.62f + min(0.44f, dt * 0.62f))
-
-            // AUTO mode dynamically morphs through 5 signature choreographies every 8 beats!
-            val effectiveStyle = if (tl.pathStyle == PathStyle.AUTO) {
-                when ((i / 8) % 5) {
-                    0 -> PathStyle.ZIGZAG
-                    1 -> PathStyle.DOUBLE_STEP
-                    2 -> PathStyle.WAVE
-                    3 -> PathStyle.CASCADE
-                    else -> PathStyle.PENDULUM
-                }
-            } else tl.pathStyle
-
-            val dx = when (effectiveStyle) {
-                PathStyle.CLASSIC -> {
-                    // Tight elegant center staircase
-                    val targetX = 0.58f * sin((i + 1) * 1.35f)
-                    targetX - x
-                }
-                PathStyle.ZIGZAG, PathStyle.FALL_ZIGZAG -> {
-                    // Clean rhythmic left-right alternating bounce
-                    val mag = 0.94f + min(0.32f, dt * 0.38f)
-                    val targetX = side * mag
-                    side = -side
-                    targetX - x
-                }
-                PathStyle.SWITCHBACK -> {
-                    // 3-step sharp diagonal switchbacks
-                    val s = if ((i / 3) % 2 == 0) 1f else -1f
-                    s * 0.82f
-                }
-                PathStyle.CASCADE -> {
-                    // 4-step downward terrace waterfall
-                    val s = if ((i / 4) % 2 == 0) 1f else -1f
-                    dy *= 0.88f
-                    s * 0.68f
-                }
-                PathStyle.WAVE -> {
-                    // Smooth flowing sinusoidal S-curve
-                    val targetX = 1.28f * sin((i + 1) * 0.72f + phase)
-                    targetX - x
-                }
-                PathStyle.BRAID -> {
-                    // Dual-frequency braided figure-8 weave
-                    val targetX = 0.90f * sin((i + 1) * 0.95f + phase) + 0.44f * cos((i + 1) * 1.90f)
-                    targetX - x
-                }
-                PathStyle.CIRCULAR -> {
-                    // Wide sweeping semi-circular orbital arcs
-                    val arcPhase = ((i + 1) % 8) / 8f * 2f * PI.toFloat()
-                    val targetX = 1.36f * cos(arcPhase)
-                    dy = -(0.52f + 0.42f * abs(sin(arcPhase)))
-                    targetX - x
-                }
-                PathStyle.SPIRAL -> {
-                    // Breathing helical ribbon: widens and tightens smoothly
-                    val amp = 0.45f + 0.95f * (0.5f + 0.5f * sin((i + 1) * 0.28f))
-                    val targetX = amp * sin((i + 1) * 1.15f + phase)
-                    targetX - x
-                }
-                PathStyle.ORBIT_DROP -> {
-                    // Wide sweeping pendulum curve with deeper drops at edges
-                    val targetX = 1.38f * sin((i + 1) * 0.62f)
-                    dy = -(0.58f + 0.42f * abs(cos((i + 1) * 0.62f)))
-                    targetX - x
-                }
-                PathStyle.PENDULUM -> {
-                    // Metronome pendulum: starts narrow in center, swings progressively wider left-right!
-                    val amp = 0.38f + 1.04f * abs(sin((i + 1) * 0.22f))
-                    val targetX = side * amp
-                    side = -side
-                    targetX - x
-                }
-                PathStyle.DOUBLE_STEP -> {
-                    // Iconic ASMR Double-Tap Stairs: 2 quick taps on left, big arc across to 2 taps on right!
-                    val pairSide = if (((i + 1) / 2) % 2 == 0) 1f else -1f
-                    val stepInPair = (i + 1) % 2
-                    val targetX = pairSide * (0.84f + stepInPair * 0.44f)
-                    dy = if (stepInPair == 1) -0.58f else -0.84f
-                    targetX - x
-                }
-                PathStyle.PINBALL_BOUNCE -> {
-                    // Sharp wall-to-wall pinball ricochet with sudden center bumper hits!
-                    val targetX = when ((i + 1) % 5) {
-                        0 -> -1.36f
-                        1 -> 1.36f
-                        2 -> -0.22f
-                        3 -> 1.24f
-                        else -> -1.18f
-                    }
-                    targetX - x
-                }
-                else -> {
-                    // FREE_FLOW: organic deterministic studio bounce
-                    val targetX = (nextRand() * 2.5f - 1.25f)
-                    if (abs(targetX - x) < 0.50f) (if (x > 0f) -0.85f else 0.85f) else (targetX - x)
-                }
-            }
-
-            // CRITICAL COLLISION FIX: Never clamp to the same X (which stacks pads vertically so the ball falls through the upper pad!).
-            // Instead, bounce inward from the wall edge and enforce strict horizontal clearance |dx| >= 0.92f!
-            val minDx = 0.92f
-            var nx = x + dx
-            if (nx > 1.42f || nx < -1.42f) {
-                val dirIn = if (x >= 0f) -1f else 1f
-                nx = (x + dirIn * abs(dx).coerceIn(minDx, 1.38f)).coerceIn(-1.42f, 1.42f)
-            }
-            if (abs(nx - x) < minDx) {
-                val dirIn = if (x >= 0f) -1f else 1f
-                nx = (x + dirIn * minDx).coerceIn(-1.42f, 1.42f)
-                if (abs(nx - x) < minDx) {
-                    nx = (x - dirIn * minDx).coerceIn(-1.42f, 1.42f)
-                }
-            }
-            val realDx = nx - x
-            if (hypot(realDx, dy) < 1.30f) {
-                dy = -sqrt((1.30f * 1.30f - realDx * realDx).coerceAtLeast(0.50f))
-            }
-            x = nx
-            y += dy
-        }
-        for (i in 0 until n) {
-            tilts[i] = if (i < n - 1) {
-                val dxNext = xs[i + 1] - xs[i]
-                (-dxNext * 9.5f).coerceIn(-22f, 22f)
-            } else 0f
         }
         wallPadsX = xs
         wallPadsY = ys

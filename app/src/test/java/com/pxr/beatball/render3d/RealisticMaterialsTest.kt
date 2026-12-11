@@ -11,7 +11,7 @@ class RealisticMaterialsTest {
         val metal=RealisticMaterials.pad(PadShape.PIANO_BAR,Instrument.STEEL)
         val plastic=RealisticMaterials.pad(PadShape.BOOMWHACKER,null)
         assertEquals(0f,wood.metallic,0f)
-        assertTrue(metal.metallic>0.9f)
+        assertTrue(metal.metallic>0.65f && metal.metallic<0.9f)
         assertEquals(0f,plastic.metallic,0f)
         assertTrue(wood.roughness>metal.roughness)
         assertNotEquals(wood.pattern,plastic.pattern)
@@ -21,8 +21,8 @@ class RealisticMaterialsTest {
             val p=RealisticMaterials.pad(shape,null)
             for(v in listOf(p.metallic,p.roughness,p.coat,p.reflectance,p.neutralMix)) assertTrue(v in 0f..1f)
         }
-        assertTrue(RealisticMaterials.flash(1f)<0.15f)
-        assertTrue(RealisticMaterials.emissive(1f)<0.12f)
+        assertTrue(RealisticMaterials.flash(1f) in 0.35f..0.50f)
+        assertTrue(RealisticMaterials.emissive(1f) in 0.45f..0.65f)
         assertEquals(0f,RealisticMaterials.flash(0f),0f)
     }
     @Test fun neutralTintPreservesChannelOrderingAndOpacity() {

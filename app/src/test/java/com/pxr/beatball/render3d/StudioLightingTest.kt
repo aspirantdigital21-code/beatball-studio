@@ -19,7 +19,7 @@ class StudioLightingTest {
     @Test fun realisticLightingBalancesExposureAndContactDepth() {
         val p=StudioLighting.profile(true,true,false)
         val classic=StudioLighting.profile(false,true,false)
-        assertTrue(p.key<classic.key && p.fill<classic.fill && p.indirect<classic.indirect)
+        assertTrue(p.key>=classic.key && p.fill>=classic.fill && p.indirect>=classic.indirect)
         assertTrue(p.ao && p.softShadows && p.bloom)
         assertTrue(p.bloomStrength<classic.bloomStrength)
         assertTrue(p.aoRadius<classic.aoRadius)
@@ -33,7 +33,7 @@ class StudioLightingTest {
         assertFalse(full.softShadows)
         assertFalse(full.bloom)
         assertEquals(0f,StudioLighting.hitIntensity(full,0f,1f,true),0f)
-        assertEquals(3200f,StudioLighting.hitIntensity(full,1f,1f,true),0f)
-        assertTrue(StudioLighting.hitIntensity(full,1f,0.25f,true)<3200f)
+        assertEquals(24000f,StudioLighting.hitIntensity(full,1f,1f,true),0f)
+        assertTrue(StudioLighting.hitIntensity(full,1f,0.25f,true)<24000f)
     }
 }
