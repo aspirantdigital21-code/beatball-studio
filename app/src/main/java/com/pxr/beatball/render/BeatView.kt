@@ -63,6 +63,16 @@ class BeatView(
     private var intro = 0.0
     private var attached = false
     private var lastHudNs = 0L
+    private val previewStats=com.pxr.beatball.render3d.PreviewStats()
+    private var framePending=false
+    private var pausedRetries=0
+    private var lastSceneTime: Double?=null
+    private fun scheduleFrame() {
+        if(attached && stage!=null && !framePending) {
+            framePending=true
+            Choreographer.getInstance().postFrameCallback(frameCallback)
+        }
+    }
 
     var planarCourse: Boolean = false
         set(value) { field = value; if(value && realisticMode) realisticMode=false; stage?.setPlanarCourse(value); requestRender() }
@@ -78,24 +88,32 @@ class BeatView(
 
     private val frameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
+            framePending=false
             if (!attached) return
-            val s = stage
-            val helper = uiHelper
-            if (s != null && helper != null && helper.isReadyToRender) {
-                val isPlaying = playing()
-                // Compensate 1 display VSync (~16ms) when playing so the rendered frame matches the speaker audio!
-                val lead = if (isPlaying) 0.016 else 0.0
-                val t = if (started()) time() + offset + lead else intro
-                s.renderFrame(t, started(), frameTimeNanos)
-                // Throttle 2D HUD redraw to ~20fps so CPU never stalls 60fps 3D rendering
-                if (!isPlaying || frameTimeNanos - lastHudNs >= 50_000_000L) {
-                    lastHudNs = frameTimeNanos
-                    hudView.invalidate()
+            val s=stage
+            val helper=uiHelper
+            val isPlaying=playing()
+            var retry=false
+            if(s!=null && helper!=null && helper.isReadyToRender) {
+                val began=System.nanoTime()
+                val hasStarted=started()
+                // The audio clock is the master. HUD and 3D use the same submitted timestamp.
+                val t=if(hasStarted) time()+offset+(if(isPlaying) 0.016 else 0.0) else intro
+                val accepted=s.renderFrame(t,hasStarted,frameTimeNanos)
+                if(isPlaying) previewStats.record(frameTimeNanos,System.nanoTime()-began,accepted)?.let {
+                    android.util.Log.i("BeatBallPerf",it)
+                } else previewStats.reset()
+                if(accepted) {
+                    lastSceneTime=t
+                    pausedRetries=0
+                    if(!isPlaying || frameTimeNanos-lastHudNs>=50_000_000L) {
+                        lastHudNs=frameTimeNanos;hudView.invalidate()
+                    }
+                } else if(!isPlaying && pausedRetries<5) {
+                    pausedRetries++;retry=true
                 }
             }
-            if (playing()) {
-                Choreographer.getInstance().postFrameCallback(this)
-            }
+            if(isPlaying || retry) scheduleFrame()
         }
     }
 
@@ -192,10 +210,8 @@ class BeatView(
     private fun requestRender() {
         fallback2d?.invalidate()
         hudView.invalidate()
-        if (attached && stage != null) {
-            Choreographer.getInstance().removeFrameCallback(frameCallback)
-            Choreographer.getInstance().postFrameCallback(frameCallback)
-        }
+        pausedRetries=0
+        scheduleFrame()
     }
 
     fun captureFrame(): Bitmap? {
@@ -245,6 +261,8 @@ class BeatView(
     override fun onDetachedFromWindow() {
         attached = false
         Choreographer.getInstance().removeFrameCallback(frameCallback)
+        framePending=false
+        previewStats.reset()
         uiHelper?.detach()
         stage?.destroy()
         stage = null
@@ -257,7 +275,7 @@ class BeatView(
             if (fallback2d != null) return
             val timeline = currentTimeline
             if (timeline.beats.size < 2 || width <= 0 || height <= 0) return
-            val t = if (started()) time() + offset else intro
+            val t = lastSceneTime ?: if (started()) time()+offset else intro
             val score = timeline.score
             val bi = timeline.beatIndex(t)
             val section = if (score != null) score.hits[max(0, bi)].section else BackgroundSequence.section(bi)

@@ -182,7 +182,17 @@ class FilamentStage(
     private val camPos = Timeline.Position()
     private val samplePos = Timeline.Position()
     private val tmpMat = FloatArray(16)
-    private val tmpMat2 = FloatArray(16)
+    private val transformStamps=android.util.SparseArray<TransformStamp>()
+    private val railMaterialBindings=arrayOfNulls<MaterialInstance>(RAIL_SEG_POOL)
+    private class LitStamp {
+        var base:Int?=null;var b:Int?=null;var acc:Int?=null;var em:Int?=null
+        var strength=Float.NaN;var metal=Float.NaN;var rough=Float.NaN;var coat=Float.NaN;var reflect=Float.NaN
+        var mode=Float.NaN;var scale=Float.NaN;var flash=Float.NaN;var pulse=Float.NaN
+    }
+    private val litStamps=java.util.IdentityHashMap<MaterialInstance,LitStamp>()
+    private val linearColors=FloatArray(256){(it/255.0).pow(2.2).toFloat()}
+    private var clearSky:Int?=null
+    private var previewQualityApplied:Boolean?=null
     private var readBuf: ByteBuffer? = null
 
     init {
@@ -696,13 +706,13 @@ class FilamentStage(
     fun renderFrame(t: Double, started: Boolean, frameTimeNanos: Long = System.nanoTime()): Boolean {
         val sc = swapChain ?: return false
         if (viewportW <= 0 || viewportH <= 0) return false
-        updateScene(t, started)
-        if (renderer.beginFrame(sc, frameTimeNanos)) {
+        // Never do scene work for a frame Filament has already rejected.
+        if (!renderer.beginFrame(sc, frameTimeNanos)) return false
+        try {
+            updateScene(t, started)
             renderer.render(view)
-            renderer.endFrame()
-            return true
-        }
-        return false
+        } finally { renderer.endFrame() }
+        return true
     }
 
     /** Renders one deterministic frame into the headless SwapChain and copies upright RGBA pixels into outBitmap. */
@@ -718,17 +728,25 @@ class FilamentStage(
             ?: ByteBuffer.allocateDirect(byteCount).order(ByteOrder.nativeOrder()).also { readBuf = it }
         buf.clear()
 
-        if (renderer.beginFrame(sc, frameTimeNanos)) {
-            renderer.render(view)
-            val desc = Texture.PixelBufferDescriptor(buf, Texture.Format.RGBA, Texture.Type.UBYTE)
-            renderer.readPixels(0, 0, w, h, desc)
-            renderer.endFrame()
+        // Offline output must never reuse a previous bitmap when the GPU rejects a frame.
+        // The wall-clock time is for Filament; the caller's media timestamp controls scene animation.
+        var accepted=renderer.beginFrame(sc,System.nanoTime())
+        var retries=0
+        while(!accepted && retries<8) {
             engine.flushAndWait()
-
-            // Filament readPixels supplies top-down RGBA; HUD is drawn afterwards in Bitmap coordinates.
-            buf.rewind()
-            outBitmap.copyPixelsFromBuffer(buf)
+            Thread.sleep(4)
+            retries++
+            accepted=renderer.beginFrame(sc,System.nanoTime())
         }
+        check(accepted) { "GPU could not render export frame at $t seconds" }
+        try {
+            renderer.render(view)
+            val desc=Texture.PixelBufferDescriptor(buf,Texture.Format.RGBA,Texture.Type.UBYTE)
+            renderer.readPixels(0,0,w,h,desc)
+        } finally { renderer.endFrame() }
+        engine.flushAndWait()
+        buf.rewind()
+        outBitmap.copyPixelsFromBuffer(buf)
     }
 
     // Keep wall collision volume and rendered sphere identical throughout the beat.
@@ -823,6 +841,17 @@ class FilamentStage(
     }
 
     private fun applyStudioLighting(realistic: Boolean): StudioLighting.Profile {
+        val fastPreview=!headlessLighting && smoothPlayback
+        if(previewQualityApplied!=fastPreview) {
+            previewQualityApplied=fastPreview
+            view.setDynamicResolutionOptions(View.DynamicResolutionOptions().apply {
+                enabled=fastPreview
+                homogeneousScaling=true
+                minScale=0.55f
+                maxScale=0.85f
+                quality=View.QualityLevel.LOW
+            })
+        }
         val profile = StudioLighting.profile(realistic,headlessLighting,smoothPlayback)
         if (lightingProfile == profile) return profile
         lightingProfile = profile
@@ -887,10 +916,13 @@ class FilamentStage(
         val wallBounce = !planarCourse
         val studio = applyStudioLighting(wallBounce && realisticMode)
 
-        val clear = renderer.clearOptions
-        clear.clear = true
-        clear.clearColor = floatArrayOf(srgb(Color.red(skyColor)), srgb(Color.green(skyColor)), srgb(Color.blue(skyColor)), 1f)
-        renderer.clearOptions = clear
+        if(clearSky!=skyColor) {
+            clearSky=skyColor
+            val clear=renderer.clearOptions
+            clear.clear=true
+            clear.clearColor=floatArrayOf(srgb(Color.red(skyColor)),srgb(Color.green(skyColor)),srgb(Color.blue(skyColor)),1f)
+            renderer.clearOptions=clear
+        }
 
         if (!hasBeats) {
             setBallVisible(-1)
@@ -905,8 +937,8 @@ class FilamentStage(
         val since = if (bi >= 0) t - timeline.beats[bi] else 9.0
         val pulse = exp(-since * 7.0) * timeline.impactAt(bi)
         val compression = timeline.compressionAt(bi, since)
-        if (planarCourse) PlanarContact.at(timeline,t,ballPos) else timeline.ballAt(t,ballPos)
-        cameraCtrl.at(t, camPos)
+        if (planarCourse) PlanarContact.at(timeline,t,ballPos)
+        else if(wallPadsX.size!=timeline.beats.size) timeline.ballAt(t,ballPos)
 
         val wantClearPipe = wallBounce && realisticMode
         if (clearPipeLook != wantClearPipe) {
@@ -1137,62 +1169,62 @@ class FilamentStage(
             when (shape) {
                 PadShape.PIANO_BAR -> {
                     setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT + recoilZ, 0f, 0f, rotDeg, 0.70f, 0.80f, 0.92f)
-                    slot.padMat.setLit(
+                    if (!(wallBounce && realisticMode)) slot.padMat.setLit(
                         padCol, padCol, theme.pad.edge,
                         metallic = 0.62f, roughness = 0.22f, clearCoat = 0.60f, reflectance = 0.68f,
                         emissiveColor = padCol, emissiveStrength = flash * 2.2f,
                         flash = flash, pulse = pulse.toFloat()
                     )
-                    placeMountingPair(slot, mpx, mpy - 0.05f, rotDeg, spread = 0.22f, rodLen = Z_PAD_FRONT, twin = true)
+                    if (!(wallBounce && realisticMode)) placeMountingPair(slot, mpx, mpy - 0.05f, rotDeg, spread = 0.22f, rodLen = Z_PAD_FRONT, twin = true)
                 }
                 PadShape.DRUM_DISC, PadShape.PLATE -> {
                     // Horizontal cantilevered drum/cymbal paddle (rx = 90 deg puts circular flat face UP +Y!) sticking out from wall!
                     setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT + recoilZ, if(wallBounce) 90f else 0f, 0f, rotDeg, 0.34f, 0.34f, 0.12f)
                     val idleMetal = 0xff2b313e.toInt()
-                    slot.padMat.setLit(
+                    if (!(wallBounce && realisticMode)) slot.padMat.setLit(
                         if (wallBounce) idleMetal else padCol, padCol, padCol,
                         metallic = 0.72f, roughness = 0.24f, clearCoat = 0.72f,
                         emissiveColor = padCol, emissiveStrength = flash * 2.2f,
                         flash = flash, pulse = pulse.toFloat()
                     )
-                    placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0f, rodLen = Z_PAD_FRONT - 0.18f, twin = false)
+                    if (!(wallBounce && realisticMode)) placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0f, rodLen = Z_PAD_FRONT - 0.18f, twin = false)
                 }
                 PadShape.NEON_CYLINDER -> {
                     // Wall-mounted neon cylinder with visible rear stem + wide steel wall flange bolted to Z=0!
                     setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT + recoilZ, 0f, 0f, rotDeg, 0.20f, 0.20f, 0.52f)
                     val idleDark = 0xff181d28.toInt()
-                    slot.padMat.setLit(
+                    if (!(wallBounce && realisticMode)) slot.padMat.setLit(
                         if(wallBounce) idleDark else padCol, padCol, padCol,
                         metallic = 0.32f, roughness = 0.28f, clearCoat = 0.78f,
                         emissiveColor = padCol, emissiveStrength = flash * 2.2f,
                         flash = flash, pulse = pulse.toFloat()
                     )
                     // Visible chrome mounting rod behind cylinder + wide bolted wall flange ring at Z=0
-                    setTransform(slot.rodA, mpx, mpy, Z_PAD_FRONT * 0.34f, 0f, 0f, 0f, 0.065f, 0.065f, Z_PAD_FRONT * 0.68f)
-                    setTransform(slot.sockA, mpx, mpy, 0.035f, 0f, 0f, 0f, 0.26f, 0.26f, 0.07f)
-                    setTransform(slot.rodB, mpx, mpy, -10f, 0f, 0f, 0f, 0.001f, 0.001f, 0.001f)
-                    setTransform(slot.sockB, mpx, mpy, -10f, 0f, 0f, 0f, 0.001f, 0.001f, 0.001f)
+                    if (!(wallBounce && realisticMode)) setTransform(slot.rodA, mpx, mpy, Z_PAD_FRONT * 0.34f, 0f, 0f, 0f, 0.065f, 0.065f, Z_PAD_FRONT * 0.68f)
+                    if (!(wallBounce && realisticMode)) setTransform(slot.sockA, mpx, mpy, 0.035f, 0f, 0f, 0f, 0.26f, 0.26f, 0.07f)
+                    if (!(wallBounce && realisticMode)) setTransform(slot.rodB, mpx, mpy, -10f, 0f, 0f, 0f, 0.001f, 0.001f, 0.001f)
+                    if (!(wallBounce && realisticMode)) setTransform(slot.sockB, mpx, mpy, -10f, 0f, 0f, 0f, 0.001f, 0.001f, 0.001f)
                 }
                 PadShape.BOOMWHACKER, PadShape.TUBE -> {
                     // Compact hollow plastic Boomwhacker tube (length 0.79 vs min gap 1.32 -> ZERO overlap!) with twin visible wall rods & flanges!
                     setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT + recoilZ, 0f, 0f, rotDeg, 0.68f, 0.72f, 0.72f)
-                    slot.padMat.setLit(
+                    if (!(wallBounce && realisticMode)) slot.padMat.setLit(
                         padCol, padCol, padCol,
                         metallic = 0.06f, roughness = 0.22f, clearCoat = 0.82f,
                         emissiveColor = padCol, emissiveStrength = flash * 1.8f,
                         flash = flash, pulse = pulse.toFloat()
                     )
-                    placeMountingPair(slot, mpx, mpy - 0.12f, rotDeg, spread = 0.20f, rodLen = Z_PAD_FRONT, twin = true)
+                    if (!(wallBounce && realisticMode)) placeMountingPair(slot, mpx, mpy - 0.12f, rotDeg, spread = 0.20f, rodLen = Z_PAD_FRONT, twin = true)
                 }
                 PadShape.MECHANICAL -> {
                     if (wallBounce) {
                         setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT + recoilZ, -82f, 0f, rotDeg, 0.95f, 1.05f, 0.95f)
-                        placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0.22f, rodLen = Z_PAD_FRONT - 0.12f, twin = true)
+                        if (!(wallBounce && realisticMode)) placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0.22f, rodLen = Z_PAD_FRONT - 0.12f, twin = true)
                     } else {
                         setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT + recoilZ, 0f, 0f, rotDeg, 1.05f, 1.05f, 1.05f)
-                        placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0.28f, rodLen = Z_PAD_FRONT * 0.58f, twin = true)
+                        if (!(wallBounce && realisticMode)) placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0.28f, rodLen = Z_PAD_FRONT * 0.58f, twin = true)
                     }
-                    slot.padMat.setLit(
+                    if (!(wallBounce && realisticMode)) slot.padMat.setLit(
                         padCol, padCol, 0xffffffff.toInt(),
                         metallic = 0.18f, roughness = 0.24f, clearCoat = 0.82f,
                         flash = flash * 1.15f, pulse = pulse.toFloat()
@@ -1200,12 +1232,12 @@ class FilamentStage(
                 }
                 else -> {
                     setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT + recoilZ, if (wallBounce) 90f else 0f, 0f, rotDeg, 0.36f, 0.36f, 0.16f)
-                    slot.padMat.setLit(
+                    if (!(wallBounce && realisticMode)) slot.padMat.setLit(
                         padCol, padCol, theme.pad.edge,
                         metallic = 0.45f, roughness = 0.28f, clearCoat = 0.50f,
                         flash = flash, pulse = pulse.toFloat()
                     )
-                    placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0f, rodLen = Z_PAD_FRONT - 0.12f, twin = false)
+                    if (!(wallBounce && realisticMode)) placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0f, rodLen = Z_PAD_FRONT - 0.12f, twin = false)
                 }
             }
             // Experimental material profiles retain theme hue without black idle pads or white flash.
@@ -1415,20 +1447,22 @@ class FilamentStage(
 
     private fun placeTubeSegment(idx: Int, x0: Float, y0: Float, z0: Float, x1: Float, y1: Float, z1: Float, radius: Float, isPipe: Boolean, customMat: MaterialInstance? = null) {
         val e = railSegEntities[idx]
-        val rm = engine.renderableManager
-        val inst = rm.getInstance(e)
-        if (customMat != null) {
-            if (railSegIsPipe[idx]) {
-                railSegIsPipe[idx] = false
-                swapEntityMesh(e, meshCyl, customMat)
-            } else if (inst != 0) {
-                rm.setMaterialInstanceAt(inst, 0, customMat)
-            }
-        } else if (railSegIsPipe[idx] != isPipe) {
-            railSegIsPipe[idx] = isPipe
-            swapEntityMesh(e, if (isPipe) meshPipe else meshCyl, if (isPipe) pipeGlassMat else chromeRailMat)
-        } else if (inst != 0 && !isPipe) {
-            rm.setMaterialInstanceAt(inst, 0, chromeRailMat)
+        val material=customMat ?: if(isPipe) pipeGlassMat else chromeRailMat
+        if(railSegIsPipe[idx]!=isPipe) {
+            railSegIsPipe[idx]=isPipe
+            swapEntityMesh(e,if(isPipe) meshPipe else meshCyl,material)
+            railMaterialBindings[idx]=material
+        } else if(railMaterialBindings[idx]!==material) {
+            val rm=engine.renderableManager
+            val inst=rm.getInstance(e)
+            if(inst!=0) rm.setMaterialInstanceAt(inst,0,material)
+            railMaterialBindings[idx]=material
+        }
+        // Tube endpoints, radius and derived transform remain constant until a pool slot is reused.
+        val stamp=transformStamps[e] ?: TransformStamp().also{transformStamps.put(e,it)}
+        if(!stamp.changed(x0,y0,z0,x1,y1,z1,radius,-1f,-1f)) {
+            if(!railSegInScene[idx]) {scene.addEntity(e);railSegInScene[idx]=true}
+            return
         }
         val mx = (x0 + x1) * 0.5f; val my = (y0 + y1) * 0.5f; val mz = (z0 + z1) * 0.5f
         val dx = x1 - x0; val dy = y1 - y0; val dz = z1 - z0
@@ -1640,6 +1674,8 @@ class FilamentStage(
     }
 
     private fun setTransform(entity: Int, tx: Float, ty: Float, tz: Float, rx: Float, ry: Float, rz: Float, sx: Float, sy: Float, sz: Float) {
+        val stamp=transformStamps[entity] ?: TransformStamp().also{transformStamps.put(entity,it)}
+        if(!stamp.changed(tx,ty,tz,rx,ry,rz,sx,sy,sz)) return
         Matrix.setIdentityM(tmpMat, 0)
         Matrix.translateM(tmpMat, 0, tx, ty, tz)
         if (rz != 0f) Matrix.rotateM(tmpMat, 0, rz, 0f, 0f, 1f)
@@ -1656,12 +1692,28 @@ class FilamentStage(
         emissiveColor: Int = 0, emissiveStrength: Float = 0f,
         patternMode: Float = 0f, patternScale: Float = 1f, flash: Float = 0f, pulse: Float = 0f
     ) {
-        setParameter("baseColor", srgb(Color.red(base)), srgb(Color.green(base)), srgb(Color.blue(base)), 1f)
-        setParameter("colorB", srgb(Color.red(b)), srgb(Color.green(b)), srgb(Color.blue(b)), 1f)
-        setParameter("accentColor", srgb(Color.red(acc)), srgb(Color.green(acc)), srgb(Color.blue(acc)), 1f)
-        setParameter("emissive", srgb(Color.red(emissiveColor)), srgb(Color.green(emissiveColor)), srgb(Color.blue(emissiveColor)), emissiveStrength)
-        setParameter("pbrParams", metallic, roughness, clearCoat, reflectance)
-        setParameter("patternParams", patternMode, patternScale, flash, pulse)
+        val c=litStamps[this] ?: LitStamp().also{litStamps[this]=it}
+        if(c.base!=base) {
+            setParameter("baseColor",srgb(Color.red(base)),srgb(Color.green(base)),srgb(Color.blue(base)),1f);c.base=base
+        }
+        if(c.b!=b) {
+            setParameter("colorB",srgb(Color.red(b)),srgb(Color.green(b)),srgb(Color.blue(b)),1f);c.b=b
+        }
+        if(c.acc!=acc) {
+            setParameter("accentColor",srgb(Color.red(acc)),srgb(Color.green(acc)),srgb(Color.blue(acc)),1f);c.acc=acc
+        }
+        if(c.em!=emissiveColor || c.strength!=emissiveStrength) {
+            setParameter("emissive",srgb(Color.red(emissiveColor)),srgb(Color.green(emissiveColor)),srgb(Color.blue(emissiveColor)),emissiveStrength)
+            c.em=emissiveColor;c.strength=emissiveStrength
+        }
+        if(c.metal!=metallic || c.rough!=roughness || c.coat!=clearCoat || c.reflect!=reflectance) {
+            setParameter("pbrParams",metallic,roughness,clearCoat,reflectance)
+            c.metal=metallic;c.rough=roughness;c.coat=clearCoat;c.reflect=reflectance
+        }
+        if(c.mode!=patternMode || c.scale!=patternScale || c.flash!=flash || c.pulse!=pulse) {
+            setParameter("patternParams",patternMode,patternScale,flash,pulse)
+            c.mode=patternMode;c.scale=patternScale;c.flash=flash;c.pulse=pulse
+        }
     }
 
     private fun MaterialInstance.setGlass(
@@ -1674,7 +1726,7 @@ class FilamentStage(
         setParameter("swirlParams", swirlMode, pulse, if(realisticFinish) 1f else 0f, 0f)
     }
 
-    private fun srgb(v: Int): Float = (v.coerceIn(0, 255) / 255.0).pow(2.2).toFloat()
+    private fun srgb(v: Int): Float = linearColors[v.coerceIn(0,255)]
 
     fun destroy() {
         detachSurface()

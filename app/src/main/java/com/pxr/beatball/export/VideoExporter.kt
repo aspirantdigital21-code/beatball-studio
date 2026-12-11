@@ -224,6 +224,8 @@ object VideoExporter {
             check(!(req.realisticMode || req.planarCourse || req.aiBackgroundPath!=null || req.propDirection!=null) || stage3d != null) {
                 "Selected 3D course could not be initialized; refusing a mismatched 2D export"
             }
+            if(req.audioUri!=null && !req.mechanicalAudio)
+                checkNotNull(preparedAudio) { "Source audio could not be prepared; refusing silent export" }
             if (req.mechanicalAudio) {
                 val events = stage3d?.mechanicalEvents(req.offset).orEmpty()
                 val uri = req.audioUri
@@ -238,11 +240,10 @@ object VideoExporter {
                     preparedAudio = requireNotNull(encodePcm(AudioDecoder.Pcm(mixed,source.sampleRate),safeDuration)) { "Unable to encode mechanical audio" }
                 }
             }
-            val frameNs = 1_000_000_000L / req.fps
             for (frame in 0 until totalFrames) {
                 currentCoroutineContext().ensureActive()
                 val t = frame.toDouble() / req.fps + req.offset
-                val ptsNs = frame.toLong() * frameNs
+                val ptsNs = frame.toLong()*1_000_000_000L/req.fps
                 if (stage3d != null) {
                     stage3d.renderToBitmap(t, started = true, bitmap, ptsNs)
                     val score = req.timeline.score
