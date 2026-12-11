@@ -154,4 +154,5 @@
 <string name="theme_cyber_chevron">साइबर शेवरॉन</string>
 <string name="theme_crystal_aqua">क्रिस्टल एक्वा</string>
     <string name="realistic_motion_experimental">वास्तविक गति (प्रायोगिक, दीवार वाले दृश्य)</string>
+    <string name="mechanical_audio_export">मैकेनिकल ASMR ध्वनि (केवल वास्तविक MP4 निर्यात)</string>
 </resources>

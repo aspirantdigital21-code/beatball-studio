@@ -83,6 +83,7 @@ class MainActivity : AppCompatActivity() {
     private var currentDurationSec = 0.0
     private var exportJob: Job? = null
     private var exporting = false
+    private var mechanicalAudioExport = false
     private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
     private val exportListener: (ExportController.State) -> Unit = { st ->
         when (st) {
@@ -358,6 +359,13 @@ class MainActivity : AppCompatActivity() {
             }
         }
         lookPage.addView(physicsCheck, LinearLayout.LayoutParams(-1, -2))
+        lookPage.addView(CheckBox(this).apply {
+            setText(R.string.mechanical_audio_export)
+            setTextColor(0xffd1d5e7.toInt())
+            isChecked = false
+            isEnabled = beatView.supportsRealisticMode
+            setOnCheckedChangeListener { _, enabled -> mechanicalAudioExport = enabled }
+        }, LinearLayout.LayoutParams(-1, -2))
         option(lookPage, R.string.render_quality, listOf(true, false),
             listOf(R.string.quality_smooth, R.string.quality_full), settings.smoothPlayback) {
             if (settings.smoothPlayback != it) {
@@ -919,7 +927,8 @@ class MainActivity : AppCompatActivity() {
             overlayConfig = beatView.overlayConfig,
             audioUri = currentAudioUri,
             durationSec = dur,
-            realisticMode = beatView.realisticMode
+            realisticMode = beatView.realisticMode,
+            mechanicalAudio = beatView.realisticMode && mechanicalAudioExport
         )
         val label = beatView.overlayConfig.title.ifBlank { score?.plan?.title.orEmpty() }
         ExportController.startMp4Export(this, req, targetUri, label)

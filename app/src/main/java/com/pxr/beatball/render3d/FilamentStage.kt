@@ -7,6 +7,7 @@ import android.opengl.Matrix
 import android.view.Surface
 import com.google.android.filament.*
 import com.pxr.beatball.engine.*
+import com.pxr.beatball.audio.MechanicalAudio
 import com.pxr.beatball.render.PlannedLook
 import com.pxr.beatball.render.SceneFilter
 import com.pxr.beatball.render.ShotMode
@@ -791,6 +792,58 @@ class FilamentStage(
                 if (candidate == theme.pad.shape) PadShape.BOOMWHACKER else candidate
             }
         }
+    }
+
+    /** Foley events from the retained wall guides, not the requested guides that may have been rejected. */
+    internal fun mechanicalEvents(offset: Double): List<MechanicalAudio.Event> {
+        if (!realisticMode || timeline.beats.size<2) return emptyList()
+        val events=ArrayList<MechanicalAudio.Event>()
+        fun wallAt(time: Double): Boolean {
+            val i=timeline.beatIndex(time).coerceIn(0,timeline.beats.lastIndex)
+            val section=timeline.score?.hits?.getOrNull(i)?.section ?: BackgroundSequence.section(i)
+            val bg=backgroundOverride ?: timeline.score?.plan?.scenes?.getOrNull(section)?.let { BackgroundId.valueOf(it.floor.name) } ?: theme.background
+            return bg !in listOf(BackgroundId.PURPLE_TILES,BackgroundId.TILES,BackgroundId.MARBLE,BackgroundId.NEON_GRID)
+        }
+        fun emit(t: Double,kind: MechanicalAudio.Kind,strength: Float) {
+            if(wallAt(t)) events.add(MechanicalAudio.Event(t-offset,kind,strength.coerceIn(0f,1f)))
+        }
+        for(i in timeline.beats.indices) {
+            val t=timeline.beats[i]
+            if(!wallAt(t)) continue
+            val guide=wallGuides.getOrNull(i)
+            val strength=timeline.impactAt(i).toFloat()
+            if(guide==null) {
+                val kind=when(padShapeAt(i,true)) {
+                    PadShape.PIANO_BAR -> if(timeline.score?.hits?.getOrNull(i)?.instrument==Instrument.WOOD) MechanicalAudio.Kind.WOOD else MechanicalAudio.Kind.METAL
+                    PadShape.DRUM_DISC,PadShape.PLATE -> MechanicalAudio.Kind.METAL
+                    PadShape.TUBE,PadShape.BOOMWHACKER,PadShape.NEON_CYLINDER -> MechanicalAudio.Kind.TUBE
+                    else -> MechanicalAudio.Kind.GLASS
+                }
+                emit(t,kind,strength)
+                continue
+            }
+            val travel=realisticGuides.getOrNull(i) ?: continue
+            val dt=(timeline.beats[i+1]-t).coerceAtLeast(0.04)
+            fun timeAtParameter(p: Float): Double {
+                var lo=0f; var hi=1f
+                repeat(20) { val mid=(lo+hi)*0.5f; if(travel.parameter(mid)<p) lo=mid else hi=mid }
+                return t+dt*(lo+hi)*0.5
+            }
+            if(guide.motion==Motion.LADDER) {
+                for(r in 0..guide.rungCount) emit(timeAtParameter(guide.rungU(r)),MechanicalAudio.Kind.RUNG,strength*.72f)
+            } else {
+                val start=timeAtParameter(guide.start); val end=timeAtParameter(guide.end)
+                val kind=if(guide.motion==Motion.CHUTE) MechanicalAudio.Kind.PIPE else MechanicalAudio.Kind.ROLL
+                emit(start,if(guide.motion==Motion.CHUTE) MechanicalAudio.Kind.GLASS else MechanicalAudio.Kind.METAL,strength*.40f)
+                var tt=start+0.025
+                while(tt<end) {
+                    val gain=(0.45+0.4*(tt-start)/(end-start).coerceAtLeast(.01)).toFloat()
+                    emit(tt,kind,strength*gain)
+                    tt+=0.035
+                }
+            }
+        }
+        return events
     }
 
     private fun wallBallAt(t: Double, out: FloatArray) {
