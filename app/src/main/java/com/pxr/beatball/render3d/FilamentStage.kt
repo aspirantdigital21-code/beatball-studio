@@ -502,7 +502,7 @@ class FilamentStage(
         var requestedGuides=0
         for (i in n - 2 downTo 0) {
             val motion = tl.motionAfter(i)
-            if (motion == Motion.BOUNCE) continue
+            if (motion == Motion.BOUNCE || tl.beats[i+1]-tl.beats[i] < 0.45) continue
             requestedGuides++
             // Existing guides assume a descending slope. Do not put them on arbitrary loop arcs.
             if(geometricWall) continue
@@ -882,7 +882,11 @@ class FilamentStage(
             return
         }
         if (i >= wallPadsX.lastIndex) {
-            out[0] = wallPadsX[i]; out[1] = wallPadsY[i]; return
+            val after = (t - timeline.beats[i]).coerceIn(0.0, 2.5).toFloat()
+            val dir = if (i > 0 && wallPadsX[i] >= wallPadsX[i - 1]) 1f else -1f
+            out[0] = wallPadsX[i] + dir * 1.35f * after
+            out[1] = wallPadsY[i] + 2.6f * after - 0.5f * 10.5f * after * after
+            return
         }
         val guide = wallGuides.getOrNull(i)
         // A wall impact is instantaneous. The pad may flash/deflect but the ball never waits
@@ -1250,7 +1254,7 @@ class FilamentStage(
                         padCol, padCol, theme.pad.edge,
                         metallic = 0.62f, roughness = 0.22f, clearCoat = 0.60f, reflectance = 0.68f,
                         emissiveColor = padCol, emissiveStrength = flash * 1.65f,
-                        flash = flash, pulse = pulse.toFloat()
+                        flash = flash * 0.42f, pulse = pulse.toFloat()
                     )
                     if (!(wallBounce && realisticMode)) placeMountingPair(slot, mpx, mpy - 0.05f, rotDeg, spread = 0.22f, rodLen = Z_PAD_FRONT, twin = true)
                 }
@@ -1262,7 +1266,7 @@ class FilamentStage(
                         if (wallBounce) idleMetal else padCol, padCol, padCol,
                         metallic = 0.72f, roughness = 0.24f, clearCoat = 0.72f,
                         emissiveColor = padCol, emissiveStrength = flash * 2.2f,
-                        flash = flash, pulse = pulse.toFloat()
+                        flash = flash * 0.42f, pulse = pulse.toFloat()
                     )
                     if (!(wallBounce && realisticMode)) placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0f, rodLen = Z_PAD_FRONT - 0.18f, twin = false)
                 }
@@ -1274,7 +1278,7 @@ class FilamentStage(
                         if(wallBounce) idleDark else padCol, padCol, padCol,
                         metallic = 0.32f, roughness = 0.28f, clearCoat = 0.78f,
                         emissiveColor = padCol, emissiveStrength = flash * 2.2f,
-                        flash = flash, pulse = pulse.toFloat()
+                        flash = flash * 0.42f, pulse = pulse.toFloat()
                     )
                     // Visible chrome mounting rod behind cylinder + wide bolted wall flange ring at Z=0
                     if (!(wallBounce && realisticMode)) setTransform(slot.rodA, mpx, mpy, Z_PAD_FRONT * 0.34f, 0f, 0f, 0f, 0.065f, 0.065f, Z_PAD_FRONT * 0.68f)
@@ -1289,7 +1293,7 @@ class FilamentStage(
                         padCol, padCol, padCol,
                         metallic = 0.06f, roughness = 0.22f, clearCoat = 0.82f,
                         emissiveColor = padCol, emissiveStrength = flash * 1.8f,
-                        flash = flash, pulse = pulse.toFloat()
+                        flash = flash * 0.42f, pulse = pulse.toFloat()
                     )
                     if (!(wallBounce && realisticMode)) placeMountingPair(slot, mpx, mpy - 0.12f, rotDeg, spread = 0.20f, rodLen = Z_PAD_FRONT, twin = true)
                 }
@@ -1312,7 +1316,7 @@ class FilamentStage(
                     if (!(wallBounce && realisticMode)) slot.padMat.setLit(
                         padCol, padCol, theme.pad.edge,
                         metallic = 0.45f, roughness = 0.28f, clearCoat = 0.50f,
-                        flash = flash, pulse = pulse.toFloat()
+                        flash = flash * 0.42f, pulse = pulse.toFloat()
                     )
                     if (!(wallBounce && realisticMode)) placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0f, rodLen = Z_PAD_FRONT - 0.12f, twin = false)
                 }
@@ -1385,10 +1389,10 @@ class FilamentStage(
         val dy = (sin(rad) * spread).toFloat()
         val len = rodLen.coerceAtLeast(0.15f)
         setTransform(slot.rodA, px - dx, py - dy, len * 0.5f, 0f, 0f, 0f, 0.048f, 0.048f, len)
-        setTransform(slot.sockA, px - dx, py - dy, 0.035f, 0f, 0f, 0f, 0.145f, 0.145f, 0.07f)
+        setTransform(slot.sockA, px - dx, py - dy, 0.035f, 0f, 0f, 0f, 0.095f, 0.095f, 0.06f)
         if (twin) {
             setTransform(slot.rodB, px + dx, py + dy, len * 0.5f, 0f, 0f, 0f, 0.048f, 0.048f, len)
-            setTransform(slot.sockB, px + dx, py + dy, 0.035f, 0f, 0f, 0f, 0.145f, 0.145f, 0.07f)
+            setTransform(slot.sockB, px + dx, py + dy, 0.035f, 0f, 0f, 0f, 0.095f, 0.095f, 0.06f)
         } else {
             setTransform(slot.rodB, px, py, -10f, 0f, 0f, 0f, 0.001f, 0.001f, 0.001f)
             setTransform(slot.sockB, px, py, -10f, 0f, 0f, 0f, 0.001f, 0.001f, 0.001f)

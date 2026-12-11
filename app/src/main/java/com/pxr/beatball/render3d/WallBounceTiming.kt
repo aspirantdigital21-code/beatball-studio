@@ -23,11 +23,12 @@ internal object WallBounceTiming {
         val minimum=max(0f,max(depart,arrive))+.005f
         // Real upward bounce apex proportional to beat duration (smooth, weighty parabola)
         val drop=max(0f,-dy)
-        val apex=(t*0.72f).coerceIn(0.14f,0.58f)
+        val apex=(t*1.15f).coerceIn(0.22f,0.88f)
         val s1=sqrt(drop+apex); val s2=sqrt(apex)
         val smoothArc=((s1+s2)*(s1+s2))*0.25f
         val normal=WallMechanics.normalHeight(dy,dt)
-        return max(minimum,min(smoothArc,normal*0.92f))
+        val target=if(t<0.28f) min(smoothArc,normal*0.96f) else smoothArc
+        return max(minimum,target)
     }
 
     fun peakSpeed(f:PadContact.Flight,dt:Double):Float {
