@@ -153,4 +153,5 @@
 <string name="theme_pastel_terrazzo">पेस्टल टेराज़ो</string>
 <string name="theme_cyber_chevron">साइबर शेवरॉन</string>
 <string name="theme_crystal_aqua">क्रिस्टल एक्वा</string>
+    <string name="realistic_motion_experimental">वास्तविक गति (प्रायोगिक, दीवार वाले दृश्य)</string>
 </resources>

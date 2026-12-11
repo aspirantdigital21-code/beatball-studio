@@ -41,6 +41,9 @@ class BeatView(
     private var attached = false
     private var lastHudNs = 0L
 
+    var realisticMode = false; set(value) { field = value; stage?.setRealisticMode(value); requestRender() }
+    val supportsRealisticMode: Boolean get() = stage != null
+
     var offset = 0.0; set(value) { field = value; fallback2d?.invalidate(); requestRender() }
     var zoom = 1f; set(value) { field = value; stage?.zoom = value; fallback2d?.renderer?.zoom = value; requestRender() }
     var trailLength = 46; set(value) { field = value; stage?.trailLength = value; fallback2d?.renderer?.trailLength = value; requestRender() }
@@ -174,6 +177,7 @@ class BeatView(
         val headless = runCatching {
             FilamentStage(context, width, height).apply {
                 setTheme(currentTheme)
+                setRealisticMode(this@BeatView.realisticMode)
                 setTimeline(currentTimeline)
                 zoom = this@BeatView.zoom
                 trailLength = this@BeatView.trailLength

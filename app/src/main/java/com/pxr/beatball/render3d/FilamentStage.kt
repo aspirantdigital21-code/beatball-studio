@@ -160,6 +160,9 @@ class FilamentStage(
     private var wallGuides = emptyArray<WallMechanics.Guide?>()
     private var wallFlights = emptyArray<PadContact.Flight>()
     private var wallContacts = emptyArray<PadContact.Pad?>()
+    private var realisticMode = false
+    private var realisticGuides = emptyArray<RealisticMotion.GuideTravel?>()
+    private var realisticSpins = emptyArray<RealisticMotion.Spin>()
     private val wallBall = FloatArray(3)
     private val wallTrail = FloatArray(3)
 
@@ -405,6 +408,12 @@ class FilamentStage(
         camera.setProjection(38.0, w.toDouble() / h.toDouble(), 0.2, 80.0, Camera.Fov.VERTICAL)
     }
 
+    fun setRealisticMode(enabled: Boolean) {
+        if (realisticMode == enabled) return
+        realisticMode = enabled
+        buildWallLayout(timeline)
+    }
+
     fun setTheme(value: Theme) {
         theme = value
         cameraCtrl = CameraController(timeline, shot.camera ?: theme.camera)
@@ -431,6 +440,7 @@ class FilamentStage(
         if (n == 0) {
             wallPadsX = xs; wallPadsY = ys; wallTilts = tilts
             wallGuides = emptyArray(); wallFlights = emptyArray(); wallContacts = emptyArray()
+            realisticGuides = emptyArray(); realisticSpins = emptyArray()
             return
         }
         var x = 0f
@@ -610,8 +620,21 @@ class FilamentStage(
         }
         wallFlights = Array(max(0, n - 1)) { i ->
             val obstacles = (max(0,i-3)..min(n-1,i+4)).mapNotNull { wallContacts[it] }
-            PadContact.plan(contactPoints[i], contactPoints[i+1], tl.beats[i+1]-tl.beats[i],
+            val dt = tl.beats[i+1]-tl.beats[i]
+            val physical = if (realisticMode && wallGuides[i] == null)
+                RealisticMotion.ballistic(contactPoints[i],contactPoints[i+1],dt,obstacles,wallGuides.getOrNull(i-1)) else null
+            physical ?: PadContact.plan(contactPoints[i], contactPoints[i+1], dt,
                 wallContacts[i], wallContacts[i+1], obstacles, wallGuides.getOrNull(i-1))
+        }
+        if (realisticMode) {
+            realisticGuides = Array(max(0,n-1)) { i -> wallGuides[i]?.let { RealisticMotion.GuideTravel(it,radius) } }
+            var angle = 0f
+            realisticSpins = Array(max(0,n-1)) { i ->
+                RealisticMotion.spin(angle,contactPoints[i],contactPoints[i+1],tl.beats[i+1]-tl.beats[i],radius,realisticGuides[i])
+                    .also { angle = it.at(1f) % 360f }
+            }
+        } else {
+            realisticGuides = emptyArray(); realisticSpins = emptyArray()
         }
     }
 
@@ -725,7 +748,8 @@ class FilamentStage(
         if (wallPadsX.isEmpty()) { out[0] = 0f; out[1] = 0f; return }
         if (i < 0) {
             val u = max(0.0, (t - (timeline.beats[0] - 0.9)) / 0.9).toFloat()
-            out[0] = wallPadsX[0]; out[1] = wallPadsY[0] + 2.1f * (1f - u) * (1f - u)
+            out[0] = wallPadsX[0]
+            out[1] = wallPadsY[0] + if (realisticMode) RealisticMotion.introHeight((timeline.beats[0]-t).toFloat()) else 2.1f * (1f - u) * (1f - u)
             return
         }
         if (i >= wallPadsX.lastIndex) {
@@ -733,11 +757,12 @@ class FilamentStage(
         }
         val guide = wallGuides.getOrNull(i)
         val dt = (timeline.beats[i + 1] - timeline.beats[i]).coerceAtLeast(0.04)
-        val hold = if (guide != null) 0.0 else timeline.contactDuration(i)
+        val hold = if (realisticMode || guide != null) 0.0 else timeline.contactDuration(i)
         val u = ((t - timeline.beats[i] - hold) / (dt - hold).coerceAtLeast(0.02)).coerceIn(0.0, 1.0).toFloat()
         if (guide != null) {
             val radius = stableGuideRadius()
-            val p = guide.marble(u, radius, radius)
+            val progress = realisticGuides.getOrNull(i)?.parameter(u) ?: u
+            val p = guide.marble(progress, radius, radius)
             out[0] = p.x; out[1] = p.y
         } else {
             val p = wallFlights[i].at(u)
@@ -899,7 +924,17 @@ class FilamentStage(
         val squash = if (wallBounce) 1f else (1f - 0.16f * compression.toFloat())
         val stretch = if (wallBounce) 1f else (1f + 0.08f * compression.toFloat())
         // Gentle, natural physical rolling spin proportional to horizontal motion (no frantic 3-axis tumbling!)
-        val rollDeg = (-bx * 48f) % 360f
+        val rollDeg = if (wallBounce && realisticMode) {
+            when {
+                bi < 0 -> 0f
+                bi >= timeline.beats.lastIndex -> realisticSpins.lastOrNull()?.at(1f) ?: 0f
+                else -> {
+                    val dt = (timeline.beats[bi+1]-timeline.beats[bi]).coerceAtLeast(0.04)
+                    val u = ((t-timeline.beats[bi])/dt).coerceIn(0.0,1.0).toFloat()
+                    realisticSpins.getOrNull(bi)?.at(u) ?: 0f
+                }
+            }
+        } else (-bx * 48f) % 360f
         if (wallBounce) {
             setTransform(
                 chosenBall,
@@ -1002,13 +1037,14 @@ class FilamentStage(
             val recoil = (sp * 0.065).toFloat()
 
             val contact = if (wallBounce) wallContacts.getOrNull(i) else null
-            val mpx = contact?.centerX ?: px
-            val mpy = contact?.centerY ?: py
+            val deflection = if (realisticMode && wallBounce) RealisticMotion.deflection(age,strength) else 0f
+            val mpx = (contact?.centerX ?: px) - (contact?.nx ?: 0f)*deflection
+            val mpy = (contact?.centerY ?: py) - (contact?.ny ?: 0f)*deflection
             val recoilZ = if (wallBounce) 0f else -recoil
             if (i == bi && flash > 0.01f && hitLightInst != 0) {
                 setTransform(hitLightEntity, px, py + 0.10f, Z_PAD_FRONT + 0.42f, 0f, 0f, 0f, 1f, 1f, 1f)
                 lm.setColor(hitLightInst, srgb(Color.red(padCol)).coerceAtLeast(0.25f), srgb(Color.green(padCol)).coerceAtLeast(0.25f), srgb(Color.blue(padCol)).coerceAtLeast(0.25f))
-                lm.setIntensity(hitLightInst, flash * 48_000f)
+                lm.setIntensity(hitLightInst, flash * if (realisticMode && wallBounce) 16_000f else 48_000f)
             }
 
             when (shape) {

@@ -347,6 +347,17 @@ class MainActivity : AppCompatActivity() {
         beatView.setFilter(settings.filter)
         beatView.setTransition(settings.transition)
         beatView.setSmoothPlayback(settings.smoothPlayback)
+        val physicsCheck = CheckBox(this).apply {
+            setText(R.string.realistic_motion_experimental)
+            setTextColor(0xffd1d5e7.toInt())
+            isChecked = false
+            isEnabled = beatView.supportsRealisticMode
+            setOnCheckedChangeListener { _, enabled ->
+                player.pause()
+                beatView.realisticMode = enabled
+            }
+        }
+        lookPage.addView(physicsCheck, LinearLayout.LayoutParams(-1, -2))
         option(lookPage, R.string.render_quality, listOf(true, false),
             listOf(R.string.quality_smooth, R.string.quality_full), settings.smoothPlayback) {
             if (settings.smoothPlayback != it) {
@@ -907,7 +918,8 @@ class MainActivity : AppCompatActivity() {
             offset = beatView.offset,
             overlayConfig = beatView.overlayConfig,
             audioUri = currentAudioUri,
-            durationSec = dur
+            durationSec = dur,
+            realisticMode = beatView.realisticMode
         )
         val label = beatView.overlayConfig.title.ifBlank { score?.plan?.title.orEmpty() }
         ExportController.startMp4Export(this, req, targetUri, label)

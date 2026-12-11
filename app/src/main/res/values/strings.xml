@@ -153,4 +153,5 @@
 <string name="theme_pastel_terrazzo">Pastel Terrazzo</string>
 <string name="theme_cyber_chevron">Cyber Chevron</string>
 <string name="theme_crystal_aqua">Crystal Aqua</string>
+    <string name="realistic_motion_experimental">Realistic motion (experimental, wall scenes)</string>
 </resources>

@@ -61,7 +61,8 @@ object VideoExporter {
         val width: Int = 1080,
         val height: Int = 1920,
         val fps: Int = 60,
-        val bitRate: Int = 12_000_000
+        val bitRate: Int = 12_000_000,
+        val realisticMode: Boolean = false
     )
 
     private data class AudioPacket(val offset: Int, val size: Int, val ptsUs: Long, val flags: Int)
@@ -135,6 +136,7 @@ object VideoExporter {
         val stage3d = runCatching {
             FilamentStage(context, req.width, req.height).apply {
                 setTheme(req.theme)
+                setRealisticMode(req.realisticMode)
                 setBackground(req.backgroundOverride)
                 setShot(req.shot)
                 setFilter(req.filter)
@@ -213,6 +215,7 @@ object VideoExporter {
         }
 
         try {
+            check(!req.realisticMode || stage3d != null) { "Experimental wall motion requires 3D rendering" }
             val frameNs = 1_000_000_000L / req.fps
             for (frame in 0 until totalFrames) {
                 currentCoroutineContext().ensureActive()
