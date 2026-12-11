@@ -587,6 +587,33 @@ class FilamentStage(
             }
             flight
         }
+        // Fit the next departure to the actual preceding flight, not its hypothetical ballistic velocity.
+        // Keep its arrival derivative unchanged so the correction cannot propagate a new jump downstream.
+        var reboundCandidates=0
+        var reboundCorrected=0
+        var reboundUnresolved=0
+        for(i in 1 until wallFlights.size) {
+            if(wallGuides[i-1]!=null || wallGuides[i]!=null) continue
+            val source=wallContacts[i] ?: continue
+            if(wallContacts[i+1]==null) continue
+            val previous=wallFlights[i-1]
+            val current=wallFlights[i]
+            val incomingDt=tl.beats[i]-tl.beats[i-1]
+            val outgoingDt=tl.beats[i+1]-tl.beats[i]
+            if(!ContactRebound.eligible(previous,current,incomingDt,outgoingDt)) continue
+            val incoming=ContactRebound.velocity(previous,incomingDt,true)
+            val outgoing=ContactRebound.velocity(current,outgoingDt,false)
+            if(ContactRebound.consistent(incoming,outgoing,source)) continue
+            reboundCandidates++
+            val corrected=ContactRebound.correct(previous,current,incomingDt,outgoingDt,source,
+                collisionIndices(i).mapNotNull{wallContacts[it]},nearby(i))
+            if(corrected!=null) {
+                wallFlights[i]=corrected
+                kinds[i]=CourseDiagnostics.FlightKind.CHECKED_FALLBACK
+                reboundCorrected++
+            } else reboundUnresolved++
+        }
+        android.util.Log.i("BeatBallCourse","reboundCandidates=$reboundCandidates corrected=$reboundCorrected unresolved=$reboundUnresolved")
         var refinedFallback=0
         if (realisticMode) {
             realisticGuides = Array(max(0,n-1)) { i ->
