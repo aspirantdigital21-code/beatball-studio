@@ -1,0 +1,216 @@
+material {
+    name : BeatBallWallSurface,
+    shadingModel : lit,
+    doubleSided : false,
+    parameters : [
+        { type : float4, name : baseColor },
+        { type : float4, name : colorB },
+        { type : float4, name : accentColor },
+        { type : float4, name : emissive },
+        { type : float4, name : pbrParams },
+        { type : float4, name : patternParams },
+        { type : float2, name : wallOffset }
+    ],
+    requires : [
+        uv0
+    ]
+}
+
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+
+        vec2 uv = getUV0() + materialParams.wallOffset;
+        float mode = materialParams.patternParams.x;
+        float scale = materialParams.patternParams.y;
+        float flash = materialParams.patternParams.z;
+        float pulse = materialParams.patternParams.w;
+
+        vec3 col = materialParams.baseColor.rgb;
+        float metallic = materialParams.pbrParams.x;
+        float roughness = materialParams.pbrParams.y;
+        float clearCoat = materialParams.pbrParams.z;
+        float reflectance = materialParams.pbrParams.w;
+        vec3 em = materialParams.emissive.rgb * materialParams.emissive.a;
+
+        // Mode 1: Beveled Matte Ceramic Tiles with Bright Silver-White Grout (Videos 7, 8, 9)
+        if (mode > 0.5 && mode < 1.5) {
+            vec2 g = uv * scale;
+            vec2 cell = floor(g);
+            vec2 f = fract(g);
+            float checker = mod(cell.x + cell.y, 2.0);
+            vec3 tileCol = mix(materialParams.baseColor.rgb, materialParams.colorB.rgb, checker);
+            float edgeDist = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y));
+            float grout = 1.0 - smoothstep(0.016, 0.028, edgeDist);
+            float bevel = smoothstep(0.024, 0.060, edgeDist);
+            float microGrad = 0.90 + 0.14 * (1.0 - f.x * 0.45 - f.y * 0.45);
+            col = mix(tileCol * microGrad * (0.86 + 0.14 * bevel), materialParams.accentColor.rgb, grout);
+            roughness = mix(roughness, 0.88, grout);
+            clearCoat = mix(clearCoat, 0.0, grout);
+        }
+        // Mode 2: Architectural Concrete Panel Grid (crisp H + V recessed panel seams + bevel highlight)
+        else if (mode >= 1.5 && mode < 2.5) {
+            vec2 g = uv * scale;
+            vec2 f = fract(g);
+            float dEdge = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y));
+            float seam = 1.0 - smoothstep(0.018, 0.036, dEdge);
+            float hi = smoothstep(0.032, 0.048, min(f.x, f.y)) * (1.0 - smoothstep(0.048, 0.075, min(f.x, f.y)));
+            float grad = 0.92 + 0.10 * (1.0 - f.x * 0.45 - f.y * 0.35);
+            col = materialParams.baseColor.rgb * grad;
+            col = mix(col, materialParams.colorB.rgb * 0.45, seam * 0.88);
+            col += vec3(0.075) * hi;
+            roughness = mix(roughness, 0.96, seam);
+        }
+        // Mode 3: Studio Wall with Soft Lighting & Vertical Panel Seam (Videos 1-5)
+        else if (mode >= 2.5 && mode < 3.5) {
+            vec2 g = uv * scale;
+            float fx = fract(g.x * 0.5);
+            float seam = 1.0 - smoothstep(0.003, 0.009, min(fx, 1.0 - fx));
+            float grad = 0.96 + 0.06 * sin(g.x * 0.9 + g.y * 0.5);
+            col = mix(materialParams.baseColor.rgb, materialParams.colorB.rgb, 0.35 + 0.30 * sin(g.x * 0.13)) * grad;
+            col = mix(col, col * 0.78, seam * 0.60);
+        }
+        // Mode 4: Neon Grid Floor
+        else if (mode >= 3.5 && mode < 4.5) {
+            vec2 g = uv * scale;
+            vec2 f = fract(g);
+            float line = 1.0 - smoothstep(0.014, 0.030, min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y)));
+            vec2 fSub = fract(g * 4.0);
+            float sub = 1.0 - smoothstep(0.02, 0.05, min(min(fSub.x, 1.0 - fSub.x), min(fSub.y, 1.0 - fSub.y)));
+            col = materialParams.baseColor.rgb;
+            em += materialParams.accentColor.rgb * (line * (0.45 + pulse * 0.35) + sub * 0.10);
+        }
+        // Mode 5: Polished Marble Slab Floor
+        else if (mode >= 4.5 && mode < 5.5) {
+            vec2 g = uv * scale;
+            vec2 cell = floor(g);
+            float checker = mod(cell.x + cell.y, 2.0);
+            vec3 slab = mix(materialParams.baseColor.rgb, materialParams.colorB.rgb, checker);
+            float wave = abs(sin(g.x * 3.4 + sin(g.y * 4.1) * 1.5));
+            float vein = 1.0 - smoothstep(0.0, 0.075, wave);
+            col = mix(slab, materialParams.accentColor.rgb, vein * 0.32);
+            clearCoat = 0.65;
+        }
+        // Mode 10: Acoustic Wood Slats Studio Wall (warm walnut/oak vertical slats over dark felt)
+        else if (mode >= 9.5 && mode < 10.5) {
+            vec2 g = uv * scale;
+            float fx = fract(g.x * 2.2);
+            float isSlat = smoothstep(0.18, 0.24, fx) * (1.0 - smoothstep(0.84, 0.90, fx));
+            float grain = 0.92 + 0.08 * sin(g.y * 14.0 + sin(g.x * 9.0) * 2.5);
+            float bevel = 0.88 + 0.16 * smoothstep(0.24, 0.42, fx) * (1.0 - smoothstep(0.70, 0.84, fx));
+            vec3 wood = mix(materialParams.baseColor.rgb, materialParams.colorB.rgb, 0.35 + 0.25 * sin(floor(g.x * 2.2) * 1.7)) * grain * bevel;
+            vec3 felt = materialParams.colorB.rgb * 0.16;
+            col = mix(felt, wood, isSlat);
+            roughness = mix(0.95, 0.48, isSlat);
+            clearCoat = mix(0.0, 0.22, isSlat);
+        }
+        // Mode 11: 3D Beveled Hexagonal Honeycomb Wall with subtle beat accent rim
+        else if (mode >= 10.5 && mode < 11.5) {
+            vec2 p = uv * scale;
+            vec2 r = vec2(1.0, 1.73205);
+            vec2 h = r * 0.5;
+            vec2 a = mod(p, r) - h;
+            vec2 b = mod(p - h, r) - h;
+            vec2 gv = (dot(a, a) < dot(b, b)) ? a : b;
+            vec2 q = abs(gv);
+            float hexDist = max(q.x * 0.866025 + q.y * 0.5, q.y);
+            float groove = smoothstep(0.42, 0.47, hexDist);
+            float shade = 0.90 + 0.15 * (0.5 - gv.y);
+            col = mix(materialParams.baseColor.rgb * shade, materialParams.colorB.rgb * 0.35, groove);
+            em += materialParams.accentColor.rgb * groove * (0.14 + pulse * 0.35);
+            roughness = mix(0.32, 0.85, groove);
+            clearCoat = mix(0.45, 0.0, groove);
+        }
+        // Mode 12: Minimalist Architectural Terrazzo Studio Wall
+        else if (mode >= 11.5 && mode < 12.5) {
+            vec2 g = uv * scale * 1.4;
+            vec2 cell = floor(g);
+            vec2 f = fract(g) - 0.5;
+            float h1 = fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453);
+            float h2 = fract(sin(dot(cell, vec2(269.5, 183.3))) * 43758.5453);
+            vec2 off = vec2(h1 - 0.5, h2 - 0.5) * 0.48;
+            float d = length(f - off);
+            float chip = 1.0 - smoothstep(0.08 + h1 * 0.09, 0.11 + h1 * 0.09, d);
+            vec3 chipCol = (h2 > 0.66) ? materialParams.accentColor.rgb : ((h2 > 0.33) ? materialParams.colorB.rgb : materialParams.baseColor.rgb * 0.72);
+            col = mix(materialParams.baseColor.rgb, chipCol, chip * 0.78);
+            roughness = mix(0.76, 0.42, chip);
+        }
+        // Mode 13: Brushed Metallic Cyber Chevron Wall
+        else if (mode >= 12.5 && mode < 13.5) {
+            vec2 g = uv * scale;
+            float zig = fract(g.y + abs(fract(g.x * 0.5) - 0.5) * 1.6);
+            float seam = 1.0 - smoothstep(0.02, 0.06, min(zig, 1.0 - zig));
+            float band = step(0.5, zig);
+            col = mix(materialParams.baseColor.rgb, materialParams.colorB.rgb, band * 0.55);
+            col = mix(col, materialParams.colorB.rgb * 0.30, seam);
+            em += materialParams.accentColor.rgb * seam * (0.12 + pulse * 0.35);
+            metallic = 0.52;
+            roughness = mix(0.30, 0.65, seam);
+        }
+
+        // Separate background modes instead of sharing one generic ring shader.
+        else if (mode >= 16.5 && mode < 17.5) {
+            vec2 g=uv*scale;
+            vec2 cell=floor(g);
+            float h=fract(sin(dot(cell,vec2(127.1,311.7)))*43758.5453);
+            vec2 offset=vec2(h,fract(h*17.31))*.55+.225;
+            float star=(1.0-smoothstep(.025,.09,length(fract(g)-offset)))*step(.67,h);
+            col=mix(materialParams.baseColor.rgb,materialParams.colorB.rgb,.3+.25*sin(g.x*.37+g.y*.29));
+            em+=materialParams.accentColor.rgb*star*.65;
+        }
+        else if (mode >= 17.5 && mode < 18.5) {
+            vec2 g=uv*scale;
+            float w=.5+.5*sin(g.y*2.2+1.5*sin(g.x*.75));
+            col=mix(materialParams.baseColor.rgb,materialParams.colorB.rgb,smoothstep(.08,.92,w));
+        }
+        else if (mode >= 18.5 && mode < 19.5) {
+            vec2 p=fract(uv*scale)-.5;
+            float r=length(p);
+            float a=atan(p.y,p.x);
+            float flower=1.0-smoothstep(.02,.065,abs(r-(.24+.10*cos(a*8.0))));
+            float center=1.0-smoothstep(.05,.085,r);
+            col=mix(materialParams.baseColor.rgb,materialParams.colorB.rgb,smoothstep(.15,.6,r));
+            col=mix(col,materialParams.accentColor.rgb,max(flower,center)*.82);
+        }
+        else if (mode >= 19.5 && mode < 20.5) {
+            vec2 p=fract(uv*scale)-.5;
+            float r=length(p);
+            float ring=1.0-smoothstep(.025,.055,abs(r-.34));
+            float shine=1.0-smoothstep(.025,.10,length(p-vec2(-.16,.18)));
+            col=mix(materialParams.baseColor.rgb,materialParams.colorB.rgb,.5+.5*sin(uv.y*scale));
+            col=mix(col,materialParams.accentColor.rgb,ring*.48+shine*.35);
+        }
+        else if (mode >= 20.5 && mode < 21.5) {
+            vec2 f=fract(uv*scale)-.5;
+            float r=length(f*vec2(1.0,1.15));
+            float grille=1.0-smoothstep(.07,.13,length(fract(f*16.0)-.5));
+            col=mix(materialParams.baseColor.rgb,materialParams.colorB.rgb,step(r,.38));
+            col*=1.0-.3*grille*step(r,.38);
+            em+=materialParams.accentColor.rgb*(1.0-smoothstep(.015,.035,abs(r-.38)))*.08;
+        }
+        else if (mode >= 21.5 && mode < 22.5) {
+            vec2 g=uv*scale;
+            vec2 f=fract(g)-.5;
+            float stripe=mod(floor(g.x)+floor(g.y),2.0);
+            float dotShape=1.0-smoothstep(.11,.18,length(f));
+            col=mix(materialParams.baseColor.rgb,materialParams.colorB.rgb,stripe*.55);
+            col=mix(col,materialParams.accentColor.rgb,dotShape*.50);
+        }
+
+        // Full bright HDR light-up at exact landing moment, then cleanly turns OFF!
+        if (flash > 0.005) {
+            vec3 litCol = max(col, materialParams.accentColor.rgb);
+            vec3 fullBright = mix(litCol, vec3(1.0), 0.30);
+            col = mix(col, fullBright, clamp(flash * 0.94, 0.0, 0.96));
+            em += fullBright * (flash * 2.15);
+        }
+
+        material.baseColor = vec4(col, 1.0);
+        material.metallic = clamp(metallic, 0.0, 1.0);
+        material.roughness = clamp(roughness, 0.04, 1.0);
+        material.reflectance = clamp(reflectance, 0.0, 1.0);
+        material.clearCoat = clamp(clearCoat, 0.0, 1.0);
+        material.clearCoatRoughness = 0.08;
+        material.emissive = vec4(em, 0.0);
+    }
+}

@@ -95,6 +95,9 @@ class FilamentStage(
     // Wall entity + material
     private val wallEntity: Int
     private val wallMat: MaterialInstance
+    private val wallSurfaceMaterial:Material
+    private var wallOriginX=Float.NaN
+    private var wallOriginY=Float.NaN
     private var aiWallMaterial: Material?=null
     private var aiWallInstance: MaterialInstance?=null
     private var aiWallTexture: Texture?=null
@@ -319,7 +322,8 @@ class FilamentStage(
         }
 
         // Studio Wall / Floor Plane
-        wallMat = matLit.createInstance()
+        wallSurfaceMaterial=loadMaterial("materials/wall_surface.filamat")
+        wallMat=wallSurfaceMaterial.createInstance()
         wallEntity = createRenderable(meshWall, wallMat, castShadows = false, receiveShadows = true)
         scene.addEntity(wallEntity)
 
@@ -901,12 +905,15 @@ class FilamentStage(
 
     private fun updateBackgroundSurface(cx: Float,cy: Float,style: BackgroundAppearance.Style,
                                         a: Int,b: Int,accent: Int,pulse: Float) {
-        // Snap by a full periodic repeat, including the wood and hex sub-patterns.
-        val snap=72f
-        val wallX=floor((cx+snap*.5f)/snap)*snap
-        val wallY=floor((cy+snap*.5f)/snap)*snap
-        // Keep the wall larger than the viewing frustum at wide zooms, without moving its pattern.
+        val wallX=BackgroundAppearance.wallCenter(cx)
+        val wallY=BackgroundAppearance.wallCenter(cy)
         setTransform(wallEntity,wallX,wallY,0f,0f,0f,0f,2f,2f,1f)
+        // AI texture has its own repeat sampler. Avoid updating an inactive procedural material.
+        if(aiWallPath!=null) return
+        if(wallOriginX!=wallX || wallOriginY!=wallY) {
+            wallOriginX=wallX;wallOriginY=wallY
+            wallMat.setParameter("wallOffset",BackgroundAppearance.uvOffset(wallX),BackgroundAppearance.uvOffset(wallY))
+        }
         wallMat.setLit(a,b,accent,metallic=.02f,roughness=style.rough,clearCoat=style.coat,
             reflectance=.38f,patternMode=style.mode,patternScale=style.scale*2f,pulse=pulse)
     }
@@ -918,15 +925,15 @@ class FilamentStage(
         val section = if (score != null && hasBeats) score.hits[max(0, bi)].section else BackgroundSequence.section(bi)
         val plannedScene = score?.plan?.scenes?.getOrNull(section)
 
-        val activeBg = backgroundOverride
-            ?: plannedScene?.let { BackgroundId.valueOf(it.floor.name) }
-            ?: theme.background
-        val backgroundStyle = BackgroundAppearance.of(activeBg)
-        val skyColor = if(backgroundOverride != null) backgroundStyle.a else plannedScene?.palette?.sky ?: theme.sky
-        val tileA = if(backgroundOverride != null) backgroundStyle.a else plannedScene?.palette?.tileA ?: theme.tileA
-        val tileB = if(backgroundOverride != null) backgroundStyle.b else plannedScene?.palette?.tileB ?: theme.tileB
-        val accent = plannedScene?.palette?.accent ?: theme.accent
-        val wallAccent = if(backgroundOverride != null) backgroundStyle.accent else accent
+        val activeBg=BackgroundAppearance.resolve(backgroundOverride,
+            plannedScene?.let{BackgroundId.valueOf(it.floor.name)},theme.background,section)
+        val backgroundStyle=BackgroundAppearance.of(activeBg)
+        val plannedPalette=plannedScene?.palette?.takeIf{BackgroundAppearance.usePlanPalette(backgroundOverride,true)}
+        val skyColor=plannedPalette?.sky ?: backgroundStyle.a
+        val tileA=plannedPalette?.tileA ?: backgroundStyle.a
+        val tileB=plannedPalette?.tileB ?: backgroundStyle.b
+        val accent=plannedScene?.palette?.accent ?: theme.accent
+        val wallAccent=plannedPalette?.accent ?: backgroundStyle.accent
 
         // Background changes materials only. Course orientation is an explicit independent setting.
         val isCeramicFloor = planarCourse
@@ -1784,6 +1791,7 @@ class FilamentStage(
         for (i in 0 until PARTICLE_POOL) { kill(particleEntities[i]); particleMats[i]?.let { engine.destroyMaterialInstance(it) } }
 
         engine.destroyMaterialInstance(wallMat)
+        engine.destroyMaterial(wallSurfaceMaterial)
         aiWallInstance?.let { engine.destroyMaterialInstance(it) }
         aiWallTexture?.let { engine.destroyTexture(it) }
         aiWallMaterial?.let { engine.destroyMaterial(it) }

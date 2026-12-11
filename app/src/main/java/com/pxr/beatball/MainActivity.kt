@@ -421,8 +421,12 @@ class MainActivity : AppCompatActivity() {
             override fun onNothingSelected(parent:AdapterView<*>?){}
             override fun onItemSelected(parent:AdapterView<*>?,v:View?,position:Int,id:Long){
                 val selected=backgroundIds.getOrNull(position-1)
-                aiBackgroundJob?.cancel()
-                settings.backgroundId=selected?.name?:"AUTO";beatView.setBackground(selected)
+                val selectedName=selected?.name?:"AUTO"
+                if(settings.backgroundId!=selectedName) {
+                    aiBackgroundJob?.cancel()
+                    settings.backgroundId=selectedName
+                    beatView.setBackground(selected)
+                }
             }
         }
         lookPage.addView(Button(this).apply {
@@ -528,13 +532,11 @@ class MainActivity : AppCompatActivity() {
         pathChoice.setSelection(path.ordinal)
         val initialLayoutSeed = settings.seed
         if (plan != null) {
-            // Start an AI run in the plan's look, even after inspecting a manual look.
+            // Respect the user's background override (including an applied AI texture).
+            // AUTO still follows the generated scene plan.
             settings.shot = ShotMode.THEME
-            settings.backgroundId = "AUTO"
             beatView.setShot(ShotMode.THEME)
-            beatView.setBackground(null as BackgroundId?)
             cameraChoice.setSelection(ShotMode.THEME.ordinal)
-            backgroundChoice.setSelection(0)
         }
         info.setText(R.string.generating_run)
         job = lifecycleScope.launch {

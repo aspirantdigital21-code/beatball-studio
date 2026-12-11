@@ -9,6 +9,20 @@ internal object BackgroundAppearance {
     private fun style(mode: Float,scale: Float,a: Long,b: Long,accent: Long,
                       rough: Float=.70f,coat: Float=0f) =
         Style(mode,scale,a.toInt(),b.toInt(),accent.toInt(),rough,coat)
+    fun resolve(manual:BackgroundId?,planned:BackgroundId?,theme:BackgroundId,section:Int):BackgroundId {
+        if(manual!=null) return manual
+        if(planned!=null) return planned
+        val order=com.pxr.beatball.render.backgrounds.BackgroundSequence.order(theme)
+        return order[Math.floorMod(section,order.size)]
+    }
+    fun usePlanPalette(manual:BackgroundId?,hasPlan:Boolean)=manual==null && hasPlan
+    fun themed(id:BackgroundId,theme:com.pxr.beatball.theme.Theme):com.pxr.beatball.theme.Theme {
+        val s=of(id)
+        return theme.copy(background=id,sky=s.a,tileA=s.a,tileB=s.b,accent=s.accent)
+    }
+    /** Wall UVs remain anchored to world coordinates when the finite mesh is recentered. */
+    fun wallCenter(coordinate:Float):Float=kotlin.math.floor((coordinate+36f)/72f)*72f
+    fun uvOffset(center:Float):Float=center/144f
     fun of(id: BackgroundId): Style = when(id) {
         BackgroundId.TILES -> style(1f,48f,0xffdce1e4,0xffb7c6ca,0xfff8fafc,.34f,.18f)
         BackgroundId.PURPLE_TILES -> style(1f,48f,0xff66558b,0xffa097d1,0xffeee5ff,.34f,.38f)
