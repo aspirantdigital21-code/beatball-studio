@@ -450,7 +450,11 @@ class MainActivity : AppCompatActivity() {
         analysis = null
         result = null
         ready = false
-        beatView.setTimeline(Timeline(doubleArrayOf()))
+        currentAudioUri = null
+        currentDurationSec = 0.0
+        currentTimeline = Timeline(doubleArrayOf())
+        beatView.totalDuration = currentDurationSec
+        beatView.setTimeline(currentTimeline)
         sync()
     }
 
@@ -483,10 +487,15 @@ class MainActivity : AppCompatActivity() {
                     ScoreAudio.write(generated, file) { context.ensureActive() }
                     generated to generated.timeline(path)
                 }
-                player.load(Uri.fromFile(file))
+                val fileUri = Uri.fromFile(file)
+                player.load(fileUri)
                 generatedAudio = file
+                currentAudioUri = fileUri
+                currentDurationSec = generated.seconds.toDouble()
+                currentTimeline = timeline
                 score = generated
                 savedRun = SavedRun(seconds, sectionSeconds, seed, path, plan)
+                beatView.totalDuration = currentDurationSec
                 beatView.setTimeline(timeline)
                 ready = true
                 val stats = getString(R.string.generated_stats, generated.seconds, generated.sections, generated.bpm)
