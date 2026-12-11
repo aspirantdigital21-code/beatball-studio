@@ -627,6 +627,15 @@ class FilamentStage(
         }
         if(report.uncheckedFallback>0)
             android.util.Log.w("BeatBallCourse","Unresolved sampled wall flights: ${report.uncheckedFallback}; exact beat timing retained")
+        var peak=0f
+        var fast=0
+        for(i in wallFlights.indices) {
+            if(wallGuides[i]!=null) continue
+            val speed=WallBounceTiming.peakSpeed(wallFlights[i],tl.beats[i+1]-tl.beats[i])
+            peak=max(peak,speed)
+            if(speed>20f) fast++
+        }
+        android.util.Log.i("BeatBallCourse","wallFlightPeakSpeed=$peak fastIntervals=$fast (world units/sec; guide speed excluded)")
     }
 
     /** Evaluates raw piecewise-linear wall path position at any time st (used by smooth camera filter). */
@@ -848,9 +857,9 @@ class FilamentStage(
             out[0] = wallPadsX[i]; out[1] = wallPadsY[i]; return
         }
         val guide = wallGuides.getOrNull(i)
-        val dt = timeline.beats[i + 1] - timeline.beats[i]
-        val hold = if (realisticMode || guide != null) 0.0 else timeline.contactDuration(i)
-        val u = ((t - timeline.beats[i] - hold) / (dt - hold)).coerceIn(0.0, 1.0).toFloat()
+        // A wall impact is instantaneous. The pad may flash/deflect but the ball never waits
+        // at the note before starting its next flight. Planning and evaluation share the full dt.
+        val u=WallBounceTiming.progress(t,timeline.beats[i],timeline.beats[i+1])
         if (guide != null) {
             val radius = stableGuideRadius()
             val p = realisticGuides.getOrNull(i)?.at(u) ?: guide.marble(u, radius, radius)

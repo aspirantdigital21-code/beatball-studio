@@ -85,8 +85,14 @@ internal object PadContact {
             if (d > bestClearance) { best = f; bestClearance = d }
             return if (d >= -0.002f) f.copy(checked = true) else null
         }
-        // First keep the existing arc if it clears the actual instruments.
-        for (factor in floatArrayOf(1f, 0.8f, 0.6f, 0.4f, 1.2f, 1.4f)) {
+        // Prefer the least artificial arc which leaves and approaches the actual surfaces.
+        // The old minimum apex was 0.32 world units even for sixteenth-note intervals.
+        val preferred=WallBounceTiming.preferredHeight(from,to,dt,source,target)
+        for (factor in floatArrayOf(1f,1.08f,1.20f,1.40f)) {
+            consider(Flight(from,to,preferred*factor))?.let { return it }
+        }
+        // Preserve the existing escape candidates for difficult geometry.
+        for (factor in floatArrayOf(0.4f,0.6f,0.8f,1f,1.2f,1.4f)) {
             consider(Flight(from,to,h*factor))?.let { return it }
         }
         // The cubic leaves and approaches along the surface normals instead of cutting corners.
