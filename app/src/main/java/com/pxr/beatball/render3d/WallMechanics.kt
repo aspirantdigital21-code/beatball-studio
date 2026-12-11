@@ -45,6 +45,25 @@ internal object WallMechanics {
             }
         }
 
+        /** A guide that cannot leave safe clearance is not placed; its beat pair uses normal bounce. */
+        fun hasClearExit(next: Point?, nextGuide: Guide?): Boolean {
+            if (!clearFlight(b, next ?: b, 0f)) return false
+            if (nextGuide == null) return true
+            fun clearNext(): Boolean {
+                for (i in 0..96) {
+                    val u = i / 96f
+                    for (radius in floatArrayOf(0.145f, MAX_BALL_RADIUS)) {
+                        if (clearance(nextGuide.marble(u, radius, MAX_BALL_RADIUS)) < 0f) return false
+                    }
+                }
+                return true
+            }
+            while (end > start + 0.10f && !clearNext()) {
+                end = max(start + 0.10f, end - 0.025f)
+            }
+            return clearNext()
+        }
+
         fun center(u: Float): Point {
             val v = u.coerceIn(0f, 1f)
             val k = 4f * bend * v * (1f - v) / length

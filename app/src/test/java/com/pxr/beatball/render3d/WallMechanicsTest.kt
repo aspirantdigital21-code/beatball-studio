@@ -38,10 +38,23 @@ class WallMechanicsTest {
         }
     }
 
+    @Test fun consecutiveGuidesUseClearanceOrCanBeOmitted() {
+        val a = point(-1f, 0f); val b = point(1f, -1f); val c = point(-1f, -2f)
+        val next = WallMechanics.Guide(Motion.LADDER, 1, b, c)
+        val prior = WallMechanics.Guide(Motion.CHUTE, 0, a, b, c)
+        if (prior.hasClearExit(c, next)) {
+            for (i in 0..96) {
+                assertTrue(prior.clearance(next.marble(i / 96f, 0.145f, 0.195f)) >= 0f)
+            }
+        } else {
+            assertTrue(prior.end <= prior.start + 0.101f)
+        }
+    }
+
     @Test fun ordinaryBounceUnchangedAndReversingExitClearsGuide() {
         val a = point(-1f, 0f); val b = point(1f, -1f); val c = point(-1f, -2f)
         val normal = WallMechanics.flight(b, c, 0.45, null)
-        assertEquals(WallMechanics.normalHeight(-1f, 0.45), normal.height)
+        assertEquals(WallMechanics.normalHeight(-1f, 0.45).toDouble(), normal.height.toDouble(), 0.0)
         for (motion in listOf(Motion.CHUTE, Motion.LADDER, Motion.RAIL)) {
             val guide = WallMechanics.Guide(motion, 0, a, b, c)
             val flight = WallMechanics.flight(b, c, 0.45, guide)

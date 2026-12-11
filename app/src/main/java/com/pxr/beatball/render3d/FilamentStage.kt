@@ -270,7 +270,7 @@ class FilamentStage(
         meshKey = MeshFactory3D.createCurvedKey(engine)
         meshCyl = MeshFactory3D.createCylinderZ(engine, 24)
         meshTube = MeshFactory3D.createHollowTubeX(engine)
-        meshPipe = MeshFactory3D.createHollowPipeZ(engine)
+        meshPipe = MeshFactory3D.createHollowPipeZ(engine, innerR = WallMechanics.PIPE_INNER_RATIO)
         meshHex = MeshFactory3D.createHexPrismZ(engine)
         meshToy = MeshFactory3D.createSculptedFigurine(engine)
 
@@ -577,9 +577,14 @@ class FilamentStage(
         wallPadsY = ys
         wallTilts = tilts
         val points = Array(n) { WallMechanics.Point(xs[it], ys[it]) }
-        wallGuides = Array(max(0, n - 1)) { i ->
+        wallGuides = arrayOfNulls(max(0, n - 1))
+        for (i in n - 2 downTo 0) {
             val motion = tl.motionAfter(i)
-            if (motion == Motion.BOUNCE) null else WallMechanics.Guide(motion, i, points[i], points[i + 1], points.getOrNull(i + 2))
+            if (motion == Motion.BOUNCE) continue
+            val next = points.getOrNull(i + 2)
+            val guide = WallMechanics.Guide(motion, i, points[i], points[i + 1], next)
+            // When the geometry cannot fit, keep the musical contact but use an ordinary bounce.
+            if (guide.hasClearExit(next, wallGuides.getOrNull(i + 1))) wallGuides[i] = guide
         }
         wallFlights = Array(max(0, n - 1)) { i ->
             WallMechanics.flight(points[i], points[i + 1], tl.beats[i + 1] - tl.beats[i], wallGuides.getOrNull(i - 1))
@@ -1126,6 +1131,7 @@ class FilamentStage(
             val motion = timeline.motionAfter(i)
             if (motion == Motion.BOUNCE) continue
             val guide = if (wallBounce) wallGuides.getOrNull(i) else null
+            if (wallBounce && guide == null) continue
             val guideRadius = stableGuideRadius()
             val a = timeline.pads[i]
             val b = timeline.pads[i + 1]
