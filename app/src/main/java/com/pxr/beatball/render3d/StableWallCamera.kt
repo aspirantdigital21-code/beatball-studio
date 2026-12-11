@@ -8,6 +8,17 @@ internal class StableWallCamera {
     data class Envelope(val x: Double=0.0,val y: Double=0.0,val z: Double=0.0)
     private val point=FloatArray(2)
 
+    fun targetX(time: Double,sample:(Double,FloatArray)->Unit):Double {
+        var sum=0.0;var weights=0.0
+        for(k in 1 until 24) {
+            val u=k/24.0
+            val w=.5-.5*cos(2*PI*u)
+            sample(time-.85+1.9*u,point)
+            sum+=point[0]*w;weights+=w
+        }
+        return sum/weights
+    }
+
     fun targetY(time: Double, sample: (Double,FloatArray)->Unit): Double {
         var sum=0.0;var weights=0.0
         for(k in 1 until 24) {
@@ -20,13 +31,14 @@ internal class StableWallCamera {
     }
 
     /** Sample actual geometry once at layout rebuild; do not chase it every frame. */
-    fun envelope(beats: DoubleArray,path: (Double,FloatArray)->Unit,ball: (Double,FloatArray)->Unit): Envelope {
+    fun envelope(beats: DoubleArray,path: (Double,FloatArray)->Unit,ball: (Double,FloatArray)->Unit,
+                 followX:Boolean=false): Envelope {
         if(beats.isEmpty()) return Envelope()
         var x=1.42;var y=0.0;var z=0.0
         val p=FloatArray(3)
         fun add(t: Double) {
             ball(t,p)
-            x=max(x,abs(p[0].toDouble()))
+            x=max(x,abs(p[0].toDouble()-(if(followX) targetX(t,path) else 0.0)))
             y=max(y,abs(p[1]-targetY(t,path)))
             z=max(z,abs(p[2]-TARGET_Z))
         }

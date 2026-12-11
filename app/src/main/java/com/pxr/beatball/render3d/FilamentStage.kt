@@ -161,6 +161,7 @@ class FilamentStage(
     var totalDuration: Double = 0.0
 
     private var wallPadsX = FloatArray(0)
+    private var geometricWall=false
     private var wallPadsY = FloatArray(0)
     private var wallTilts = FloatArray(0)
     private var wallGuides = emptyArray<WallMechanics.Guide?>()
@@ -461,7 +462,9 @@ class FilamentStage(
     private fun buildWallLayout(tl: Timeline) {
         val startedNs=System.nanoTime()
         val n=tl.beats.size
-        val preferred=WallPathLayout.build(tl.beats,tl.pathStyle,tl.seed) { i ->
+        geometricWall=VerticalPatterns.supports(tl.pathStyle)
+        val preferred=if(geometricWall) VerticalPatterns.build(n,tl.pathStyle,tl.seed)
+        else WallPathLayout.build(tl.beats,tl.pathStyle,tl.seed) { i ->
             val hit=tl.score?.hits?.getOrNull(i)
             val scene=hit?.let { tl.score?.plan?.scenes?.getOrNull(it.section) }
             scene?.path?.takeUnless { it==PathStyle.AUTO } ?: when(hit?.instrument) {
@@ -472,7 +475,7 @@ class FilamentStage(
                 null -> null
             }
         }
-        val timing=if(realisticMode) TimingWallLayout.fit(tl.beats,preferred) { tl.motionAfter(it)==Motion.BOUNCE } else null
+        val timing=if(realisticMode && !geometricWall) TimingWallLayout.fit(tl.beats,preferred) { tl.motionAfter(it)==Motion.BOUNCE } else null
         val layout=timing?.layout ?: preferred
         val xs=layout.x; val ys=layout.y; val tilts=layout.tilt
         if (n == 0) {
@@ -492,6 +495,8 @@ class FilamentStage(
             val motion = tl.motionAfter(i)
             if (motion == Motion.BOUNCE) continue
             requestedGuides++
+            // Existing guides assume a descending slope. Do not put them on arbitrary loop arcs.
+            if(geometricWall) continue
             val next = points.getOrNull(i + 2)
             val guide = WallMechanics.Guide(motion, i, points[i], points[i + 1], next)
             // When the geometry cannot fit, keep the musical contact but use an ordinary bounce.
@@ -512,11 +517,13 @@ class FilamentStage(
             if (wallGuides.getOrNull(i) != null) null
             else PadContact.Pad(contactPoints[i], padShapeAt(i, true), tilts[i], radius)
         }
+        fun collisionIndices(i:Int):List<Int> = if(geometricWall)
+            VerticalPatterns.nearby(xs,ys,i) else (max(0,i-3)..min(n-1,i+4)).toList()
         fun nearby(i: Int): MountClearance.Nearby? {
             if (!realisticMode) return null
             val hardware = ArrayList<MountClearance.Cylinder>()
             val guides = ArrayList<WallMechanics.Guide>()
-            for (j in max(0,i-3)..min(n-1,i+4)) {
+            for (j in collisionIndices(i)) {
                 wallContacts[j]?.let { hardware.addAll(MountClearance.padHardware(it,padShapeAt(j,true),tilts[j])) }
                 wallGuides.getOrNull(j)?.let { g ->
                     hardware.addAll(MountClearance.guideHardware(g,radius))
@@ -557,7 +564,7 @@ class FilamentStage(
                 kinds[i]=CourseDiagnostics.FlightKind.GUIDE
                 return@Array PadContact.Flight(contactPoints[i],contactPoints[i+1],0f)
             }
-            val obstacles = (max(0,i-3)..min(n-1,i+4)).mapNotNull { wallContacts[it] }
+            val obstacles = collisionIndices(i).mapNotNull { wallContacts[it] }
             val dt = tl.beats[i+1]-tl.beats[i]
             val extra=nearby(i)
             val physical = if (realisticMode && wallGuides[i] == null)
@@ -577,7 +584,7 @@ class FilamentStage(
             realisticGuides = Array(max(0,n-1)) { i ->
                 wallGuides[i]?.let { guide ->
                     val travel = RealisticMotion.GuideTravel(guide,radius)
-                    val obstacles = (max(0,i-3)..min(n-1,i+4)).mapNotNull { wallContacts[it] }
+                    val obstacles = collisionIndices(i).mapNotNull { wallContacts[it] }
                     val previous = wallGuides.getOrNull(i-1)
                     val extra=nearby(i)
                     val safe = !travel.refined || (0..128).all { k ->
@@ -602,7 +609,8 @@ class FilamentStage(
         } else {
             realisticGuides = emptyArray(); realisticSpins = emptyArray()
         }
-        cameraEnvelope=stableCamera.envelope(tl.beats,::evalWallPathAt,::wallBallAt)
+        cameraEnvelope=stableCamera.envelope(tl.beats,::evalWallPathAt,::wallBallAt,geometricWall)
+        if(geometricWall) android.util.Log.i("BeatBallCourse","Vertical geometric pattern: bounce-only; upward sections may require authored trajectory fallback")
         val report=CourseDiagnostics.summarize(n,requestedGuides,kinds.asList(),refinedFallback)
         android.util.Log.i("BeatBallCourse",report.logLine(realisticMode,tl.pathStyle.name,tl.seed,
             (System.nanoTime()-startedNs)/1_000_000L))
@@ -976,7 +984,7 @@ class FilamentStage(
         val cx: Float
         val cy: Float
         if (wallBounce && wallPadsX.size == timeline.beats.size) {
-            cx = 0f
+            cx = if(geometricWall) stableCamera.targetX(t,::evalWallPathAt).toFloat() else 0f
             cy = stableCamera.targetY(t,::evalWallPathAt).toFloat()
         } else {
             // Follow the actual planar pad sequence, not the old curved guide trajectory.
@@ -1005,7 +1013,7 @@ class FilamentStage(
         val eyeZ = dist * if (isCeramicFloor) 1.0f else 0.96f
         if (wallBounce) {
             val d=stableCamera.distance(cameraEnvelope,zoom,framing,viewportW.toDouble()/viewportH.coerceAtLeast(1),stableGuideRadius())
-            val pose=CinematicFraming.Pose(0.0,cy.toDouble(),StableWallCamera.TARGET_Z,d)
+            val pose=CinematicFraming.Pose(cx.toDouble(),cy.toDouble(),StableWallCamera.TARGET_Z,d)
             camera.lookAt(pose.eyeX,pose.eyeY,pose.eyeZ,pose.x,pose.y,pose.z,0.0,1.0,0.0)
         } else {
             camera.lookAt(
@@ -1128,7 +1136,12 @@ class FilamentStage(
         val hitLightInst = lm.getInstance(hitLightEntity)
         if (hitLightInst != 0) lm.setIntensity(hitLightInst, 0f)
 
-        for (i in first..last) {
+        // Loops can bring older and later pads back into the same visible area.
+        val visiblePads=if(wallBounce && geometricWall) timeline.beats.indices
+            .filter{abs(wallPadsX[it]-cx)<=8.5f && abs(wallPadsY[it]-cy)<=12f}
+            .sortedBy{if(it==bi || it==bi+1) -1f else hypot(wallPadsX[it]-cx,wallPadsY[it]-cy)}
+            else first..last
+        for (i in visiblePads) {
             if (slotIdx >= PAD_POOL) break
             // NO BLOCKING SOLID BASE where a Ladder, Slider (RAIL) or Hollow Glass Pipe (CHUTE) starts!
             // The marble lands directly on the ladder/slider top step or enters the open hollow pipe mouth (zero pass-through!).
@@ -1271,7 +1284,7 @@ class FilamentStage(
         }
 
         // Update 3D Background Props (Beat-Reactive Speakers or Sculpted Figurines on Floating Shelves)
-        if (planarCourse) {
+        if (planarCourse || geometricWall) {
             for (slot in propSlots) setPropInScene(slot,false)
         } else updateProps3D(cx, cy, activeBg, pulse)
 

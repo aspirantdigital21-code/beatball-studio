@@ -360,7 +360,7 @@ class MainActivity : AppCompatActivity() {
                 beatView.realisticMode = enabled
             }
         }
-        val courseChoice=option(lookPage,R.string.course_geometry,listOf(false,true),
+        option(lookPage,R.string.course_geometry,listOf(false,true),
             listOf(R.string.course_wall,R.string.course_planar),settings.planarCourse) { planar ->
             if (settings.planarCourse != planar) {
                 player.pause()
@@ -471,23 +471,12 @@ class MainActivity : AppCompatActivity() {
         }
         pathChoice = spinner
         pathRow.addView(spinner,LinearLayout.LayoutParams(0,-2,1f))
-        fun selectGeometricCourse(selected: PathStyle) {
-            // A genuine circle/spiral/square requires the explicit planar course.
-            if (selected in listOf(PathStyle.CIRCULAR,PathStyle.SPIRAL,PathStyle.SQUARE) && !settings.planarCourse) {
-                physicsCheck.isChecked=false
-                settings.planarCourse=true
-                beatView.planarCourse=true
-                physicsCheck.isEnabled=false
-                courseChoice.setSelection(1)
-            }
-        }
         spinner.onItemSelectedListener=object:AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent:AdapterView<*>?) {}
             override fun onItemSelected(parent:AdapterView<*>?,v:View?,position:Int,id:Long) {
                 val selected=paths.getOrNull(position) ?: return
                 if(settings.path != selected) {
                     settings.path=selected
-                    selectGeometricCourse(selected)
                     rebuildTimeline()
                 }
             }
@@ -496,7 +485,6 @@ class MainActivity : AppCompatActivity() {
             setText(R.string.new_path)
             setOnClickListener {
                 settings.seed=(settings.seed+1) and 0xffffffffL
-                selectGeometricCourse(settings.path)
                 rebuildTimeline()
             }
         })
