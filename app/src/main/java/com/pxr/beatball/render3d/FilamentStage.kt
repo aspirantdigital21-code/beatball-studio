@@ -461,7 +461,7 @@ class FilamentStage(
     private fun buildWallLayout(tl: Timeline) {
         val startedNs=System.nanoTime()
         val n=tl.beats.size
-        val layout=WallPathLayout.build(tl.beats,tl.pathStyle,tl.seed) { i ->
+        val preferred=WallPathLayout.build(tl.beats,tl.pathStyle,tl.seed) { i ->
             val hit=tl.score?.hits?.getOrNull(i)
             val scene=hit?.let { tl.score?.plan?.scenes?.getOrNull(it.section) }
             scene?.path?.takeUnless { it==PathStyle.AUTO } ?: when(hit?.instrument) {
@@ -472,6 +472,8 @@ class FilamentStage(
                 null -> null
             }
         }
+        val timing=if(realisticMode) TimingWallLayout.fit(tl.beats,preferred) { tl.motionAfter(it)==Motion.BOUNCE } else null
+        val layout=timing?.layout ?: preferred
         val xs=layout.x; val ys=layout.y; val tilts=layout.tilt
         if (n == 0) {
             wallPadsX = xs; wallPadsY = ys; wallTilts = tilts
@@ -604,6 +606,9 @@ class FilamentStage(
         val report=CourseDiagnostics.summarize(n,requestedGuides,kinds.asList(),refinedFallback)
         android.util.Log.i("BeatBallCourse",report.logLine(realisticMode,tl.pathStyle.name,tl.seed,
             (System.nanoTime()-startedNs)/1_000_000L))
+        timing?.let {
+            android.util.Log.i("BeatBallCourse","timingLayout candidates=${it.candidates} feasible=${it.feasible} geometryFallback=${it.fallback}")
+        }
         if(report.uncheckedFallback>0)
             android.util.Log.w("BeatBallCourse","Unresolved sampled wall flights: ${report.uncheckedFallback}; exact beat timing retained")
     }
