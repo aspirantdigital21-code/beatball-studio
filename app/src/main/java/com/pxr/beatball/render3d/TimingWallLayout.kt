@@ -49,8 +49,8 @@ internal object TimingWallLayout {
             if(isBounce(i)) {
                 candidates++
                 val t=dt.toFloat()
-                val upper=min(MAX_DROP,RealisticMotion.GRAVITY*t*t*.5f-MIN_UP_SPEED*t)
-                val lower=max(MIN_DROP,RealisticMotion.GRAVITY*t*t*.5f-MAX_UP_SPEED*t)
+                val upper=min(MAX_DROP,RealisticMotion.GRAVITY*t*t*.5f-MIN_UP_SPEED*t-.001f)
+                val lower=max(MIN_DROP,RealisticMotion.GRAVITY*t*t*.5f-MAX_UP_SPEED*t+.001f)
                 var bestCost=Float.POSITIVE_INFINITY
                 // Include the preferred location exactly; otherwise search a fixed deterministic grid.
                 fun consider(cx:Float) {

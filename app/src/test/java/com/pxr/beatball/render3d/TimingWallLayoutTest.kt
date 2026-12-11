@@ -7,10 +7,10 @@ import kotlin.math.*
 
 class TimingWallLayoutTest {
     @Test fun improvesKinematicFeasibilityAtFastBeats() {
-        val beats=DoubleArray(80){it*.30}
+        val beats=DoubleArray(80){it*.25}
         val old=WallPathLayout.build(beats,PathStyle.WAVE,42)
         val fitted=TimingWallLayout.fit(beats,old){true}
-        val before=(0 until beats.lastIndex).count{TimingWallLayout.canDepart(old.y[it]-old.y[it+1],.30)}
+        val before=(0 until beats.lastIndex).count{TimingWallLayout.canDepart(old.y[it]-old.y[it+1],.25)}
         assertTrue(fitted.feasible>before)
         assertEquals(beats.size-1,fitted.candidates)
         assertEquals(fitted.candidates,fitted.feasible+fitted.fallback)
