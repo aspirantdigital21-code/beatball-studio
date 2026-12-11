@@ -54,7 +54,13 @@ internal object MountClearance {
     }
 
     fun guidePinLength(motion: Motion): Float =
-        if(motion==Motion.CHUTE) (FRONT-WallMechanics.PIPE_RADIUS-0.025f).coerceAtLeast(0.2f) else FRONT
+        when(motion) {
+            Motion.CHUTE -> (FRONT-WallMechanics.PIPE_RADIUS-0.025f).coerceAtLeast(0.2f)
+            // Reach the rear support rail, not the marble's rolling plane.
+            Motion.RAIL -> FRONT-WallMechanics.RAIL_OFFSET-0.015f
+            Motion.LADDER -> FRONT-WallMechanics.LADDER_OFFSET+0.015f
+            else -> FRONT
+        }
 
     fun guideHardware(guide: WallMechanics.Guide, ballRadius: Float): List<Cylinder> =
         (0 until WallMechanics.SEGMENTS).filter { it%2==1 }.map { i ->
