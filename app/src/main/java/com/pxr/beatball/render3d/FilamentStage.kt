@@ -158,7 +158,8 @@ class FilamentStage(
     private var wallPadsY = FloatArray(0)
     private var wallTilts = FloatArray(0)
     private var wallGuides = emptyArray<WallMechanics.Guide?>()
-    private var wallFlights = emptyArray<WallMechanics.Flight>()
+    private var wallFlights = emptyArray<PadContact.Flight>()
+    private var wallContacts = emptyArray<PadContact.Pad?>()
     private val wallBall = FloatArray(3)
     private val wallTrail = FloatArray(3)
 
@@ -407,6 +408,7 @@ class FilamentStage(
     fun setTheme(value: Theme) {
         theme = value
         cameraCtrl = CameraController(timeline, shot.camera ?: theme.camera)
+        buildWallLayout(timeline)
     }
 
     fun setTimeline(value: Timeline) {
@@ -428,7 +430,7 @@ class FilamentStage(
         val tilts = FloatArray(n)
         if (n == 0) {
             wallPadsX = xs; wallPadsY = ys; wallTilts = tilts
-            wallGuides = emptyArray(); wallFlights = emptyArray()
+            wallGuides = emptyArray(); wallFlights = emptyArray(); wallContacts = emptyArray()
             return
         }
         var x = 0f
@@ -586,8 +588,30 @@ class FilamentStage(
             // When the geometry cannot fit, keep the musical contact but use an ordinary bounce.
             if (guide.hasClearExit(next, wallGuides.getOrNull(i + 1))) wallGuides[i] = guide
         }
+        val contactPoints = Array(n) { PadContact.Point(xs[it], ys[it]) }
+        val radius = stableGuideRadius()
+        fun contacts() = Array<PadContact.Pad?>(n) { i ->
+            if (wallGuides.getOrNull(i) != null) null
+            else PadContact.Pad(contactPoints[i], padShapeAt(i, true), tilts[i], radius)
+        }
+        // Reject a guide whose marble path cuts a nearby solid pad. Recompute after each rejection.
+        wallContacts = contacts()
+        for (i in 0 until n - 1) {
+            val guide = wallGuides[i] ?: continue
+            val obstacles = (max(0,i-2)..min(n-1,i+3)).mapNotNull { wallContacts[it] }
+            val blocked = (0..128).any { k ->
+                val p = guide.marble(k / 128f, radius, radius)
+                obstacles.any { it.clearance(PadContact.Point(p.x,p.y)) < -0.002f }
+            }
+            if (blocked) {
+                wallGuides[i] = null
+                wallContacts = contacts()
+            }
+        }
         wallFlights = Array(max(0, n - 1)) { i ->
-            WallMechanics.flight(points[i], points[i + 1], tl.beats[i + 1] - tl.beats[i], wallGuides.getOrNull(i - 1))
+            val obstacles = (max(0,i-3)..min(n-1,i+4)).mapNotNull { wallContacts[it] }
+            PadContact.plan(contactPoints[i], contactPoints[i+1], tl.beats[i+1]-tl.beats[i],
+                wallContacts[i], wallContacts[i+1], obstacles, wallGuides.getOrNull(i-1))
         }
     }
 
@@ -676,8 +700,24 @@ class FilamentStage(
         }
     }
 
+    // Keep wall collision volume and rendered sphere identical throughout the beat.
     private fun stableGuideRadius(): Float =
-        (theme.ball.radius * 0.0092f * (1f + max(0f, theme.ball.sizePulse))).coerceIn(0.145f, WallMechanics.MAX_BALL_RADIUS)
+        (theme.ball.radius * 0.0092f).coerceIn(0.145f, WallMechanics.MAX_BALL_RADIUS)
+
+    private fun padShapeAt(i: Int, wallBounce: Boolean): PadShape {
+        val inst = timeline.score?.hits?.getOrNull(i)?.instrument
+        val secGroup = (i / 12) % 4
+        return when (inst) {
+            Instrument.WOOD, Instrument.STEEL -> PadShape.PIANO_BAR
+            Instrument.GLASS -> PadShape.DRUM_DISC
+            Instrument.TUBE -> PadShape.NEON_CYLINDER
+            null -> if (!wallBounce || secGroup == 0) theme.pad.shape else {
+                val mix = arrayOf(theme.pad.shape, PadShape.PIANO_BAR, PadShape.DRUM_DISC, PadShape.NEON_CYLINDER)
+                val candidate = mix[secGroup]
+                if (candidate == theme.pad.shape) PadShape.BOOMWHACKER else candidate
+            }
+        }
+    }
 
     private fun wallBallAt(t: Double, out: FloatArray) {
         val i = timeline.beatIndex(t)
@@ -696,16 +736,12 @@ class FilamentStage(
         val hold = if (guide != null) 0.0 else timeline.contactDuration(i)
         val u = ((t - timeline.beats[i] - hold) / (dt - hold).coerceAtLeast(0.02)).coerceIn(0.0, 1.0).toFloat()
         if (guide != null) {
-            val pulse = exp(-(t - timeline.beats[i]) * 7.0) * timeline.impactAt(i)
-            val radius = (theme.ball.radius * 0.0092f * (1f + theme.ball.sizePulse * pulse.toFloat())).coerceIn(0.145f, WallMechanics.MAX_BALL_RADIUS)
-            val p = guide.marble(u, radius, stableGuideRadius())
+            val radius = stableGuideRadius()
+            val p = guide.marble(u, radius, radius)
             out[0] = p.x; out[1] = p.y
         } else {
-            val flight = wallFlights[i]
-            val lift = 4f * u * (1f - u)
-            out[0] = wallPadsX[i] + (wallPadsX[i + 1] - wallPadsX[i]) * u
-            out[1] = wallPadsY[i] + (wallPadsY[i + 1] - wallPadsY[i]) * u + flight.height * lift
-            out[2] += flight.depth * lift
+            val p = wallFlights[i].at(u)
+            out[0] = p.x; out[1] = p.y; out[2] += p.z
         }
     }
 
@@ -838,7 +874,7 @@ class FilamentStage(
         )
 
         // Update 3D Marble
-        val ballRadius = (theme.ball.radius * 0.0092f * (1f + theme.ball.sizePulse * pulse.toFloat())).coerceIn(0.145f, 0.195f)
+        val ballRadius = if (wallBounce) stableGuideRadius() else (theme.ball.radius * 0.0092f * (1f + theme.ball.sizePulse * pulse.toFloat())).coerceIn(0.145f, 0.195f)
         val ballMatType = plannedScene?.marble?.let { m ->
             when (m) {
                 MarbleLook.POKE -> BallMaterial.POKE
@@ -860,9 +896,8 @@ class FilamentStage(
         }
         setBallVisible(chosenBall)
 
-        val guidedWall = wallBounce && wallGuides.getOrNull(bi) != null
-        val squash = if (guidedWall) 1f else (1f - 0.16f * compression.toFloat())
-        val stretch = if (guidedWall) 1f else (1f + 0.08f * compression.toFloat())
+        val squash = if (wallBounce) 1f else (1f - 0.16f * compression.toFloat())
+        val stretch = if (wallBounce) 1f else (1f + 0.08f * compression.toFloat())
         // Gentle, natural physical rolling spin proportional to horizontal motion (no frantic 3-axis tumbling!)
         val rollDeg = (-bx * 48f) % 360f
         if (wallBounce) {
@@ -954,22 +989,7 @@ class FilamentStage(
                 (exp(-age * 7.8) * (1.0 - (age / 0.28).pow(3.0))).toFloat().coerceIn(0f, 1f)
             } else 0f
 
-            val inst = score?.hits?.getOrNull(i)?.instrument
-            val secGroup = (i / 12) % 4
-            val shape = when (inst) {
-                Instrument.WOOD -> PadShape.PIANO_BAR
-                Instrument.STEEL -> PadShape.PIANO_BAR
-                Instrument.GLASS -> PadShape.DRUM_DISC
-                Instrument.TUBE -> PadShape.NEON_CYLINDER
-                null -> if (!wallBounce || secGroup == 0) {
-                    theme.pad.shape
-                } else {
-                    // Mix complementary 3D machine elements inside the same template (bars -> discs -> tubes -> cylinders)!
-                    val mix = arrayOf(theme.pad.shape, PadShape.PIANO_BAR, PadShape.DRUM_DISC, PadShape.NEON_CYLINDER)
-                    val candidate = mix[secGroup]
-                    if (candidate == theme.pad.shape) PadShape.BOOMWHACKER else candidate
-                }
-            }
+            val shape = padShapeAt(i, wallBounce)
             ensurePadMesh(slot, shape)
 
             val rotDeg = if (wallBounce && i < wallTilts.size) {
@@ -981,21 +1001,9 @@ class FilamentStage(
             val padCol = palette[Math.floorMod(pad.colorIndex, palette.size)]
             val recoil = (sp * 0.065).toFloat()
 
-            // Exact half-thickness matching compact 3D meshes so ball kisses the TOP EDGE with zero clipping!
-            val padHalfThick = when (shape) {
-                PadShape.PIANO_BAR -> 0.092f
-                PadShape.DRUM_DISC, PadShape.PLATE -> 0.062f
-                PadShape.NEON_CYLINDER -> 0.185f
-                PadShape.BOOMWHACKER, PadShape.TUBE -> 0.162f
-                PadShape.MECHANICAL -> 0.095f
-                else -> 0.13f
-            }
-            val rad = Math.toRadians(rotDeg.toDouble())
-            val nUpX = (-sin(rad)).toFloat()
-            val nUpY = cos(rad).toFloat()
-            val downOffset = if (wallBounce) (ballRadius + padHalfThick + recoil) else 0f
-            val mpx = px - nUpX * downOffset
-            val mpy = py - nUpY * downOffset
+            val contact = if (wallBounce) wallContacts.getOrNull(i) else null
+            val mpx = contact?.centerX ?: px
+            val mpy = contact?.centerY ?: py
             val recoilZ = if (wallBounce) 0f else -recoil
             if (i == bi && flash > 0.01f && hitLightInst != 0) {
                 setTransform(hitLightEntity, px, py + 0.10f, Z_PAD_FRONT + 0.42f, 0f, 0f, 0f, 1f, 1f, 1f)
@@ -1055,7 +1063,7 @@ class FilamentStage(
                 }
                 PadShape.MECHANICAL -> {
                     if (wallBounce) {
-                        setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT + recoilZ, -82f + (sp * 8.0).toFloat(), 0f, rotDeg, 0.95f, 1.05f, 0.95f)
+                        setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT + recoilZ, -82f, 0f, rotDeg, 0.95f, 1.05f, 0.95f)
                         placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0.22f, rodLen = Z_PAD_FRONT - 0.12f, twin = true)
                     } else {
                         setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT * 0.70f + recoilZ, (sp * 10.0).toFloat(), 0f, rotDeg, 1.05f, 1.05f, 1.05f)
