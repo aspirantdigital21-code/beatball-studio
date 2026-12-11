@@ -1083,9 +1083,11 @@ class FilamentStage(
             }
             gm.setGlass(
                 glassCol, accent,
-                roughness = if (useCrystalMesh) 0.06f else 0.03f,
-                transmission = trans, ior = 1.52f, clearCoat = 1.0f,
-                swirlMode = swirlMode, pulse = pulse.toFloat()
+                roughness = if (wallBounce && realisticMode) 0.045f else if (useCrystalMesh) 0.06f else 0.03f,
+                transmission = if (wallBounce && realisticMode) min(trans,0.76f) else trans,
+                ior = 1.52f, clearCoat = if (wallBounce && realisticMode) 0.55f else 1.0f,
+                swirlMode = swirlMode, pulse = pulse.toFloat(),
+                realisticFinish = wallBounce && realisticMode
             )
         } else {
             val bMode = when (ballMatType) {
@@ -1099,9 +1101,12 @@ class FilamentStage(
             val isMetalBall = ballMatType == BallMaterial.GLOSSY || ballMatType == BallMaterial.PEARL
             ballLitMat.setLit(
                 bCol, bCol2, theme.ball.glow,
-                metallic = if (isMetalBall) 0.85f else 0.12f,
-                roughness = if (isMetalBall) 0.16f else 0.18f,
-                clearCoat = 0.90f, reflectance = 0.7f,
+                metallic = if (wallBounce && realisticMode) {
+                    if (ballMatType==BallMaterial.GLOSSY) 0.12f else 0.04f
+                } else if (isMetalBall) 0.85f else 0.12f,
+                roughness = if (wallBounce && realisticMode) 0.12f else if (isMetalBall) 0.16f else 0.18f,
+                clearCoat = if (wallBounce && realisticMode) 0.48f else 0.90f,
+                reflectance = if (wallBounce && realisticMode) 0.52f else 0.7f,
                 patternMode = bMode, pulse = pulse.toFloat()
             )
         }
@@ -1232,8 +1237,17 @@ class FilamentStage(
                     placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0f, rodLen = Z_PAD_FRONT - 0.12f, twin = false)
                 }
             }
-            // Render the exact same hardware layout used by the experimental clearance model.
-            if (wallBounce && realisticMode) placeRealisticMounts(slot,mpx,mpy,rotDeg,shape)
+            // Experimental material profiles retain theme hue without black idle pads or white flash.
+            if (wallBounce && realisticMode) {
+                val profile=RealisticMaterials.pad(shape,timeline.score?.hits?.getOrNull(i)?.instrument)
+                val base=RealisticMaterials.tint(padCol,profile.neutralMix)
+                slot.padMat.setLit(base,base,padCol,
+                    metallic=profile.metallic,roughness=profile.roughness,clearCoat=profile.coat,
+                    reflectance=profile.reflectance,emissiveColor=padCol,
+                    emissiveStrength=RealisticMaterials.emissive(flash),patternMode=profile.pattern,
+                    flash=RealisticMaterials.flash(flash),pulse=pulse.toFloat())
+                placeRealisticMounts(slot,mpx,mpy,rotDeg,shape)
+            }
             setSlotInScene(slot, true)
         }
         while (slotIdx < PAD_POOL) {
@@ -1657,12 +1671,12 @@ class FilamentStage(
 
     private fun MaterialInstance.setGlass(
         base: Int, acc: Int, roughness: Float, transmission: Float, ior: Float, clearCoat: Float,
-        swirlMode: Float, pulse: Float
+        swirlMode: Float, pulse: Float, realisticFinish: Boolean = false
     ) {
         setParameter("baseColor", srgb(Color.red(base)), srgb(Color.green(base)), srgb(Color.blue(base)), 1f)
         setParameter("accentColor", srgb(Color.red(acc)), srgb(Color.green(acc)), srgb(Color.blue(acc)), 1f)
         setParameter("glassParams", roughness, transmission, ior, clearCoat)
-        setParameter("swirlParams", swirlMode, pulse, 0f, 0f)
+        setParameter("swirlParams", swirlMode, pulse, if(realisticFinish) 1f else 0f, 0f)
     }
 
     private fun srgb(v: Int): Float = (v.coerceIn(0, 255) / 255.0).pow(2.2).toFloat()

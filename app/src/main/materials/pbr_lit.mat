@@ -191,6 +191,25 @@ fragment {
             roughness = mix(0.30, 0.65, seam);
         }
 
+        // Experimental material finishes: subtle surface detail, not painted-on bright bands.
+        else if (mode >= 13.5 && mode < 14.5) {
+            float wave = sin(uv.y * 52.0 + sin(uv.x * 13.0) * 1.8);
+            float fine = sin(uv.y * 117.0 + uv.x * 4.0);
+            col *= 0.94 + 0.045 * wave + 0.015 * fine;
+            roughness += wave * 0.025;
+        }
+        else if (mode >= 14.5 && mode < 15.5) {
+            float grain = sin(uv.y * 140.0 + sin(uv.x * 8.0) * 0.3);
+            float aa = 1.0 - smoothstep(0.25, 1.0, fwidth(uv.y * 140.0));
+            col *= 0.98 + 0.025 * grain * aa;
+            roughness += 0.018 * grain * aa;
+        }
+        else if (mode >= 15.5 && mode < 16.5) {
+            float fine = sin(uv.x * 60.0) * sin(uv.y * 60.0);
+            float aa = 1.0 - smoothstep(0.25, 1.0, max(fwidth(uv.x * 60.0), fwidth(uv.y * 60.0)));
+            roughness += fine * aa * 0.012;
+        }
+
         // Full bright HDR light-up at exact landing moment, then cleanly turns OFF!
         if (flash > 0.005) {
             vec3 litCol = max(col, materialParams.accentColor.rgb);
