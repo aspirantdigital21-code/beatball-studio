@@ -163,6 +163,8 @@ class FilamentStage(
     private var wallContacts = emptyArray<PadContact.Pad?>()
     private var realisticMode = false
     private var clearPipeLook = false
+    private val headlessLighting = headlessWidth > 0 && headlessHeight > 0
+    private var lightingProfile: StudioLighting.Profile? = null
     private var realisticGuides = emptyArray<RealisticMotion.GuideTravel?>()
     private var realisticSpins = emptyArray<RealisticMotion.Spin>()
     private val wallBall = FloatArray(3)
@@ -873,6 +875,37 @@ class FilamentStage(
         }
     }
 
+    private fun applyStudioLighting(realistic: Boolean): StudioLighting.Profile {
+        val profile = StudioLighting.profile(realistic,headlessLighting,smoothPlayback)
+        if (lightingProfile == profile) return profile
+        lightingProfile = profile
+        val lm = engine.lightManager
+        val key = lm.getInstance(keyLightEntity)
+        val rim = lm.getInstance(rimLightEntity)
+        if (key != 0) {
+            lm.setIntensity(key,profile.key)
+            lm.setDirection(key,profile.keyX,profile.keyY,profile.keyZ)
+        }
+        if (rim != 0) lm.setIntensity(rim,profile.fill)
+        iblBundle.indirectLight.setIntensity(profile.indirect)
+        val ao = view.ambientOcclusionOptions
+        ao.enabled = profile.ao
+        ao.radius = profile.aoRadius
+        ao.intensity = profile.aoIntensity
+        ao.quality = if (realistic && !headlessLighting) View.QualityLevel.LOW else View.QualityLevel.MEDIUM
+        view.ambientOcclusionOptions = ao
+        val bloom = view.bloomOptions
+        bloom.enabled = profile.bloom
+        bloom.strength = profile.bloomStrength
+        view.bloomOptions = bloom
+        view.setShadowType(if (profile.softShadows) View.ShadowType.DPCF else View.ShadowType.PCF)
+        view.setSoftShadowOptions(View.SoftShadowOptions().apply {
+            penumbraScale = if (profile.softShadows) 0.85f else 1f
+            penumbraRatioScale = if (profile.softShadows) 1.35f else 1f
+        })
+        return profile
+    }
+
     private fun updateScene(t: Double, started: Boolean) {
         val score = timeline.score
         val hasBeats = timeline.beats.size >= 2
@@ -887,6 +920,10 @@ class FilamentStage(
         val activeBg = backgroundOverride
             ?: plannedScene?.let { BackgroundId.valueOf(it.floor.name) }
             ?: theme.background
+
+        val isCeramicFloor = activeBg in listOf(BackgroundId.PURPLE_TILES, BackgroundId.TILES, BackgroundId.MARBLE, BackgroundId.NEON_GRID)
+        val wallBounce = !isCeramicFloor
+        val studio = applyStudioLighting(wallBounce && realisticMode)
 
         val clear = renderer.clearOptions
         clear.clear = true
@@ -906,8 +943,6 @@ class FilamentStage(
         timeline.ballAt(t, ballPos)
         cameraCtrl.at(t, camPos)
 
-        val isCeramicFloor = activeBg in listOf(BackgroundId.PURPLE_TILES, BackgroundId.TILES, BackgroundId.MARBLE, BackgroundId.NEON_GRID)
-        val wallBounce = !isCeramicFloor
         val wantClearPipe = wallBounce && realisticMode
         if (clearPipeLook != wantClearPipe) {
             clearPipeLook = wantClearPipe
@@ -1160,7 +1195,7 @@ class FilamentStage(
             if (i == bi && flash > 0.01f && hitLightInst != 0) {
                 setTransform(hitLightEntity, px, py + 0.10f, Z_PAD_FRONT + 0.42f, 0f, 0f, 0f, 1f, 1f, 1f)
                 lm.setColor(hitLightInst, srgb(Color.red(padCol)).coerceAtLeast(0.25f), srgb(Color.green(padCol)).coerceAtLeast(0.25f), srgb(Color.blue(padCol)).coerceAtLeast(0.25f))
-                lm.setIntensity(hitLightInst, flash * if (realisticMode && wallBounce) 16_000f else 48_000f)
+                lm.setIntensity(hitLightInst, StudioLighting.hitIntensity(studio,flash,strength.toFloat(),realisticMode && wallBounce))
             }
 
             when (shape) {
