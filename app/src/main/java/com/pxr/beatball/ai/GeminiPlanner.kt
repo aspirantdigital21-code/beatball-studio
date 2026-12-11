@@ -85,7 +85,16 @@ internal object GeminiPlanner {
         return models.sortedWith(compareBy<String> { !it.contains("flash") }.thenByDescending { it })
     }
 
-    private fun request(key: String, model: String?, method: String, body: JSONObject?, query: String = ""): JSONObject {
+    internal fun requestImage(key: String,model: String,prompt: String): JSONObject {
+        val body=JSONObject().put("contents",JSONArray().put(JSONObject().put("parts",
+            JSONArray().put(JSONObject().put("text",prompt)))))
+            .put("generationConfig",JSONObject().put("responseModalities",JSONArray().put("TEXT").put("IMAGE"))
+                .put("imageConfig",JSONObject().put("aspectRatio","1:1").put("imageSize","1K")))
+        return request(key,model,"POST",body,maxChars=16_000_000,readTimeoutMs=120_000)
+    }
+
+    private fun request(key: String, model: String?, method: String, body: JSONObject?, query: String = "",
+                        maxChars: Int = 200_000,readTimeoutMs: Int = 45_000): JSONObject {
         if (model != null && !GeminiSettings.MODEL_PATTERN.matches(model)) throw RequestError(Failure.MODEL)
         if (key.isEmpty()) throw RequestError(Failure.MISSING)
         if (!GeminiSettings.canSendKey(key)) throw RequestError(Failure.FORMAT)
@@ -97,7 +106,7 @@ internal object GeminiPlanner {
             connection.requestMethod = method
             connection.instanceFollowRedirects = false
             connection.connectTimeout = 12000
-            connection.readTimeout = 45000
+            connection.readTimeout = readTimeoutMs
             connection.setRequestProperty("x-goog-api-key", key)
             if (body != null) {
                 connection.doOutput = true
@@ -136,7 +145,7 @@ internal object GeminiPlanner {
                 val buffer = CharArray(4096)
                 val result = StringBuilder()
                 var count = reader.read(buffer)
-                while (count >= 0 && result.length + count <= 200_000) {
+                while (count >= 0 && result.length + count <= maxChars) {
                     result.append(buffer, 0, count)
                     count = reader.read(buffer)
                 }

@@ -37,6 +37,15 @@ class BeatView(
 
     private var currentTheme: Theme = ThemeRegistry.default
     private var currentBackground: BackgroundId? = null
+    var aiBackgroundPath: String? = null
+        private set
+    fun applyAiBackground(path: String?): Boolean {
+        val active=stage ?: return false
+        if(!active.setAiBackground(path)) return false
+        aiBackgroundPath=path
+        requestRender()
+        return true
+    }
     private var currentShot = ShotMode.THEME
     private var currentFilter = SceneFilter.ORIGINAL
     private var currentTransition = TransitionStyle.CROSSFADE
@@ -145,6 +154,7 @@ class BeatView(
 
     fun setBackground(id: BackgroundId?) {
         currentBackground = id
+        aiBackgroundPath = null
         stage?.setBackground(id)
         fallback2d?.renderer?.setBackground(id)
         requestRender()
@@ -193,6 +203,7 @@ class BeatView(
                 setPlanarCourse(this@BeatView.planarCourse)
                 setRealisticMode(this@BeatView.realisticMode)
                 setBackground(currentBackground)
+                check(setAiBackground(this@BeatView.aiBackgroundPath))
                 setShot(currentShot)
                 setFilter(currentFilter)
                 setTransition(currentTransition)

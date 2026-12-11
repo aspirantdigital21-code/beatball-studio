@@ -1,0 +1,21 @@
+material {
+    name : BeatBallAiWall,
+    shadingModel : lit,
+    doubleSided : false,
+    parameters : [
+        { type : sampler2d, name : albedo }
+    ],
+    requires : [ uv0 ]
+}
+fragment {
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        // A 144-unit wall repeats 24 times; recentering shifts exactly 12 tiles.
+        vec2 uv = getUV0() * 24.0;
+        material.baseColor = vec4(texture(materialParams_albedo, uv).rgb, 1.0);
+        material.metallic = 0.0;
+        material.roughness = 0.78;
+        material.reflectance = 0.38;
+        material.clearCoat = 0.0;
+    }
+}

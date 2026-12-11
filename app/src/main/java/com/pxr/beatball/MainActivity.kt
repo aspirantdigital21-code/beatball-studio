@@ -71,6 +71,7 @@ class MainActivity : AppCompatActivity() {
     private var sceneLength = 8
     private lateinit var gemini: GeminiSettings
     private var aiJob: Job? = null
+    private var aiBackgroundJob: Job? = null
     private var activePlan: RunPlan? = null
     private var planDuration = 30
     private var planInterval = 8
@@ -420,9 +421,19 @@ class MainActivity : AppCompatActivity() {
             override fun onNothingSelected(parent:AdapterView<*>?){}
             override fun onItemSelected(parent:AdapterView<*>?,v:View?,position:Int,id:Long){
                 val selected=backgroundIds.getOrNull(position-1)
+                aiBackgroundJob?.cancel()
                 settings.backgroundId=selected?.name?:"AUTO";beatView.setBackground(selected)
             }
         }
+        lookPage.addView(Button(this).apply {
+            text="Generate AI background"
+            isEnabled=beatView.supportsRealisticMode
+            setOnClickListener { showAiBackgroundDialog() }
+        })
+        lookPage.addView(Button(this).apply {
+            text="Use selected built-in background"
+            setOnClickListener { aiBackgroundJob?.cancel(); beatView.applyAiBackground(null) }
+        })
         val paths=PathStyle.values()
         val pathLabels=intArrayOf(R.string.path_classic,R.string.path_auto,R.string.path_zigzag,R.string.path_circle,R.string.path_spiral,R.string.path_wave,R.string.path_free,R.string.path_switchback,R.string.path_braid,R.string.path_fall,R.string.path_cascade,R.string.path_orbit_drop,R.string.path_pendulum,R.string.path_double_step,R.string.path_pinball_bounce,R.string.path_square)
         val pathRow=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
@@ -941,6 +952,67 @@ class MainActivity : AppCompatActivity() {
             sync()
         }
     }
+    private fun showAiBackgroundDialog() {
+        if(aiBackgroundJob?.isActive==true || exporting || ExportController.isRunning) return
+        if(!gemini.hasKey) {
+            Toast.makeText(this,R.string.ai_key_missing,Toast.LENGTH_LONG).show()
+            return
+        }
+        val panel=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(8),dp(20),dp(8)) }
+        val brief=EditText(this).apply {
+            hint="Describe the wall material"
+            setText("Elegant blue acoustic studio wall, subtle brushed brass details")
+            filters=arrayOf(android.text.InputFilter.LengthFilter(1200))
+        }
+        val model=EditText(this).apply {
+            hint="Image model";setSingleLine(true)
+            setText(com.pxr.beatball.ai.BackgroundPrompt.DEFAULT_MODEL)
+        }
+        panel.addView(brief);panel.addView(model)
+        MaterialAlertDialogBuilder(this).setTitle("AI background (optional)")
+            .setMessage("One image request may use paid Gemini quota. Only the text brief is sent. Preview before applying; music, physics and built-in themes stay unchanged.")
+            .setView(panel).setNegativeButton(android.R.string.cancel,null)
+            .setPositiveButton("Generate") { _,_ ->
+                val text=brief.text.toString().trim()
+                val imageModel=model.text.toString().trim()
+                if(text.isBlank() || !GeminiSettings.MODEL_PATTERN.matches(imageModel)) {
+                    Toast.makeText(this,"Enter a brief and valid image model",Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                aiBackgroundJob=lifecycleScope.launch {
+                    val progress=MaterialAlertDialogBuilder(this@MainActivity)
+                        .setTitle("Generating wall texture")
+                        .setMessage("The current background will stay unchanged until you apply the result.")
+                        .setNegativeButton(android.R.string.cancel){_,_->aiBackgroundJob?.cancel()}
+                        .setCancelable(false).show()
+                    try {
+                        val file=withContext(Dispatchers.IO) {
+                            val key=gemini.readKey() ?: throw GeminiPlanner.RequestError(GeminiPlanner.Failure.MISSING)
+                            com.pxr.beatball.ai.GeminiBackground.generate(this@MainActivity,key,imageModel,text)
+                        }
+                        progress.dismiss()
+                        val bitmap=requireNotNull(android.graphics.BitmapFactory.decodeFile(file.absolutePath))
+                        val preview=android.widget.ImageView(this@MainActivity).apply {
+                            setImageBitmap(bitmap);adjustViewBounds=true;maxHeight=dp(360)
+                            scaleType=android.widget.ImageView.ScaleType.FIT_CENTER
+                        }
+                        val dialog=MaterialAlertDialogBuilder(this@MainActivity)
+                            .setTitle("Preview AI background").setView(preview)
+                            .setNegativeButton(android.R.string.cancel,null)
+                            .setPositiveButton("Apply"){_,_->
+                                if(!beatView.applyAiBackground(file.absolutePath))
+                                    Toast.makeText(this@MainActivity,"Could not load texture; previous background kept",Toast.LENGTH_LONG).show()
+                            }.create()
+                        dialog.setOnDismissListener { preview.setImageDrawable(null);bitmap.recycle() }
+                        dialog.show()
+                    } catch(e: CancellationException) { throw e }
+                    catch(e: Exception) {
+                        Toast.makeText(this@MainActivity,"AI background failed. Previous background unchanged.",Toast.LENGTH_LONG).show()
+                    } finally { progress.dismiss() }
+                }
+            }.show()
+    }
+
     private fun startMp4Export(targetUri: Uri? = null) {
         if (!ready || ExportController.isRunning) return
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -968,7 +1040,8 @@ class MainActivity : AppCompatActivity() {
             durationSec = dur,
             realisticMode = beatView.realisticMode,
             mechanicalAudio = beatView.realisticMode && mechanicalAudioExport,
-            planarCourse = beatView.planarCourse
+            planarCourse = beatView.planarCourse,
+            aiBackgroundPath = beatView.aiBackgroundPath
         )
         val label = beatView.overlayConfig.title.ifBlank { score?.plan?.title.orEmpty() }
         ExportController.startMp4Export(this, req, targetUri, label)
@@ -979,7 +1052,7 @@ class MainActivity : AppCompatActivity() {
     override fun onStop(){super.onStop(); if (!settings.backgroundAudio) player.pause()}
     override fun onDestroy(){
         ExportController.removeListener(exportListener)
-        aiJob?.cancel(); job?.cancel(); exportJob?.cancel(); layoutJob?.cancel(); player.release()
+        aiBackgroundJob?.cancel(); aiJob?.cancel(); job?.cancel(); exportJob?.cancel(); layoutJob?.cancel(); player.release()
         if (!ExportController.isRunning) generatedAudio?.delete()
         super.onDestroy()
     }

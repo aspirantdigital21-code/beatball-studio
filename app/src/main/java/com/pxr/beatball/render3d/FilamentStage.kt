@@ -95,6 +95,10 @@ class FilamentStage(
     // Wall entity + material
     private val wallEntity: Int
     private val wallMat: MaterialInstance
+    private var aiWallMaterial: Material?=null
+    private var aiWallInstance: MaterialInstance?=null
+    private var aiWallTexture: Texture?=null
+    private var aiWallPath: String?=null
 
     // Ball entities (lit + glass + crystal variants so we switch cleanly with 0 allocations)
     private val ballLitEntity: Int
@@ -633,7 +637,53 @@ class FilamentStage(
         }
     }
 
-    fun setBackground(id: BackgroundId?) { backgroundOverride = id }
+    fun setBackground(id: BackgroundId?) { backgroundOverride = id; setAiBackground(null) }
+
+    /** Keep previous wall bound until the new image and material are ready. */
+    fun setAiBackground(path: String?): Boolean {
+        if(path==aiWallPath) return true
+        if(path==null) {
+            swapEntityMesh(wallEntity,meshWall,wallMat)
+            aiWallInstance?.let { engine.destroyMaterialInstance(it) };aiWallInstance=null
+            aiWallTexture?.let { engine.destroyTexture(it) };aiWallTexture=null
+            aiWallPath=null
+            return true
+        }
+        var texture: Texture?=null
+        var instance: MaterialInstance?=null
+        try {
+            val bounds=android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds=true }
+            android.graphics.BitmapFactory.decodeFile(path,bounds)
+            require(bounds.outWidth==1024 && bounds.outHeight==1024)
+            val bitmap=requireNotNull(android.graphics.BitmapFactory.decodeFile(path))
+            val pixels=IntArray(1024*1024)
+            try { bitmap.getPixels(pixels,0,1024,0,0,1024,1024) } finally { bitmap.recycle() }
+            val rgba=ByteBuffer.allocateDirect(pixels.size*4).order(ByteOrder.nativeOrder())
+            for(p in pixels) {
+                rgba.put((p ushr 16).toByte());rgba.put((p ushr 8).toByte());rgba.put(p.toByte());rgba.put(255.toByte())
+            }
+            rgba.flip()
+            val tex=Texture.Builder().width(1024).height(1024).levels(11)
+                .sampler(Texture.Sampler.SAMPLER_2D).format(Texture.InternalFormat.SRGB8_A8).build(engine)
+            texture=tex
+            tex.setImage(engine,0,Texture.PixelBufferDescriptor(rgba,Texture.Format.RGBA,Texture.Type.UBYTE))
+            tex.generateMipmaps(engine)
+            val mat=aiWallMaterial ?: loadMaterial("materials/ai_wall.filamat").also { aiWallMaterial=it }
+            val mi=mat.createInstance()
+            instance=mi
+            mi.setParameter("albedo",tex,TextureSampler(TextureSampler.MinFilter.LINEAR_MIPMAP_LINEAR,
+                TextureSampler.MagFilter.LINEAR,TextureSampler.WrapMode.REPEAT))
+            swapEntityMesh(wallEntity,meshWall,mi)
+            aiWallInstance?.let { engine.destroyMaterialInstance(it) }
+            aiWallTexture?.let { engine.destroyTexture(it) }
+            aiWallInstance=mi;aiWallTexture=tex;aiWallPath=path
+            return true
+        } catch(e: Exception) {
+            instance?.let { engine.destroyMaterialInstance(it) }
+            texture?.let { engine.destroyTexture(it) }
+            return false
+        }
+    }
     fun setShot(value: ShotMode) {
         shot = value
         cameraCtrl = CameraController(timeline, shot.camera ?: theme.camera)
@@ -1635,6 +1685,9 @@ class FilamentStage(
         for (i in 0 until PARTICLE_POOL) { kill(particleEntities[i]); particleMats[i]?.let { engine.destroyMaterialInstance(it) } }
 
         engine.destroyMaterialInstance(wallMat)
+        aiWallInstance?.let { engine.destroyMaterialInstance(it) }
+        aiWallTexture?.let { engine.destroyTexture(it) }
+        aiWallMaterial?.let { engine.destroyMaterial(it) }
         engine.destroyMaterialInstance(ballLitMat)
         engine.destroyMaterialInstance(ballGlassMat)
         engine.destroyMaterialInstance(ballCrystalMat)
