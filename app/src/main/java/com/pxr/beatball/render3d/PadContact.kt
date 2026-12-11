@@ -62,23 +62,26 @@ internal object PadContact {
     }
 
     /** Sample complete ball volume against nearby pad bounds and previous guide. */
-    fun minClearance(f: Flight, pads: List<Pad>, previous: WallMechanics.Guide?): Float {
+    fun minClearance(f: Flight, pads: List<Pad>, previous: WallMechanics.Guide?,
+                     extra: MountClearance.Nearby? = null): Float {
         var result = Float.POSITIVE_INFINITY
         for (i in 0..128) {
             val p = f.at(i / 128f)
             for (pad in pads) result = min(result, pad.clearance(p))
+            if (extra != null) result = min(result, extra.clearance(p))
             if (previous != null) result = min(result, previous.clearance(WallMechanics.Point(p.x,p.y), p.z))
         }
         return result
     }
 
     fun plan(from: Point, to: Point, dt: Double, source: Pad?, target: Pad?,
-             pads: List<Pad>, previous: WallMechanics.Guide?): Flight {
+             pads: List<Pad>, previous: WallMechanics.Guide?,
+             extra: MountClearance.Nearby? = null): Flight {
         val h = WallMechanics.normalHeight(to.y - from.y, dt)
         var best = Flight(from, to, h)
         var bestClearance = Float.NEGATIVE_INFINITY
         fun consider(f: Flight): Flight? {
-            val d = minClearance(f, pads, previous)
+            val d = minClearance(f, pads, previous, extra)
             if (d > bestClearance) { best = f; bestClearance = d }
             return if (d >= -0.002f) f.copy(checked = true) else null
         }

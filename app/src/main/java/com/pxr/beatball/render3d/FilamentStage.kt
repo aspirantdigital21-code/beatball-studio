@@ -49,7 +49,7 @@ class FilamentStage(
         private const val WORLD_SCALE = 0.0112f
         private const val WORLD_SCALE_X = 0.0112f
         private const val WORLD_SCALE_Y = 0.0112f
-        private const val Z_PAD_FRONT = 0.96f
+        private const val Z_PAD_FRONT = MountClearance.FRONT
         private const val PAD_POOL = 26
         private const val RAIL_SEG_POOL = 64
         private const val RAIL_PIN_POOL = 36
@@ -614,14 +614,32 @@ class FilamentStage(
             if (wallGuides.getOrNull(i) != null) null
             else PadContact.Pad(contactPoints[i], padShapeAt(i, true), tilts[i], radius)
         }
-        // Reject a guide whose marble path cuts a nearby solid pad. Recompute after each rejection.
+        fun nearby(i: Int): MountClearance.Nearby? {
+            if (!realisticMode) return null
+            val hardware = ArrayList<MountClearance.Cylinder>()
+            val guides = ArrayList<WallMechanics.Guide>()
+            for (j in max(0,i-3)..min(n-1,i+4)) {
+                wallContacts[j]?.let { hardware.addAll(MountClearance.padHardware(it,padShapeAt(j,true),tilts[j])) }
+                wallGuides.getOrNull(j)?.let { g ->
+                    hardware.addAll(MountClearance.guideHardware(g,radius))
+                    // The current guide and next guide's intended entry are not solid obstacles.
+                    // Previous guide envelope is checked separately by flight/refined guide planning.
+                    if (j!=i && j!=i+1 && j!=i-1) guides.add(g)
+                }
+            }
+            return MountClearance.Nearby(hardware,guides,radius)
+        }
+        // Reject a guide whose marble path cuts a nearby solid pad or wall hardware.
         wallContacts = contacts()
         for (i in 0 until n - 1) {
             val guide = wallGuides[i] ?: continue
             val obstacles = (max(0,i-2)..min(n-1,i+3)).mapNotNull { wallContacts[it] }
+            val extra=nearby(i)
             val blocked = (0..128).any { k ->
                 val p = guide.marble(k / 128f, radius, radius)
-                obstacles.any { it.clearance(PadContact.Point(p.x,p.y)) < -0.002f }
+                val q=PadContact.Point(p.x,p.y)
+                obstacles.any { it.clearance(q) < -0.002f } ||
+                    (extra != null && extra.clearance(q)<-0.002f)
             }
             if (blocked) {
                 wallGuides[i] = null
@@ -631,11 +649,12 @@ class FilamentStage(
         wallFlights = Array(max(0, n - 1)) { i ->
             val obstacles = (max(0,i-3)..min(n-1,i+4)).mapNotNull { wallContacts[it] }
             val dt = tl.beats[i+1]-tl.beats[i]
+            val extra=nearby(i)
             val physical = if (realisticMode && wallGuides[i] == null)
                 RealisticMotion.ballistic(contactPoints[i],contactPoints[i+1],dt,obstacles,wallGuides.getOrNull(i-1),
-                    wallContacts[i],wallContacts[i+1]) else null
+                    wallContacts[i],wallContacts[i+1],extra) else null
             physical ?: PadContact.plan(contactPoints[i], contactPoints[i+1], dt,
-                wallContacts[i], wallContacts[i+1], obstacles, wallGuides.getOrNull(i-1))
+                wallContacts[i], wallContacts[i+1], obstacles, wallGuides.getOrNull(i-1),extra)
         }
         if (realisticMode) {
             realisticGuides = Array(max(0,n-1)) { i ->
@@ -643,9 +662,12 @@ class FilamentStage(
                     val travel = RealisticMotion.GuideTravel(guide,radius)
                     val obstacles = (max(0,i-3)..min(n-1,i+4)).mapNotNull { wallContacts[it] }
                     val previous = wallGuides.getOrNull(i-1)
+                    val extra=nearby(i)
                     val safe = !travel.refined || (0..128).all { k ->
                         val p = travel.point(k/128f)
-                        obstacles.all { it.clearance(PadContact.Point(p.x,p.y)) >= -0.002f } &&
+                        val q=PadContact.Point(p.x,p.y)
+                        obstacles.all { it.clearance(q) >= -0.002f } &&
+                            (extra == null || extra.clearance(q)>=-0.002f) &&
                             (previous == null || previous.clearance(p) >= 0f)
                     }
                     if (safe) travel else RealisticMotion.GuideTravel(guide,radius,lowerBore=false,refineLadder=false)
@@ -1270,7 +1292,7 @@ class FilamentStage(
                 // Wall mounting pins stop behind hollow pipes so they NEVER poke inside the glass tube!
                 if (s % 2 == 1 && pinIdx < RAIL_PIN_POOL) {
                     val pe = railPinEntities[pinIdx]
-                    val pinLen = if (motion == Motion.CHUTE) (Z_PAD_FRONT - (if (guide != null) WallMechanics.PIPE_RADIUS + 0.025f else 0.23f)).coerceAtLeast(0.2f) else Z_PAD_FRONT
+                    val pinLen = if (guide != null) MountClearance.guidePinLength(motion) else if (motion == Motion.CHUTE) (Z_PAD_FRONT - 0.23f).coerceAtLeast(0.2f) else Z_PAD_FRONT
                     setTransform(pe, x0, y0, pinLen * 0.5f, 0f, 0f, 0f, 0.024f, 0.024f, pinLen)
                     if (!railPinInScene[pinIdx]) { scene.addEntity(pe); railPinInScene[pinIdx] = true }
                     pinIdx++

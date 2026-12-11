@@ -48,7 +48,8 @@ internal object RealisticMotion {
     /** Fixed-gravity ballistic trajectory with both musical contact endpoints fixed. */
     fun ballistic(from: PadContact.Point, to: PadContact.Point, duration: Double,
                   pads: List<PadContact.Pad>, previous: WallMechanics.Guide?,
-                  source: PadContact.Pad? = null, target: PadContact.Pad? = null): PadContact.Flight? {
+                  source: PadContact.Pad? = null, target: PadContact.Pad? = null,
+                  extra: MountClearance.Nearby? = null): PadContact.Flight? {
         if (duration < 0.04 || !duration.isFinite()) return null
         val t = duration.toFloat()
         val h = GRAVITY * t*t / 8f
@@ -61,7 +62,7 @@ internal object RealisticMotion {
         if (source != null && departure.normal(source.nx,source.ny)<=0f) return null
         if (target != null && arrival.normal(target.nx,target.ny)>=0f) return null
         val flight = PadContact.Flight(from,to,h)
-        return if (PadContact.minClearance(flight,pads,previous) >= -0.002f)
+        return if (PadContact.minClearance(flight,pads,previous,extra) >= -0.002f)
             flight.copy(checked=true) else null
     }
 
