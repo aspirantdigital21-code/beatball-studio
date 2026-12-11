@@ -451,25 +451,35 @@ class MainActivity : AppCompatActivity() {
         }
         pathChoice = spinner
         pathRow.addView(spinner,LinearLayout.LayoutParams(0,-2,1f))
+        fun selectGeometricCourse(selected: PathStyle) {
+            // A genuine circle/spiral/square requires the explicit planar course.
+            if (selected in listOf(PathStyle.CIRCULAR,PathStyle.SPIRAL,PathStyle.SQUARE) && !settings.planarCourse) {
+                physicsCheck.isChecked=false
+                settings.planarCourse=true
+                beatView.planarCourse=true
+                physicsCheck.isEnabled=false
+                courseChoice.setSelection(1)
+            }
+        }
         spinner.onItemSelectedListener=object:AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent:AdapterView<*>?) {}
             override fun onItemSelected(parent:AdapterView<*>?,v:View?,position:Int,id:Long) {
                 val selected=paths.getOrNull(position) ?: return
                 if(settings.path != selected) {
                     settings.path=selected
-                    // A genuine circle/spiral/square requires the explicit planar course.
-                    if (selected in listOf(PathStyle.CIRCULAR,PathStyle.SPIRAL,PathStyle.SQUARE) && !settings.planarCourse) {
-                        physicsCheck.isChecked=false
-                        settings.planarCourse=true
-                        beatView.planarCourse=true
-                        physicsCheck.isEnabled=false
-                        courseChoice.setSelection(1)
-                    }
+                    selectGeometricCourse(selected)
                     rebuildTimeline()
                 }
             }
         }
-        pathRow.addView(Button(this).apply { setText(R.string.new_path); setOnClickListener { settings.seed=(settings.seed+1) and 0xffffffffL; rebuildTimeline() } })
+        pathRow.addView(Button(this).apply {
+            setText(R.string.new_path)
+            setOnClickListener {
+                settings.seed=(settings.seed+1) and 0xffffffffL
+                selectGeometricCourse(settings.path)
+                rebuildTimeline()
+            }
+        })
         fun slider(page: LinearLayout,label: Int,max: Int,initial: Int,changed:(Int)->Unit) { val r=LinearLayout(this); page.addView(r); r.gravity=Gravity.CENTER_VERTICAL; r.addView(TextView(this).apply { setText(label) },LinearLayout.LayoutParams(dp(105),-2)); r.addView(SeekBar(this).apply { sliders.add(this);this.max=max; progress=initial; setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener { override fun onProgressChanged(bar:SeekBar?,value:Int,fromUser:Boolean){if(fromUser)changed(value)}; override fun onStartTrackingTouch(bar:SeekBar?){}; override fun onStopTrackingTouch(bar:SeekBar?){} }) },LinearLayout.LayoutParams(0,-2,1f)) }
         slider(syncPage, R.string.sensitivity,60,settings.sensitivity){settings.sensitivity=it; sensitivity=it*.05; repick()}
         slider(syncPage, R.string.offset,80,settings.offset){settings.offset=it; beatView.offset=(it-40)*.005}
