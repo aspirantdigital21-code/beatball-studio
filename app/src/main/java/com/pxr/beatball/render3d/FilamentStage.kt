@@ -444,6 +444,7 @@ class FilamentStage(
      * - Bounded horizontally in [-1.52, +1.52] so 5-7 stands stay framed on screen (no empty wall gaps!)
      */
     private fun buildWallLayout(tl: Timeline) {
+        val startedNs=System.nanoTime()
         val n=tl.beats.size
         val layout=WallPathLayout.build(tl.beats,tl.pathStyle,tl.seed) { i ->
             val hit=tl.score?.hits?.getOrNull(i)
@@ -469,9 +470,11 @@ class FilamentStage(
         wallTilts = tilts
         val points = Array(n) { WallMechanics.Point(xs[it], ys[it]) }
         wallGuides = arrayOfNulls(max(0, n - 1))
+        var requestedGuides=0
         for (i in n - 2 downTo 0) {
             val motion = tl.motionAfter(i)
             if (motion == Motion.BOUNCE) continue
+            requestedGuides++
             val next = points.getOrNull(i + 2)
             val guide = WallMechanics.Guide(motion, i, points[i], points[i + 1], next)
             // When the geometry cannot fit, keep the musical contact but use an ordinary bounce.
@@ -524,21 +527,35 @@ class FilamentStage(
             }
             if (blocked) {
                 wallGuides[i] = null
-                wallContacts = contacts()
+                // Only this slot changed; rebuilding all N pad contacts here was quadratic.
+                wallContacts[i] = PadContact.Pad(contactPoints[i],padShapeAt(i,true),tilts[i],radius)
                 removed = true
             }
             }
         } while (realisticMode && removed)
+        val kinds=Array(max(0,n-1)){CourseDiagnostics.FlightKind.UNCHECKED_FALLBACK}
         wallFlights = Array(max(0, n - 1)) { i ->
+            // Guide traversal never evaluates wallFlights[i]; avoid expensive unused collision planning.
+            if (wallGuides[i]!=null) {
+                kinds[i]=CourseDiagnostics.FlightKind.GUIDE
+                return@Array PadContact.Flight(contactPoints[i],contactPoints[i+1],0f)
+            }
             val obstacles = (max(0,i-3)..min(n-1,i+4)).mapNotNull { wallContacts[it] }
             val dt = tl.beats[i+1]-tl.beats[i]
             val extra=nearby(i)
             val physical = if (realisticMode && wallGuides[i] == null)
                 RealisticMotion.ballistic(contactPoints[i],contactPoints[i+1],dt,obstacles,wallGuides.getOrNull(i-1),
                     wallContacts[i],wallContacts[i+1],extra) else null
-            physical ?: PadContact.plan(contactPoints[i], contactPoints[i+1], dt,
+            val flight=physical ?: PadContact.plan(contactPoints[i], contactPoints[i+1], dt,
                 wallContacts[i], wallContacts[i+1], obstacles, wallGuides.getOrNull(i-1),extra)
+            kinds[i]=when {
+                physical!=null -> CourseDiagnostics.FlightKind.BALLISTIC
+                flight.checked -> CourseDiagnostics.FlightKind.CHECKED_FALLBACK
+                else -> CourseDiagnostics.FlightKind.UNCHECKED_FALLBACK
+            }
+            flight
         }
+        var refinedFallback=0
         if (realisticMode) {
             realisticGuides = Array(max(0,n-1)) { i ->
                 wallGuides[i]?.let { guide ->
@@ -553,7 +570,10 @@ class FilamentStage(
                             (extra == null || extra.clearance(q)>=-0.002f) &&
                             (previous == null || previous.clearance(p) >= 0f)
                     }
-                    if (safe) travel else RealisticMotion.GuideTravel(guide,radius,lowerBore=false,refineLadder=false)
+                    if (safe) travel else {
+                        refinedFallback++
+                        RealisticMotion.GuideTravel(guide,radius,lowerBore=false,refineLadder=false)
+                    }
                 }
             }
             var angle = 0f
@@ -566,6 +586,11 @@ class FilamentStage(
             realisticGuides = emptyArray(); realisticSpins = emptyArray()
         }
         cameraEnvelope=stableCamera.envelope(tl.beats,::evalWallPathAt,::wallBallAt)
+        val report=CourseDiagnostics.summarize(n,requestedGuides,kinds.asList(),refinedFallback)
+        android.util.Log.i("BeatBallCourse",report.logLine(realisticMode,tl.pathStyle.name,tl.seed,
+            (System.nanoTime()-startedNs)/1_000_000L))
+        if(report.uncheckedFallback>0)
+            android.util.Log.w("BeatBallCourse","Unresolved sampled wall flights: ${report.uncheckedFallback}; exact beat timing retained")
     }
 
     /** Evaluates raw piecewise-linear wall path position at any time st (used by smooth camera filter). */
@@ -1219,6 +1244,8 @@ class FilamentStage(
             if (motion == Motion.BOUNCE) continue
             val guide = if (wallBounce) wallGuides.getOrNull(i) else null
             if (wallBounce && guide == null) continue
+            val budget=CourseDiagnostics.budget(motion,guide?.rungCount ?: if((i/8)%3==2) 4 else 5)
+            if(!budget.fits(RAIL_SEG_POOL-segIdx,RAIL_PIN_POOL-pinIdx)) continue
             val guideRadius = stableGuideRadius()
             val a = timeline.pads[i]
             val b = timeline.pads[i + 1]

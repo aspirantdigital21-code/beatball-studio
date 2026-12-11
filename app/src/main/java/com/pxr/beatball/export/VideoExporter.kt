@@ -217,7 +217,9 @@ object VideoExporter {
         }
 
         try {
-            check(!req.realisticMode || stage3d != null) { "Experimental wall motion requires 3D rendering" }
+            check(!(req.realisticMode || req.planarCourse) || stage3d != null) {
+                "Selected 3D course could not be initialized; refusing a mismatched 2D export"
+            }
             if (req.mechanicalAudio) {
                 val events = stage3d?.mechanicalEvents(req.offset).orEmpty()
                 val uri = req.audioUri
