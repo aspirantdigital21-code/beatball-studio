@@ -631,7 +631,10 @@ class FilamentStage(
         }
         // Reject a guide whose marble path cuts a nearby solid pad or wall hardware.
         wallContacts = contacts()
-        for (i in 0 until n - 1) {
+        var removed: Boolean
+        do {
+            removed = false
+            for (i in 0 until n - 1) {
             val guide = wallGuides[i] ?: continue
             val obstacles = (max(0,i-2)..min(n-1,i+3)).mapNotNull { wallContacts[it] }
             val extra=nearby(i)
@@ -644,8 +647,10 @@ class FilamentStage(
             if (blocked) {
                 wallGuides[i] = null
                 wallContacts = contacts()
+                removed = true
             }
-        }
+            }
+        } while (realisticMode && removed)
         wallFlights = Array(max(0, n - 1)) { i ->
             val obstacles = (max(0,i-3)..min(n-1,i+4)).mapNotNull { wallContacts[it] }
             val dt = tl.beats[i+1]-tl.beats[i]
