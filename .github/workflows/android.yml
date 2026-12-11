@@ -1,7 +1,7 @@
 name: Android
 on:
   push:
-    branches: [main]
+    branches: [main, fix/generated-run-export-state]
   workflow_dispatch:
 permissions:
   contents: read
