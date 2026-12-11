@@ -469,7 +469,7 @@ class FilamentStage(
     private fun buildWallLayout(tl: Timeline) {
         val startedNs=System.nanoTime()
         val n=tl.beats.size
-        geometricWall=VerticalPatterns.supports(tl.pathStyle)
+        geometricWall=false
         geometricPadBeat=Int.MIN_VALUE
         geometricPadSelection=emptyList()
         val preferred=if(geometricWall) VerticalPatterns.build(n,tl.pathStyle,tl.seed)
@@ -593,7 +593,7 @@ class FilamentStage(
         var reboundCandidates=0
         var reboundCorrected=0
         var reboundUnresolved=0
-        if (realisticMode) for(i in 1 until wallFlights.size) {
+        if (false && realisticMode) for(i in 1 until wallFlights.size) {
             if(wallGuides[i-1]!=null || wallGuides[i]!=null) continue
             val source=wallContacts[i] ?: continue
             if(wallContacts[i+1]==null) continue
@@ -1282,7 +1282,7 @@ class FilamentStage(
                     )
                     // Visible chrome mounting rod behind cylinder + wide bolted wall flange ring at Z=0
                     if (!(wallBounce && realisticMode)) setTransform(slot.rodA, mpx, mpy, Z_PAD_FRONT * 0.34f, 0f, 0f, 0f, 0.065f, 0.065f, Z_PAD_FRONT * 0.68f)
-                    if (!(wallBounce && realisticMode)) setTransform(slot.sockA, mpx, mpy, 0.035f, 0f, 0f, 0f, 0.26f, 0.26f, 0.07f)
+                    if (!(wallBounce && realisticMode)) setTransform(slot.sockA, mpx, mpy, 0.035f, 0f, 0f, 0f, 0.12f, 0.12f, 0.06f)
                     if (!(wallBounce && realisticMode)) setTransform(slot.rodB, mpx, mpy, -10f, 0f, 0f, 0f, 0.001f, 0.001f, 0.001f)
                     if (!(wallBounce && realisticMode)) setTransform(slot.sockB, mpx, mpy, -10f, 0f, 0f, 0f, 0.001f, 0.001f, 0.001f)
                 }
