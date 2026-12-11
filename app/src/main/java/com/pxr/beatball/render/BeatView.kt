@@ -46,9 +46,9 @@ class BeatView(
     private var attached = false
     private var lastHudNs = 0L
 
-    var planarCourse = false
+    var planarCourse: Boolean = false
         set(value) { field = value; if(value && realisticMode) realisticMode=false; stage?.setPlanarCourse(value); requestRender() }
-    var realisticMode = false
+    var realisticMode: Boolean = false
         set(value) { field = value; if(value && planarCourse) planarCourse=false; stage?.setRealisticMode(value); requestRender() }
     val supportsRealisticMode: Boolean get() = stage != null
 

@@ -812,7 +812,7 @@ class FilamentStage(
         val since = if (bi >= 0) t - timeline.beats[bi] else 9.0
         val pulse = exp(-since * 7.0) * timeline.impactAt(bi)
         val compression = timeline.compressionAt(bi, since)
-        timeline.ballAt(t, ballPos)
+        if (planarCourse) PlanarContact.at(timeline,t,ballPos) else timeline.ballAt(t,ballPos)
         cameraCtrl.at(t, camPos)
 
         val wantClearPipe = wallBounce && realisticMode
@@ -837,10 +837,9 @@ class FilamentStage(
             wallBallAt(t, wallBall)
             bx = wallBall[0]; by = wallBall[1]; bz = wallBall[2]
         } else {
-            val bounceLift = (ballPos.z * scaleY * 0.82f).toFloat()
             bx = (ballPos.x * scaleX).toFloat()
             by = (ballPos.y * scaleY * ySign).toFloat()
-            bz = Z_PAD_FRONT * 0.78f + bounceLift
+            bz = Z_PAD_FRONT + ballPos.z.toFloat()
         }
 
         // Buttery-smooth C2 Hann-filtered dolly camera: zero horizontal zigzag jerk, zero vertical stop-start lurch!
@@ -850,21 +849,25 @@ class FilamentStage(
             cx = 0f
             cy = stableCamera.targetY(t,::evalWallPathAt).toFloat()
         } else {
-            cx = (camPos.x * scaleX).toFloat()
-            cy = (camPos.y * scaleY * ySign).toFloat()
+            // Follow the actual planar pad sequence, not the old curved guide trajectory.
+            var sx=0.0;var sy=0.0;var total=0.0
+            for(k in 1 until 24) {
+                val u=k/24.0
+                val w=0.5-0.5*cos(2.0*PI*u)
+                PlanarContact.at(timeline,t-0.65+1.5*u,samplePos)
+                sx+=samplePos.x*w;sy+=samplePos.y*w;total+=w
+            }
+            cx = (sx/total*scaleX).toFloat()
+            cy = (sy/total*scaleY*ySign).toFloat()
         }
 
-        val camStyle = shot.camera ?: theme.camera
-        // Never let a theme scene change zoom or camera pose in the middle of a wall course.
+        // Never let a theme scene change zoom or camera pose in the middle of a course.
         val framing = if (shot == ShotMode.THEME) {
-            if (wallBounce) timeline.score?.plan?.scenes?.firstOrNull()?.framing?.scale ?: 1f
-            else plannedScene?.framing?.scale ?: 1f
+            timeline.score?.plan?.scenes?.firstOrNull()?.framing?.scale ?: 1f
         } else shot.scale
         // Respect Smooth mode & Dynamic shot: rock-steady tripod/dolly by default (zero dizzy shake or zoom-punch!)
-        val allowMotionFx = !smoothPlayback && shot == ShotMode.DYNAMIC
-        val zoomPulse = if (allowMotionFx) (camStyle.zoomPunch * 0.22 * pulse).toFloat() else 0f
-        val shake = if (started && allowMotionFx) (sin(t * 70.0) * camStyle.shake * pulse * 0.0025).toFloat() else 0f
-        val dist = (11.6f / (zoom * framing * (1f + zoomPulse))).coerceIn(6.4f, 22f)
+        val shake = 0f
+        val dist = (11.6f / (zoom * framing)).coerceIn(6.4f, 22f)
 
         // Elegant 3/4 studio dolly angle: clear 3D wall depth & brackets without any camera wobble
         val eyeX = cx + shake + if (isCeramicFloor) 0.65f else -2.25f
@@ -927,7 +930,7 @@ class FilamentStage(
         )
 
         // Update 3D Marble
-        val ballRadius = if (wallBounce) stableGuideRadius() else (theme.ball.radius * 0.0092f * (1f + theme.ball.sizePulse * pulse.toFloat())).coerceIn(0.145f, 0.195f)
+        val ballRadius = stableGuideRadius()
         val ballMatType = plannedScene?.marble?.let { m ->
             when (m) {
                 MarbleLook.POKE -> BallMaterial.POKE
@@ -941,7 +944,7 @@ class FilamentStage(
         } ?: theme.ball.material
 
         val useGlass = ballMatType in listOf(BallMaterial.GLASS, BallMaterial.RUBY, BallMaterial.EMBER_GLASS, BallMaterial.RAINBOW_MARBLE, BallMaterial.CRYSTAL)
-        val useCrystalMesh = !realisticMode && (ballMatType == BallMaterial.RUBY || theme.ball.shape == BallShape.DIAMOND)
+        val useCrystalMesh = wallBounce && !realisticMode && (ballMatType == BallMaterial.RUBY || theme.ball.shape == BallShape.DIAMOND)
         val chosenBall = when {
             useCrystalMesh -> ballCrystalEntity
             useGlass -> ballGlassEntity
@@ -949,8 +952,8 @@ class FilamentStage(
         }
         setBallVisible(chosenBall)
 
-        val squash = if (wallBounce) 1f else (1f - 0.16f * compression.toFloat())
-        val stretch = if (wallBounce) 1f else (1f + 0.08f * compression.toFloat())
+        val squash = 1f
+        val stretch = 1f
         // Gentle, natural physical rolling spin proportional to horizontal motion (no frantic 3-axis tumbling!)
         val rollDeg = if (wallBounce && realisticMode) {
             when {
@@ -1073,7 +1076,7 @@ class FilamentStage(
             val deflection = if (realisticMode && wallBounce) RealisticMotion.deflection(age,strength) else 0f
             val mpx = (contact?.centerX ?: px) - (contact?.nx ?: 0f)*deflection
             val mpy = (contact?.centerY ?: py) - (contact?.ny ?: 0f)*deflection
-            val recoilZ = if (wallBounce) 0f else -recoil
+            val recoilZ = if (wallBounce) 0f else -PlanarContact.frontHeight(shape)
             if (i == bi && flash > 0.01f && hitLightInst != 0) {
                 setTransform(hitLightEntity, px, py + 0.10f, Z_PAD_FRONT + 0.42f, 0f, 0f, 0f, 1f, 1f, 1f)
                 lm.setColor(hitLightInst, srgb(Color.red(padCol)).coerceAtLeast(0.25f), srgb(Color.green(padCol)).coerceAtLeast(0.25f), srgb(Color.blue(padCol)).coerceAtLeast(0.25f))
@@ -1093,7 +1096,7 @@ class FilamentStage(
                 }
                 PadShape.DRUM_DISC, PadShape.PLATE -> {
                     // Horizontal cantilevered drum/cymbal paddle (rx = 90 deg puts circular flat face UP +Y!) sticking out from wall!
-                    setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT + recoilZ, 90f, 0f, rotDeg, 0.34f, 0.34f, 0.12f)
+                    setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT + recoilZ, if(wallBounce) 90f else 0f, 0f, rotDeg, 0.34f, 0.34f, 0.12f)
                     val idleMetal = 0xff2b313e.toInt()
                     slot.padMat.setLit(
                         if (wallBounce) idleMetal else padCol, padCol, padCol,
@@ -1108,7 +1111,7 @@ class FilamentStage(
                     setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT + recoilZ, 0f, 0f, rotDeg, 0.20f, 0.20f, 0.52f)
                     val idleDark = 0xff181d28.toInt()
                     slot.padMat.setLit(
-                        idleDark, padCol, padCol,
+                        if(wallBounce) idleDark else padCol, padCol, padCol,
                         metallic = 0.32f, roughness = 0.28f, clearCoat = 0.78f,
                         emissiveColor = padCol, emissiveStrength = flash * 2.2f,
                         flash = flash, pulse = pulse.toFloat()
@@ -1135,7 +1138,7 @@ class FilamentStage(
                         setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT + recoilZ, -82f, 0f, rotDeg, 0.95f, 1.05f, 0.95f)
                         placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0.22f, rodLen = Z_PAD_FRONT - 0.12f, twin = true)
                     } else {
-                        setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT * 0.70f + recoilZ, (sp * 10.0).toFloat(), 0f, rotDeg, 1.05f, 1.05f, 1.05f)
+                        setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT + recoilZ, 0f, 0f, rotDeg, 1.05f, 1.05f, 1.05f)
                         placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0.28f, rodLen = Z_PAD_FRONT * 0.58f, twin = true)
                     }
                     slot.padMat.setLit(
@@ -1172,10 +1175,15 @@ class FilamentStage(
         }
 
         // Update 3D Chrome Wire Rails, Frosted Translucent Glass Pipes & Stepped Ladders
-        updateRails3D(t, first, last, bi, accent, scaleX, scaleY, ySign, wallBounce, ballRadius)
+        // Planar patterns are explicitly bounce-only. Never render mismatched wall guides in this mode.
+        if(wallBounce) updateRails3D(t, first, last, bi, accent, scaleX, scaleY, ySign, true, ballRadius)
+        else {
+            for(i in 0 until RAIL_SEG_POOL) if(railSegInScene[i]) { scene.removeEntity(railSegEntities[i]);railSegInScene[i]=false }
+            for(i in 0 until RAIL_PIN_POOL) if(railPinInScene[i]) { scene.removeEntity(railPinEntities[i]);railPinInScene[i]=false }
+        }
 
         // Update 3D Background Props (Beat-Reactive Speakers or Sculpted Figurines on Floating Shelves)
-        if (wallBounce && realisticMode) {
+        if (realisticMode || planarCourse) {
             for (slot in propSlots) setPropInScene(slot,false)
         } else updateProps3D(cx, cy, activeBg, pulse)
 
@@ -1453,11 +1461,10 @@ class FilamentStage(
                     wallBallAt(st, wallTrail)
                     sx = wallTrail[0]; sy = wallTrail[1]; sz = wallTrail[2] - 0.06f
                 } else {
-                    timeline.ballAt(st, samplePos)
-                    val lift = (samplePos.z * scaleY * 0.88f).toFloat()
+                    PlanarContact.at(timeline,st,samplePos)
                     sx = (samplePos.x * scaleX).toFloat()
                     sy = (samplePos.y * scaleY * ySign).toFloat()
-                    sz = Z_PAD_FRONT * 0.78f + lift + 0.06f
+                    sz = Z_PAD_FRONT + samplePos.z.toFloat() + stableGuideRadius()
                 }
                 val r = (0.13f * f * f).coerceAtLeast(0.015f)
                 val col = theme.trail.colors.getOrElse((k * theme.trail.colors.size) / count) { accent }

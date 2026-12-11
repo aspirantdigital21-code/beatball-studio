@@ -13,9 +13,9 @@ internal object PlanarPatterns {
             // Axis-aligned square spiral: two steps per initial side, increasing after every pair.
             // Mirror preserves right angles; no arbitrary rotation of the projected square.
             var x=0.0;var y=0.0;var heading=0;var leg=2;var used=0;var legs=0
-            val step=160.0
+            val step=210.0
             repeat(count) {
-                points.add(x*mirror to y/.6)
+                points.add(x*mirror to y)
                 when(heading%4) {0->x+=step;1->y+=step;2->x-=step;else->y-=step}
                 used++
                 if(used==leg) { used=0;heading++;legs++;if(legs%2==0)leg++ }
@@ -31,7 +31,7 @@ internal object PlanarPatterns {
                 val u=((turn-ring-.65)/.35).coerceIn(0.0,1.0)
                 val r=base+pitch*(if(style==PathStyle.CIRCULAR) ring+u*u*(3-2*u) else turn)
                 val a=phase+theta
-                points.add((r*cos(a)-x0)*mirror to (r*sin(a)-y0)/.6)
+                points.add((r*cos(a)-x0)*mirror to (r*sin(a)-y0))
                 theta+=160.0/r
             }
         }

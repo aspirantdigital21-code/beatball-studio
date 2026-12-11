@@ -494,16 +494,17 @@ class MainActivity : AppCompatActivity() {
         path: PathStyle = if (plan == null) settings.path else PathStyle.AUTO
     ) {
         clearSource()
+        settings.path = path
+        pathChoice.setSelection(path.ordinal)
+        val initialLayoutSeed = settings.seed
         if (plan != null) {
             // Start an AI run in the plan's look, even after inspecting a manual look.
             settings.shot = ShotMode.THEME
             settings.backgroundId = "AUTO"
-            settings.path = path
             beatView.setShot(ShotMode.THEME)
             beatView.setBackground(null as BackgroundId?)
             cameraChoice.setSelection(ShotMode.THEME.ordinal)
             backgroundChoice.setSelection(0)
-            pathChoice.setSelection(path.ordinal)
         }
         info.setText(R.string.generating_run)
         job = lifecycleScope.launch {
@@ -536,7 +537,7 @@ class MainActivity : AppCompatActivity() {
                     planInterval = sectionSeconds
                     planSeed = seed
                 }
-                sync()
+                if (settings.path != path || settings.seed != initialLayoutSeed) rebuildTimeline() else sync()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
