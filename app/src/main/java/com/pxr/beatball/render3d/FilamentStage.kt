@@ -777,6 +777,18 @@ class FilamentStage(
         return profile
     }
 
+    private fun updateBackgroundSurface(cx: Float,cy: Float,style: BackgroundAppearance.Style,
+                                        a: Int,b: Int,accent: Int,pulse: Float) {
+        // Snap by a full periodic repeat, including the wood and hex sub-patterns.
+        val snap=72f
+        val wallX=floor((cx+snap*.5f)/snap)*snap
+        val wallY=floor((cy+snap*.5f)/snap)*snap
+        // Keep the wall larger than the viewing frustum at wide zooms, without moving its pattern.
+        setTransform(wallEntity,wallX,wallY,0f,0f,0f,0f,2f,2f,1f)
+        wallMat.setLit(a,b,accent,metallic=.02f,roughness=style.rough,clearCoat=style.coat,
+            reflectance=.38f,patternMode=style.mode,patternScale=style.scale*2f,pulse=pulse)
+    }
+
     private fun updateScene(t: Double, started: Boolean) {
         val score = timeline.score
         val hasBeats = timeline.beats.size >= 2
@@ -784,13 +796,15 @@ class FilamentStage(
         val section = if (score != null && hasBeats) score.hits[max(0, bi)].section else BackgroundSequence.section(bi)
         val plannedScene = score?.plan?.scenes?.getOrNull(section)
 
-        val skyColor = if (backgroundOverride == null && plannedScene != null) plannedScene.palette.sky else theme.sky
-        val tileA = if (backgroundOverride == null && plannedScene != null) plannedScene.palette.tileA else theme.tileA
-        val tileB = if (backgroundOverride == null && plannedScene != null) plannedScene.palette.tileB else theme.tileB
-        val accent = plannedScene?.palette?.accent ?: theme.accent
         val activeBg = backgroundOverride
             ?: plannedScene?.let { BackgroundId.valueOf(it.floor.name) }
             ?: theme.background
+        val backgroundStyle = BackgroundAppearance.of(activeBg)
+        val skyColor = if(backgroundOverride != null) backgroundStyle.a else plannedScene?.palette?.sky ?: theme.sky
+        val tileA = if(backgroundOverride != null) backgroundStyle.a else plannedScene?.palette?.tileA ?: theme.tileA
+        val tileB = if(backgroundOverride != null) backgroundStyle.b else plannedScene?.palette?.tileB ?: theme.tileB
+        val accent = plannedScene?.palette?.accent ?: theme.accent
+        val wallAccent = if(backgroundOverride != null) backgroundStyle.accent else accent
 
         // Background changes materials only. Course orientation is an explicit independent setting.
         val isCeramicFloor = planarCourse
@@ -805,7 +819,10 @@ class FilamentStage(
         if (!hasBeats) {
             setBallVisible(-1)
             hideAllPools()
-            camera.lookAt(0.0, 0.0, 11.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0)
+            val d=11.4/zoom.coerceIn(.75f,1.25f)
+            val pose=CinematicFraming.Pose(0.0,0.0,StableWallCamera.TARGET_Z,d)
+            camera.lookAt(pose.eyeX,pose.eyeY,pose.eyeZ,pose.x,pose.y,pose.z,0.0,1.0,0.0)
+            updateBackgroundSurface(0f,0f,backgroundStyle,tileA,tileB,wallAccent,0f)
             return
         }
 
@@ -885,49 +902,7 @@ class FilamentStage(
             )
         }
 
-        val wallMode = when (activeBg) {
-            BackgroundId.PURPLE_TILES, BackgroundId.TILES -> 1f
-            BackgroundId.CONCRETE_GRID -> 2f
-            BackgroundId.STUDIO_WALL, BackgroundId.SPEAKER_WALL, BackgroundId.TOY_WALL -> 3f
-            BackgroundId.NEON_GRID -> 4f
-            BackgroundId.MARBLE -> 5f
-            BackgroundId.WOOD_SLATS -> 10f
-            BackgroundId.HEX_HONEYCOMB -> 11f
-            BackgroundId.TERRAZZO -> 12f
-            BackgroundId.CYBER_CHEVRON -> 13f
-            else -> 6f
-        }
-        val wallRough = when (activeBg) {
-            BackgroundId.PURPLE_TILES, BackgroundId.TILES -> 0.34f
-            BackgroundId.MARBLE -> 0.22f
-            BackgroundId.WOOD_SLATS -> 0.52f
-            BackgroundId.HEX_HONEYCOMB, BackgroundId.CYBER_CHEVRON -> 0.34f
-            BackgroundId.TERRAZZO -> 0.72f
-            BackgroundId.STUDIO_WALL, BackgroundId.SPEAKER_WALL, BackgroundId.TOY_WALL -> 0.78f
-            BackgroundId.CONCRETE_GRID -> 0.84f
-            else -> 0.65f
-        }
-        val wallClearCoat = if (activeBg in listOf(BackgroundId.PURPLE_TILES, BackgroundId.MARBLE, BackgroundId.HEX_HONEYCOMB)) 0.38f else 0.0f
-        val groutColor = if (activeBg == BackgroundId.PURPLE_TILES || activeBg == BackgroundId.TILES) 0xffeef0f8.toInt() else accent
-        val patScale = when (activeBg) {
-            BackgroundId.CONCRETE_GRID -> 32f
-            BackgroundId.WOOD_SLATS -> 36f
-            BackgroundId.HEX_HONEYCOMB -> 28f
-            BackgroundId.TERRAZZO -> 30f
-            BackgroundId.CYBER_CHEVRON -> 24f
-            BackgroundId.PURPLE_TILES, BackgroundId.TILES, BackgroundId.NEON_GRID -> 48f
-            else -> 24f
-        }
-        // Snap wall plane by EXACT 2-tile UV period of the active patternScale so the background NEVER jumps or flickers!
-        val gridSnap = 2.0f * (72.0f / patScale)
-        val wallX = floor(cx / gridSnap) * gridSnap
-        val wallY = floor(cy / gridSnap) * gridSnap
-        setTransform(wallEntity, wallX, wallY, 0f, 0f, 0f, 0f, 1f, 1f, 1f)
-        wallMat.setLit(
-            tileA, tileB, groutColor,
-            metallic = 0.02f, roughness = wallRough, clearCoat = wallClearCoat, reflectance = 0.38f,
-            patternMode = wallMode, patternScale = patScale, pulse = pulse.toFloat()
-        )
+        updateBackgroundSurface(cx,cy,backgroundStyle,tileA,tileB,wallAccent,pulse.toFloat())
 
         // Update 3D Marble
         val ballRadius = stableGuideRadius()
@@ -1183,7 +1158,7 @@ class FilamentStage(
         }
 
         // Update 3D Background Props (Beat-Reactive Speakers or Sculpted Figurines on Floating Shelves)
-        if (realisticMode || planarCourse) {
+        if (planarCourse) {
             for (slot in propSlots) setPropInScene(slot,false)
         } else updateProps3D(cx, cy, activeBg, pulse)
 
@@ -1417,6 +1392,8 @@ class FilamentStage(
             if (Math.floorMod(i * 73 + j * 41, 6) != 0) continue
             val px = i * cell + cell * 0.5f
             val py = j * cell + cell * 0.5f
+            // Decorations stay outside the wall marble / guide corridor in BOTH motion modes.
+            if (abs(px) < 4.0f) continue
             val slot = propSlots[idx++]
             val col = palette[Math.floorMod(i * 3 + j * 5, palette.size)]
 

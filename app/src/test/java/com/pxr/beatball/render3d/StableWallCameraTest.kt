@@ -21,6 +21,16 @@ class StableWallCameraTest {
         }
         assertEquals(c.targetY(2.0,::path),c.targetY(2.0,::path),0.0)
     }
+    @Test fun manualZoomNeverDisappearsBehindFitConstraint() {
+        val c=StableWallCamera()
+        for(e in listOf(StableWallCamera.Envelope(1.42,2.0,.7),StableWallCamera.Envelope(3.0,8.0,1.5))) {
+            val wide=c.distance(e,.75f,1f,9.0/16,.195f)
+            val normal=c.distance(e,1f,1f,9.0/16,.195f)
+            val close=c.distance(e,1.25f,1f,9.0/16,.195f)
+            assertTrue(wide>normal && normal>close)
+            assertEquals(1.25,normal/close,0.00001)
+        }
+    }
     @Test fun sampledEnvelopeFitsFixedProjection() {
         val c=StableWallCamera()
         val e=c.envelope(DoubleArray(51){it*.2},::path,::ball)

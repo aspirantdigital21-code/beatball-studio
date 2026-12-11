@@ -359,7 +359,7 @@ class MainActivity : AppCompatActivity() {
                 beatView.realisticMode = enabled
             }
         }
-        option(lookPage,R.string.course_geometry,listOf(false,true),
+        val courseChoice=option(lookPage,R.string.course_geometry,listOf(false,true),
             listOf(R.string.course_wall,R.string.course_planar),settings.planarCourse) { planar ->
             if (settings.planarCourse != planar) {
                 player.pause()
@@ -454,7 +454,19 @@ class MainActivity : AppCompatActivity() {
         spinner.onItemSelectedListener=object:AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent:AdapterView<*>?) {}
             override fun onItemSelected(parent:AdapterView<*>?,v:View?,position:Int,id:Long) {
-                if(settings.path != paths[position]) { settings.path=paths[position]; rebuildTimeline() }
+                val selected=paths.getOrNull(position) ?: return
+                if(settings.path != selected) {
+                    settings.path=selected
+                    // A genuine circle/spiral/square requires the explicit planar course.
+                    if (selected in listOf(PathStyle.CIRCULAR,PathStyle.SPIRAL,PathStyle.SQUARE) && !settings.planarCourse) {
+                        physicsCheck.isChecked=false
+                        settings.planarCourse=true
+                        beatView.planarCourse=true
+                        physicsCheck.isEnabled=false
+                        courseChoice.setSelection(1)
+                    }
+                    rebuildTimeline()
+                }
             }
         }
         pathRow.addView(Button(this).apply { setText(R.string.new_path); setOnClickListener { settings.seed=(settings.seed+1) and 0xffffffffL; rebuildTimeline() } })
@@ -910,6 +922,7 @@ class MainActivity : AppCompatActivity() {
             }
             currentTimeline = timeline
             savedRun = savedRun?.copy(path=path)
+            player.reset()
             beatView.setTimeline(timeline)
             ready = timeline.beats.size >= 2
             if (r != null) {

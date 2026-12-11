@@ -38,11 +38,13 @@ internal class StableWallCamera {
     }
 
     fun distance(e: Envelope,zoom: Float,framing: Float,aspect: Double,radius: Float): Double {
-        val nominal=(11.4/(zoom*framing).coerceAtLeast(0.15f)).coerceIn(6.4,22.0)
+        val nominal=(11.4/framing.coerceAtLeast(0.15f)).coerceIn(6.4,22.0)
         val margin=radius.toDouble()+0.35
         var required=6.4
         for(x in doubleArrayOf(-e.x,e.x)) for(y in doubleArrayOf(-e.y,e.y)) for(z in doubleArrayOf(-e.z,e.z))
             required=max(required,CinematicFraming.requiredDistance(x,y,z,margin,aspect))
-        return max(nominal,required).coerceAtMost(55.0)
+        // Fit once at 1x. User zoom applies AFTER the fit, rather than being swallowed by it.
+        // Tight manual zoom may crop the far edges; it must never change the viewing angle.
+        return max(nominal,required).coerceAtMost(45.0)/zoom.coerceIn(.75f,1.25f)
     }
 }
