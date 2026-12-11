@@ -4,6 +4,7 @@ import com.pxr.beatball.theme.BackgroundId
 
 /** Explicit 3D background identities. Independent of marble, instruments and camera. */
 internal object BackgroundAppearance {
+    private val ids=BackgroundId.entries
     data class Style(val mode: Float,val scale: Float,val a: Int,val b: Int,val accent: Int,
                      val rough: Float = .70f,val coat: Float = 0f)
     private fun style(mode: Float,scale: Float,a: Long,b: Long,accent: Long,
@@ -12,8 +13,10 @@ internal object BackgroundAppearance {
     fun resolve(manual:BackgroundId?,planned:BackgroundId?,theme:BackgroundId,section:Int):BackgroundId {
         if(manual!=null) return manual
         if(planned!=null) return planned
-        val order=com.pxr.beatball.render.backgrounds.BackgroundSequence.order(theme)
-        return order[Math.floorMod(section,order.size)]
+        val index=Math.floorMod(section,ids.size)
+        if(index==0) return theme
+        val ordinal=index-1
+        return ids[if(ordinal>=theme.ordinal) ordinal+1 else ordinal]
     }
     fun usePlanPalette(manual:BackgroundId?,hasPlan:Boolean)=manual==null && hasPlan
     fun themed(id:BackgroundId,theme:com.pxr.beatball.theme.Theme):com.pxr.beatball.theme.Theme {

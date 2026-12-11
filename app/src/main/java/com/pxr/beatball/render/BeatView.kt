@@ -121,7 +121,9 @@ class BeatView(
     }
 
     init {
-        val createdStage = runCatching { FilamentStage(context) }.getOrNull()
+        val createdStage = runCatching { FilamentStage(context) }
+            .onFailure { android.util.Log.e("BeatBallRender","3D initialization failed; using 2D fallback",it) }
+            .getOrNull()
         if (createdStage != null) {
             stage = createdStage
             val sv = SurfaceView(context)
@@ -146,6 +148,7 @@ class BeatView(
             helper.attachTo(sv)
             uiHelper = helper
         } else {
+            android.widget.Toast.makeText(context,"3D renderer unavailable; using 2D preview",android.widget.Toast.LENGTH_LONG).show()
             val fb = FallbackCanvasView(context)
             fallback2d = fb
             addView(fb, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
