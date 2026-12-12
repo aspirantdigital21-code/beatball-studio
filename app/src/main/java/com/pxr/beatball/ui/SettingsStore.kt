@@ -47,6 +47,9 @@ class SettingsStore(context: Context) {
         get() = BackgroundCatalog.normalize(prefs.getString("backgroundPresetId", "AUTO") ?: "AUTO")
         set(value) { prefs.edit().putString("backgroundPresetId", BackgroundCatalog.normalize(value)).apply() }
     fun presetSelection() = PresetSelection(padPresetId, ballPresetId, backgroundPresetId)
+    var studioOptions: StudioOptions
+        get() = StudioCodec.decode(prefs.getString("studioOptionsV1",null))
+        set(value) { prefs.edit().putString("studioOptionsV1",StudioCodec.encode(value)).apply() }
     var pathStyle: PathStyle
         get() = path
         set(value) { path = value }
