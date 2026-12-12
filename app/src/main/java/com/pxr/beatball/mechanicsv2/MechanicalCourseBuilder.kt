@@ -18,6 +18,7 @@ internal class PhysicsCourse(
             val a=s.at(s.start);val b=s.at(s.end)
             var dist=0.0;var prev=a.p
             for(k in 1..32) {val p=s.at(s.start+(s.end-s.start)*k/32).p;dist+=(p-prev).length;prev=p}
+            if(advanced && s is RollingGuide) dist=s.travelled(s.end)
             spins[i+1]=spins[i]+(if(b.p.x>=a.p.x) -1 else 1)*dist/radius*180/PI
         }
     }
@@ -33,7 +34,8 @@ internal class PhysicsCourse(
     fun spin(t:Double):Float {
         val i=index(t);val s=travels[i]
         val u=((t-s.start)/(s.end-s.start)).coerceIn(0.0,1.0)
-        return (spins[i]+(spins[i+1]-spins[i])*u).rem(360.0).toFloat()
+        val fraction=if(advanced && s is RollingGuide) s.travelled(t)/s.travelled(s.end).coerceAtLeast(1e-9) else u
+        return (spins[i]+(spins[i+1]-spins[i])*fraction).rem(360.0).toFloat()
     }
     fun status():String {
         val types=pads.groupingBy{it.kind}.eachCount().entries.joinToString { "${it.key.name}=${it.value}" }
