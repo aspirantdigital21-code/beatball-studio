@@ -41,11 +41,11 @@ internal class ShapedRail private constructor(
             val dir=if(entry.v.x>0) 1.0 else -1.0
             val theta0=atan2(entry.v.y,abs(entry.v.x))
             val turn=when(profile) {
-                GuideProfile.S_BEND -> (-.42-theta0).coerceIn(.25,.85)
-                GuideProfile.SCOOP -> (.06-theta0).coerceIn(.60,1.35)
+                GuideProfile.S_BEND -> (-.68-theta0).coerceIn(.22,.62)
+                GuideProfile.SCOOP -> (-.38-theta0).coerceIn(.35,.90)
             }
             val count=192;val h=dt/count
-            // S-bend reverses curvature gently near its exit. Scoop flattens then rises slightly.
+            // S-bend reverses curvature gently near its exit. Scoop progressively flattens while retaining a downward exit.
             fun theta(s:Double,l:Double):Double {
                 val q=(s/l).coerceIn(0.0,1.0)
                 val shape=if(profile==GuideProfile.S_BEND) q+.36*sin(PI*q) else q
