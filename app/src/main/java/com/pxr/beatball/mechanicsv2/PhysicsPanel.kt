@@ -27,8 +27,12 @@ object PhysicsPanel {
             root.addView(rails);root.addView(hinges)
             val advanced=CheckBox(context).apply {text="Advanced: variable bounces, spring, flipper, S-bend & scoop";isChecked=o.advanced}
             root.addView(advanced)
+            val rotary=CheckBox(context).apply {text="Rotary gripper • catch, carry and release";isChecked=o.rotary}
+            root.addView(rotary)
+            rotary.isEnabled=advanced.isChecked
+            advanced.setOnCheckedChangeListener {_,checked->rotary.isEnabled=checked }
             root.addView(TextView(context).apply {
-                text="V2 builds its own descending wall course. Path presets and pad shapes apply to Original mode; V2 retains selected colors/materials. Advanced uses the same gravity solver with additional powered contacts and track shapes. Turn it off for the tested Build 92 motion. Dense notes share a contact cadence; audio is unchanged."
+                text="V2 builds its own descending wall course. Path presets and pad shapes apply to Original mode; V2 retains selected colors/materials. Advanced uses the same gravity solver with additional powered contacts and track shapes. Rotary is optional and may occupy more than one beat interval. Disable Rotary to retain Build 93; disable Advanced for Build 92. Dense notes share a contact cadence; audio is unchanged."
             })
             fun save(value:PhysicsOptions) {
                 if(value.enabled && store.planarCourse) {
@@ -40,7 +44,7 @@ object PhysicsPanel {
             }
             AlertDialog.Builder(context).setTitle("Independent physics engine").setView(root)
                 .setNegativeButton("Cancel",null).setPositiveButton("Apply"){_,_->
-                    save(PhysicsOptions(modes.checkedRadioButtonId==v2.id,rails.isChecked,hinges.isChecked,advanced.isChecked))
+                    save(PhysicsOptions(modes.checkedRadioButtonId==v2.id,rails.isChecked,hinges.isChecked,advanced.isChecked,advanced.isChecked && rotary.isChecked))
                 }.show()
         }
     }
