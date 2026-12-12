@@ -15,6 +15,7 @@ data class MusicMap(val duration:Double,val notes:List<MusicalNote>,val frames:L
     }
     fun quietBetween(a:Double,b:Double):Boolean=silence.any{it.start<b-.07 && it.end>a+.07}
     fun select(mode:MusicMode,sensitivity:Int):List<MusicalNote> {
+        if(frames.isEmpty()) return notes
         val threshold=.16+(100-sensitivity.coerceIn(0,100))*.0045
         val result=notes.filter { n ->
             n.kind==MusicKind.PHRASE || (n.strength>=threshold && when(mode) {
@@ -24,7 +25,14 @@ data class MusicMap(val duration:Double,val notes:List<MusicalNote>,val frames:L
                 MusicMode.INSTRUMENTAL -> n.kind!=MusicKind.MELODY
             })
         }
-        return result
+        val merged=ArrayList<MusicalNote>()
+        for(n in result.sortedBy{it.time}) {
+            val p=merged.lastOrNull()
+            if(p!=null && n.time-p.time<.045) {
+                if(n.kind==MusicKind.PHRASE || (p.kind!=MusicKind.PHRASE && n.strength>p.strength)) merged[merged.lastIndex]=n
+            } else merged.add(n)
+        }
+        return merged
     }
 }
 
@@ -139,13 +147,14 @@ object MusicIntelligence {
         // Merge near-coincident candidates without manufacturing periodic beats.
         val notes=ArrayList<MusicalNote>()
         for(n in candidates.sortedBy{it.time}) {
-            val p=notes.lastOrNull()
+            val j=notes.indexOfLast{it.kind==n.kind}
+            val p=notes.getOrNull(j)
             if(p!=null && n.time-p.time<.045) {
-                if(n.kind==MusicKind.PHRASE || (p.kind!=MusicKind.PHRASE && n.strength>p.strength)) notes[notes.lastIndex]=n
+                if(n.strength>p.strength) notes[j]=n
             } else notes.add(n)
         }
         val frames=times.indices.map{i->MusicalFrame(times[i],(rms[i]/peak).coerceIn(0.0,1.0),pitch[i],tonal[i],rhythm[i].coerceIn(0.0,1.0),quiet[i])}
-        return MusicMap(duration,notes,frames,spans)
+        return MusicMap(duration,notes.sortedBy{it.time},frames,spans)
     }
 
     /** Exact score notes are available for generated tracks; not a vocal analysis. */
