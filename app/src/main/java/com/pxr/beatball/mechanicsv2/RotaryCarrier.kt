@@ -18,7 +18,7 @@ internal class RotaryCarrier private constructor(
         fun create(start:Double,end:Double,entry:BallState,ballRadius:Double,exitSpeed:Double=3.2,fullTurn:Boolean=false):RotaryCarrier? {
             val duration=end-start
             val speed=entry.v.length
-            if(duration !in .30..1.65 || speed !in 2.5..13.0 ||
+            if(duration !in (if(fullTurn) .30..1.65 else .30..1.25) || speed !in 2.5..13.0 ||
                 abs(entry.v.x)<.7 || entry.v.y>=-.8 || ballRadius !in .10.. .30) return null
             val dir=if(entry.v.x>0) 1.0 else -1.0
             val theta=atan2(entry.v.y,abs(entry.v.x))
