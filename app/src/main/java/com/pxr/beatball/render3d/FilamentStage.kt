@@ -23,6 +23,15 @@ import com.pxr.beatball.theme.styles.PresetSelection
 import com.pxr.beatball.theme.styles.PadPreset
 import com.pxr.beatball.theme.styles.BallPreset
 import com.pxr.beatball.theme.styles.BackgroundPreset
+import com.pxr.beatball.theme.styles.StudioOptions
+import com.pxr.beatball.theme.styles.CameraAngle
+import com.pxr.beatball.theme.styles.PropMode
+import com.pxr.beatball.theme.styles.PropPlacement
+import com.pxr.beatball.theme.styles.PropCatalog
+import com.pxr.beatball.theme.styles.PropMesh
+import com.pxr.beatball.theme.styles.WallOptions
+import com.pxr.beatball.theme.styles.WallPlacement
+import com.pxr.beatball.theme.styles.WallFinish
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.*
@@ -465,6 +474,20 @@ class FilamentStage(
         ballPreset = next.ball
         backgroundPreset = next.background
         if (rebuild) buildWallLayout(timeline)
+    }
+
+    private var studioOptions = StudioOptions()
+    private var customPropChoices = emptyList<com.pxr.beatball.theme.styles.PropPreset>()
+    fun setStudioOptions(value:StudioOptions) {
+        if(value==studioOptions) return
+        studioOptions=value
+        customPropChoices=when(value.props.mode) {
+            PropMode.RANDOM -> PropCatalog.all
+            PropMode.MANUAL -> PropCatalog.all.filter { it.id in value.props.ids }
+            else -> emptyList()
+        }
+        if(value.props.mode==PropMode.AUTO || value.props.mode==PropMode.OFF) hideStudioProps()
+        if(!value.wall.active) hideBranding()
     }
 
     fun setTheme(value: Theme) {
@@ -1025,7 +1048,10 @@ class FilamentStage(
             val d=11.4/zoom.coerceIn(.75f,1.25f)
             val pose=CinematicFraming.Pose(0.0,0.0,StableWallCamera.TARGET_Z,d)
             camera.lookAt(pose.eyeX,pose.eyeY,pose.eyeZ,pose.x,pose.y,pose.z,0.0,1.0,0.0)
+            if(studioOptions.camera.angle!=CameraAngle.AUTO) applyStudioCamera(0.0,0.0,d,2.0,3.0,1.0)
             updateBackgroundSurface(0f,0f,backgroundStyle,tileA,tileB,wallAccent,0f)
+            updateBranding(0f,0f,0f)
+            if(studioOptions.props.mode!=PropMode.AUTO) updateStudioProps(0f,0f,0.0)
             return
         }
 
@@ -1093,7 +1119,14 @@ class FilamentStage(
         val eyeX = cx + shake + if (isCeramicFloor) 0.65f else -2.25f
         val eyeY = cy + if (isCeramicFloor) -4.4f else 3.35f
         val eyeZ = dist * if (isCeramicFloor) 1.0f else 0.96f
-        if (wallBounce) {
+        if (studioOptions.camera.angle!=CameraAngle.AUTO) {
+            val d=if(wallBounce) stableCamera.distance(cameraEnvelope,zoom,framing,viewportW.toDouble()/viewportH.coerceAtLeast(1),stableGuideRadius()) else dist.toDouble()
+            // The existing deterministic dolly target and zoom are unchanged; only the opt-in viewing basis changes.
+            applyStudioCamera(cx.toDouble(),cy.toDouble(),d,
+                if(wallBounce) cameraEnvelope.x+.8 else 4.5,
+                if(wallBounce) cameraEnvelope.y+.8 else 5.5,
+                if(wallBounce) cameraEnvelope.z+.4 else 2.0)
+        } else if (wallBounce) {
             val d=stableCamera.distance(cameraEnvelope,zoom,framing,viewportW.toDouble()/viewportH.coerceAtLeast(1),stableGuideRadius())
             val pose=CinematicFraming.Pose(cx.toDouble(),cy.toDouble(),StableWallCamera.TARGET_Z,d)
             camera.lookAt(pose.eyeX,pose.eyeY,pose.eyeZ,pose.x,pose.y,pose.z,0.0,1.0,0.0)
@@ -1106,6 +1139,7 @@ class FilamentStage(
         }
 
         updateBackgroundSurface(cx,cy,backgroundStyle,tileA,tileB,wallAccent,pulse.toFloat())
+        updateBranding(cx,cy,pulse.toFloat())
 
         // Update 3D Marble
         val ballRadius = stableGuideRadius()
@@ -1403,9 +1437,14 @@ class FilamentStage(
         }
 
         // Update 3D Background Props (Beat-Reactive Speakers or Sculpted Figurines on Floating Shelves)
-        if (planarCourse || geometricWall) {
-            for (slot in propSlots) setPropInScene(slot,false)
-        } else updateProps3D(cx, cy, activeBg, pulse)
+        if(studioOptions.props.mode!=PropMode.AUTO) {
+            for(slot in propSlots) setPropInScene(slot,false)
+            updateStudioProps(cx,cy,pulse)
+        } else {
+            if (planarCourse || geometricWall) {
+                for (slot in propSlots) setPropInScene(slot,false)
+            } else updateProps3D(cx, cy, activeBg, pulse)
+        }
 
         // Update 3D Glowing Trail & 3D Impact Particles
         updateTrailAndParticles3D(t, bi, started, accent, wallBounce, scaleX, scaleY, ySign)
@@ -1619,6 +1658,140 @@ class FilamentStage(
         if (!railSegInScene[idx]) { scene.addEntity(e); railSegInScene[idx] = true }
     }
 
+    private fun applyStudioCamera(x:Double,y:Double,d:Double,ex:Double,ey:Double,ez:Double) {
+        val p=StudioCamera.pose(studioOptions.camera,x,y,StableWallCamera.TARGET_Z,d,
+            viewportW.toDouble()/viewportH.coerceAtLeast(1),ex,ey,ez)
+        camera.lookAt(p.eye.x,p.eye.y,p.eye.z,p.target.x,p.target.y,p.target.z,p.up.x,p.up.y,p.up.z)
+    }
+
+    // Custom props are an independent, lazy pool. AUTO never creates these entities.
+    private class StudioPart(val entity:Int,val material:MaterialInstance,var mesh:PropMesh,var visible:Boolean=false)
+    private val studioParts=ArrayList<StudioPart>()
+    private fun propMesh(key:PropMesh):Mesh3D=when(key) {
+        PropMesh.B -> meshBox; PropMesh.S -> meshSphere; PropMesh.C -> meshCyl
+        PropMesh.R -> meshPipe; PropMesh.G -> meshCrystal
+    }
+    private fun hideStudioProps(from:Int=0) {
+        for(i in from until studioParts.size) {
+            val part=studioParts[i]
+            if(part.visible) { scene.removeEntity(part.entity);part.visible=false }
+        }
+    }
+    private fun safeProp(x:Float,y:Float,margin:Float):Boolean {
+        // Conservative XY corridor around every anchor and segment; props never participate in physics.
+        val n=timeline.pads.size
+        var previousX=0f;var previousY=0f
+        for(i in 0 until n) {
+            val p=timeline.pads[i]
+            val px=if(!planarCourse && wallPadsX.size==n) wallPadsX[i] else (p.x*WORLD_SCALE).toFloat()
+            val py=if(!planarCourse && wallPadsY.size==n) wallPadsY[i] else (-p.y*WORLD_SCALE).toFloat()
+            if(abs(x-px)<margin && abs(y-py)<margin && hypot(x-px,y-py)<margin) return false
+            if(i>0) {
+                val dx=px-previousX;val dy=py-previousY
+                val l=dx*dx+dy*dy
+                if(l>1e-6f && x in (min(px,previousX)-margin)..(max(px,previousX)+margin) &&
+                    y in (min(py,previousY)-margin)..(max(py,previousY)+margin)) {
+                    val u=((x-previousX)*dx+(y-previousY)*dy).div(l).coerceIn(0f,1f)
+                    if(hypot(x-previousX-dx*u,y-previousY-dy*u)<margin) return false
+                }
+            }
+            previousX=px;previousY=py
+        }
+        return true
+    }
+    private fun updateStudioProps(cx:Float,cy:Float,pulse:Double) {
+        val o=studioOptions.props
+        if(o.mode==PropMode.OFF || customPropChoices.isEmpty() || o.density<=0) { hideStudioProps();return }
+        val scale=o.size.coerceIn(50,150)/100f
+        val cell=3.8f*o.spacing.coerceIn(75,180)/100f
+        val ix=floor(cx/cell).toInt();val iy=floor(cy/cell).toInt()
+        var used=0;var objects=0
+        for(j in iy-2..iy+2) for(i in ix-2..ix+2) {
+            if(objects>=6) continue
+            val h=Math.floorMod(i*73+j*41,100)
+            if(h>=o.density.coerceIn(0,100)) continue
+            val x=(i+.5f)*cell;val y=(j+.5f)*cell
+            if(abs(x-cx)>7f || abs(y-cy)>8f) continue
+            val left=x<cx
+            if(o.placement==PropPlacement.LEFT && !left || o.placement==PropPlacement.RIGHT && left ||
+                o.placement==PropPlacement.ALTERNATE && left!=(Math.floorMod(j,2)==0)) continue
+            if(!safeProp(x,y,2.4f+scale*.7f)) continue
+            val preset=customPropChoices[Math.floorMod(i*31+j*17,customPropChoices.size)]
+            val beat=if(o.reactive) pulse.toFloat().coerceIn(0f,1f) else 0f
+            val thump=scale*(1f+beat*.045f)
+            for(p in preset.parts) {
+                val part=if(used<studioParts.size) studioParts[used] else {
+                    val m=matLit.createInstance()
+                    StudioPart(createRenderable(propMesh(p.mesh),m,true,true),m,p.mesh).also { studioParts.add(it) }
+                }
+                if(part.mesh!=p.mesh) { swapEntityMesh(part.entity,propMesh(p.mesh),part.material);part.mesh=p.mesh }
+                setTransform(part.entity,x+p.x*thump,y+p.y*thump,.34f+p.z*thump,
+                    0f,0f,p.rotation,p.sx*thump,p.sy*thump,p.sz*thump)
+                val sci=preset.category=="Sci-Fi"
+                part.material.setLit(p.color,p.color,p.color,metallic=if(sci) .55f else .18f,
+                    roughness=if(sci) .27f else .42f,clearCoat=.42f,
+                    emissiveColor=p.color,emissiveStrength=(if(sci) .25f else .02f)*o.glow.coerceIn(0,100)/100f*(1f+beat))
+                if(!part.visible) {scene.addEntity(part.entity);part.visible=true}
+                used++
+            }
+            objects++
+        }
+        hideStudioProps(used)
+    }
+
+    private var brandMaterial:Material?=null
+    private var brandInstance:MaterialInstance?=null
+    private var brandTexture:Texture?=null
+    private var brandEntity=0
+    private var brandVisible=false
+    private var brandOptions:WallOptions?=null
+    private fun hideBranding() {
+        if(brandVisible) {scene.removeEntity(brandEntity);brandVisible=false}
+    }
+    private fun releaseBranding() {
+        hideBranding()
+        if(brandEntity!=0) {
+            engine.destroyEntity(brandEntity);EntityManager.get().destroy(brandEntity);transformStamps.remove(brandEntity);brandEntity=0
+        }
+        brandInstance?.let { engine.destroyMaterialInstance(it) };brandInstance=null
+        brandTexture?.let { engine.destroyTexture(it) };brandTexture=null
+        brandOptions=null
+    }
+    private fun updateBranding(cx:Float,cy:Float,pulse:Float) {
+        val o=studioOptions.wall
+        if(!o.active) {hideBranding();return}
+        if(o!=brandOptions) {
+            releaseBranding()
+            val size=WallBranding.SIZE
+            val b=WallBranding.bitmap(o)
+            val pixels=IntArray(size*size)
+            try {b.getPixels(pixels,0,size,0,0,size,size)} finally {b.recycle()}
+            val bytes=ByteBuffer.allocateDirect(pixels.size*4).order(ByteOrder.nativeOrder())
+            for(p in pixels) {bytes.put((p ushr 16).toByte());bytes.put((p ushr 8).toByte());bytes.put(p.toByte());bytes.put((p ushr 24).toByte())}
+            bytes.flip()
+            val tex=Texture.Builder().width(size).height(size).levels(11).sampler(Texture.Sampler.SAMPLER_2D)
+                .format(Texture.InternalFormat.SRGB8_A8).build(engine)
+            brandTexture=tex
+            tex.setImage(engine,0,Texture.PixelBufferDescriptor(bytes,Texture.Format.RGBA,Texture.Type.UBYTE))
+            tex.generateMipmaps(engine)
+            val m=brandMaterial ?: loadMaterial("materials/studio_wall_branding.filamat").also {brandMaterial=it}
+            val mi=m.createInstance()
+            brandInstance=mi
+            mi.setParameter("artwork",tex,TextureSampler(TextureSampler.MinFilter.LINEAR_MIPMAP_LINEAR,
+                TextureSampler.MagFilter.LINEAR,TextureSampler.WrapMode.REPEAT))
+            brandEntity=createRenderable(meshWall,mi,false,false)
+            brandOptions=o
+        }
+        val mi=brandInstance ?: return
+        val wx=BackgroundAppearance.wallCenter(cx);val wy=BackgroundAppearance.wallCenter(cy)
+        setTransform(brandEntity,wx,wy,.018f,0f,0f,0f,2f,2f,1f)
+        mi.setParameter("offset",BackgroundAppearance.uvOffset(wx),BackgroundAppearance.uvOffset(wy))
+        val glow=if(o.reactive) pulse*o.glow.coerceIn(0,100)/100f*.6f else 0f
+        mi.setParameter("options",12f*o.spacing.coerceIn(50,180)/100f,
+            if(o.placement==WallPlacement.SINGLE) 1f else 0f,glow,0f)
+        if(!brandVisible) {scene.addEntity(brandEntity);brandVisible=true}
+    }
+
     private fun updateProps3D(cx: Float, cy: Float, bg: BackgroundId, pulse: Double) {
         val directed=propDirection
         if(directed!=null) {
@@ -1804,6 +1977,7 @@ class FilamentStage(
     private fun hideAllPools() {
         for (slot in padSlots) setSlotInScene(slot, false)
         for (slot in propSlots) setPropInScene(slot, false)
+        hideStudioProps()
         for (i in 0 until RAIL_SEG_POOL) if (railSegInScene[i]) { scene.removeEntity(railSegEntities[i]); railSegInScene[i] = false }
         for (i in 0 until RAIL_PIN_POOL) if (railPinInScene[i]) { scene.removeEntity(railPinEntities[i]); railPinInScene[i] = false }
         for (i in 0 until TRAIL_POOL) if (trailInScene[i]) { scene.removeEntity(trailEntities[i]); trailInScene[i] = false }
@@ -1873,6 +2047,9 @@ class FilamentStage(
             engine.destroyEntity(e)
             em.destroy(e)
         }
+        releaseBranding();brandMaterial?.let {engine.destroyMaterial(it)};brandMaterial=null
+        for(part in studioParts) {kill(part.entity);engine.destroyMaterialInstance(part.material)}
+        studioParts.clear()
         kill(wallEntity); kill(ballLitEntity); kill(ballGlassEntity); kill(ballCrystalEntity)
         kill(keyLightEntity); kill(rimLightEntity); kill(hitLightEntity)
         for (slot in padSlots) {
