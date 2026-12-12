@@ -6,7 +6,7 @@ import kotlin.math.*
  * The Filament host supplies shared meshes/materials, never legacy pad positions.
  */
 internal object MechanicalRendererBridge {
-    data class Wire(val a:V2,val b:V2,val z:Float,val radius:Float=.020f)
+    data class Wire(val a:V2,val b:V2,val z:Float,val radius:Float=.020f,val endZ:Float=z)
     data class Frame(val pads:List<ContactPad>,val wires:List<Wire>,val pins:List<V2>)
     fun frame(course:PhysicsCourse,t:Double,cx:Double,cy:Double):Frame {
         val pads=course.pads.asSequence()
@@ -17,7 +17,20 @@ internal object MechanicalRendererBridge {
             .sortedBy{if(t in it.start..it.end) 0.0 else min(abs(t-it.start),abs(t-it.end))}
             .take(2).toList()
         val wires=ArrayList<Wire>();val pins=ArrayList<V2>()
+        val carriers=course.carriers.asSequence()
+            .filter { abs(it.pivot.x-cx)<8 && abs(it.pivot.y-cy)<11 }
+            .sortedBy { if(t in it.start..it.end) 0.0 else min(abs(t-it.start),abs(t-it.end)) }
+            .take(2).toList()
+        // Current moving mechanism has priority over distant static rail segments.
+        for(carrier in carriers) {
+            if(t !in carrier.start-.4..carrier.end+.4 && wires.isNotEmpty()) continue
+            val bars=carrier.geometry(t)
+            if(wires.size+bars.size>64 || pins.size>=36) break
+            for(b in bars) wires.add(Wire(b.a,b.b,b.z.toFloat(),b.radius.toFloat(),b.endZ.toFloat()))
+            pins.add(carrier.pivot)
+        }
         for(r in rails) {
+            if(wires.size+28>64 || pins.size+4>36) continue
             val n=14
             for(i in 0 until n) {
                 val a=r.wire(r.start+(r.end-r.start)*i/n,course.radius,.105)
