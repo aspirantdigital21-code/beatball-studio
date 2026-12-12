@@ -498,7 +498,7 @@ class FilamentStage(
     private var customPropChoices = emptyList<com.pxr.beatball.theme.styles.PropPreset>()
     fun setStudioOptions(value:StudioOptions) {
         if(value==studioOptions) return
-        val rebuildPhysics=studioOptions.physicsV2!=value.physicsV2
+        val rebuildPhysics=studioOptions.physicsV2.copy(manualZoom=false)!=value.physicsV2.copy(manualZoom=false)
         studioOptions=value
         decorDirty=true
         if(rebuildPhysics) buildWallLayout(timeline)
@@ -1195,7 +1195,12 @@ class FilamentStage(
         val eyeY = cy + if (isCeramicFloor) -4.4f else 3.35f
         val eyeZ = dist * if (isCeramicFloor) 1.0f else 0.96f
         var decorX=cx;var decorY=cy
-        if(lab!=null && !studioOptions.camera.active) {
+        if(lab!=null && studioOptions.physicsV2.manualZoom) {
+            val pose=ManualPhysicsCamera.at(lab,t,zoom,StableWallCamera.TARGET_Z)
+            val p=StudioCamera.pose(studioOptions.camera.copy(autoFrame=false,zoom=100,distance=100),pose.x,pose.y,pose.z,pose.distance,viewportW.toDouble()/viewportH.coerceAtLeast(1),0.0,0.0,0.0,1.0)
+            camera.lookAt(p.eye.x,p.eye.y,p.eye.z,p.target.x,p.target.y,p.target.z,p.up.x,p.up.y,p.up.z)
+            decorX=pose.x.toFloat();decorY=pose.y.toFloat()
+        } else if(lab!=null && !studioOptions.camera.active) {
             val aspect=viewportW.toDouble()/viewportH.coerceAtLeast(1)
             val pose=if(studioOptions.physicsV2.steady) steadyPhysicsCamera.at(lab,t,zoom,framing,aspect,stableGuideRadius(),::wallBallAt,studioOptions.physicsV2.compact)
                 else physicsCamera.at(t,zoom,framing,aspect,stableGuideRadius(),::wallBallAt)
