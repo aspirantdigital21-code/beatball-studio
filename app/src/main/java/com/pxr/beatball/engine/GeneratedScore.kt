@@ -23,7 +23,8 @@ class GeneratedScore private constructor(
 
     fun timeline(path: PathStyle, layoutSeed: Long = seed): Timeline {
         val times = DoubleArray(hits.size) { hits[it].sample.toDouble() / SAMPLE_RATE }
-        return Timeline(times, path, layoutSeed, DoubleArray(hits.size) { hits[it].velocity }, this)
+        val weights=DoubleArray(hits.size){hits[it].velocity}
+        return Timeline(times,path,layoutSeed,weights,this,com.pxr.beatball.audio.MusicIntelligence.fromScore(times,weights,seconds.toDouble()))
     }
 
     companion object {
