@@ -7,6 +7,8 @@ import android.opengl.Matrix
 import android.view.Surface
 import com.google.android.filament.*
 import com.pxr.beatball.engine.*
+import com.pxr.beatball.mechanics.MechanicalCourse
+import com.pxr.beatball.mechanics.MechanicalTrackGeometry
 import com.pxr.beatball.audio.MechanicalAudio
 import com.pxr.beatball.render.PlannedLook
 import com.pxr.beatball.render.SceneFilter
@@ -452,9 +454,11 @@ class FilamentStage(
     }
 
     fun setPlanarCourse(enabled: Boolean) {
-        if(planarCourse!=enabled) decorDirty=true
+        val changed=planarCourse!=enabled
+        if(changed) decorDirty=true
         planarCourse = enabled
         if (enabled && realisticMode) setRealisticMode(false)
+        else if(changed && studioOptions.mechanical.active) rebuildMechanicalCourse()
     }
 
     fun setRealisticMode(enabled: Boolean) {
@@ -480,11 +484,15 @@ class FilamentStage(
     }
 
     private var studioOptions = StudioOptions()
+    private var mechanicalCourse:MechanicalCourse?=null
+    private val mechanicalCameraSample=FloatArray(3)
     private var customPropChoices = emptyList<com.pxr.beatball.theme.styles.PropPreset>()
     fun setStudioOptions(value:StudioOptions) {
         if(value==studioOptions) return
+        val motionChanged=studioOptions.mechanical!=value.mechanical
         studioOptions=value
         decorDirty=true
+        if(motionChanged) rebuildMechanicalCourse()
         customPropChoices=when(value.props.mode) {
             PropMode.RANDOM -> PropCatalog.all
             PropMode.MANUAL -> PropCatalog.all.filter { it.id in value.props.ids }
@@ -513,6 +521,7 @@ class FilamentStage(
      * - Bounded horizontally in [-1.52, +1.52] so 5-7 stands stay framed on screen (no empty wall gaps!)
      */
     private fun buildWallLayout(tl: Timeline) {
+        mechanicalCourse=null
         decorDirty=true
         val startedNs=System.nanoTime()
         val n=tl.beats.size
@@ -697,7 +706,7 @@ class FilamentStage(
         } else {
             realisticGuides = emptyArray(); realisticSpins = emptyArray()
         }
-        cameraEnvelope=stableCamera.envelope(tl.beats,::evalWallPathAt,::wallBallAt,geometricWall)
+        rebuildMechanicalCourse()
         if(geometricWall) android.util.Log.i("BeatBallCourse","Vertical geometric pattern: bounce-only; upward sections may require authored trajectory fallback")
         val report=CourseDiagnostics.summarize(n,requestedGuides,kinds.asList(),refinedFallback)
         android.util.Log.i("BeatBallCourse",report.logLine(realisticMode,tl.pathStyle.name,tl.seed,
@@ -925,7 +934,48 @@ class FilamentStage(
         return events
     }
 
-    private fun wallBallAt(t: Double, out: FloatArray) {
+    // The original motion evaluator remains intact below; the lab is an opt-in adapter.
+    private fun legacySegmentAt(i:Int,u:Float):PadContact.Point {
+        val guide=wallGuides.getOrNull(i)
+        if(guide!=null) {
+            val radius=stableGuideRadius()
+            val p=realisticGuides.getOrNull(i)?.at(u) ?: guide.marble(u,radius,radius)
+            return PadContact.Point(p.x,p.y)
+        }
+        return wallFlights[i].at(u)
+    }
+    private fun rebuildMechanicalCourse() {
+        mechanicalCourse=null
+        val n=timeline.beats.size
+        if(n<2 || wallPadsX.size!=n || wallFlights.size!=n-1) return
+        if(!planarCourse && studioOptions.mechanical.active) {
+            val candidate=MechanicalCourse.build(timeline.beats,
+                List(n){PadContact.Point(wallPadsX[it],wallPadsY[it])},wallContacts,wallTilts,
+                List(n){padShapeAt(it,true)},wallGuides,stableGuideRadius(),timeline.seed,
+                studioOptions.mechanical,::legacySegmentAt)
+            if(candidate!=null && candidate.accepted>0) mechanicalCourse=candidate
+            android.util.Log.i("BeatBallMotionLab","accepted=${candidate?.accepted ?: 0} attempted=${candidate?.attempted ?: 0}")
+        }
+        cameraEnvelope=if(mechanicalCourse!=null)
+            stableCamera.envelope(timeline.beats,::mechanicalCameraPath,::wallBallAt,true)
+        else stableCamera.envelope(timeline.beats,::evalWallPathAt,::wallBallAt,geometricWall)
+        decorDirty=true
+    }
+    private fun mechanicalCameraPath(t:Double,out:FloatArray) {
+        wallBallAt(t,mechanicalCameraSample)
+        out[0]=mechanicalCameraSample[0];out[1]=mechanicalCameraSample[1]
+    }
+    private fun wallBallAt(t:Double,out:FloatArray) {
+        val i=timeline.beatIndex(t)
+        val segment=mechanicalCourse?.segment(i)
+        if(segment!=null && i in 0 until timeline.beats.lastIndex) {
+            val p=segment.at(WallBounceTiming.progress(t,timeline.beats[i],timeline.beats[i+1]))
+            out[0]=p.x;out[1]=p.y;out[2]=Z_PAD_FRONT+p.z
+            return
+        }
+        legacyWallBallAt(t,out)
+    }
+    private fun legacyWallBallAt(t: Double, out: FloatArray) {
         val i = timeline.beatIndex(t)
         out[2] = Z_PAD_FRONT
         if (wallPadsX.isEmpty()) { out[0] = 0f; out[1] = 0f; return }
@@ -1113,8 +1163,9 @@ class FilamentStage(
         val cx: Float
         val cy: Float
         if (wallBounce && wallPadsX.size == timeline.beats.size) {
-            cx = if(geometricWall) stableCamera.targetX(t,::evalWallPathAt).toFloat() else 0f
-            cy = stableCamera.targetY(t,::evalWallPathAt).toFloat()
+            cx = if(mechanicalCourse!=null) stableCamera.targetX(t,::mechanicalCameraPath).toFloat()
+                else if(geometricWall) stableCamera.targetX(t,::evalWallPathAt).toFloat() else 0f
+            cy = if(mechanicalCourse!=null) stableCamera.targetY(t,::mechanicalCameraPath).toFloat() else stableCamera.targetY(t,::evalWallPathAt).toFloat()
         } else {
             // Follow the actual planar pad sequence, not the old curved guide trajectory.
             var sx=0.0;var sy=0.0;var total=0.0
@@ -1150,7 +1201,7 @@ class FilamentStage(
             for(k in 1 until 20) {
                 val u=k/20.0;val w=.5-.5*cos(2*PI*u)
                 val st=t+lead+span*(u-.5)
-                if(wallBounce) {evalWallPathAt(st,camSample);sx+=camSample[0]*w;sy+=camSample[1]*w}
+                if(wallBounce) {if(mechanicalCourse!=null) mechanicalCameraPath(st,camSample) else evalWallPathAt(st,camSample);sx+=camSample[0]*w;sy+=camSample[1]*w}
                 else {PlanarContact.at(timeline,st,samplePos);sx+=samplePos.x*scaleX*w;sy+=samplePos.y*scaleY*ySign*w}
                 total+=w
             }
@@ -1216,7 +1267,11 @@ class FilamentStage(
         val squash = 1f
         val stretch = 1f
         // Gentle, natural physical rolling spin proportional to horizontal motion (no frantic 3-axis tumbling!)
-        val rollDeg = if (wallBounce && realisticMode) {
+        val activeLab=if(wallBounce) mechanicalCourse else null
+        val rollDeg = if(activeLab!=null) {
+            val u=if(bi in 0 until timeline.beats.lastIndex) WallBounceTiming.progress(t,timeline.beats[bi],timeline.beats[bi+1]) else 1f
+            activeLab.spin(bi,u)%360f
+        } else if (wallBounce && realisticMode) {
             when {
                 bi < 0 -> 0f
                 bi >= timeline.beats.lastIndex -> realisticSpins.lastOrNull()?.at(1f) ?: 0f
@@ -1355,7 +1410,8 @@ class FilamentStage(
             val shape = padShapeAt(i, wallBounce)
             ensurePadMesh(slot, shape)
 
-            val rotDeg = if (wallBounce && i < wallTilts.size) {
+            val labPose=activeLab?.pose(i,t)
+            val rotDeg = if(labPose!=null) labPose.angle else if (wallBounce && i < wallTilts.size) {
                 wallTilts[i]
             } else {
                 (-pad.rotation * 180.0 / PI).toFloat()
@@ -1366,8 +1422,8 @@ class FilamentStage(
 
             val contact = if (wallBounce) wallContacts.getOrNull(i) else null
             val deflection = if (realisticMode && wallBounce) RealisticMotion.deflection(age,strength) else 0f
-            val mpx = (contact?.centerX ?: px) - (contact?.nx ?: 0f)*deflection
-            val mpy = (contact?.centerY ?: py) - (contact?.ny ?: 0f)*deflection
+            val mpx = labPose?.x ?: ((contact?.centerX ?: px) - (contact?.nx ?: 0f)*deflection)
+            val mpy = labPose?.y ?: ((contact?.centerY ?: py) - (contact?.ny ?: 0f)*deflection)
             val recoilZ = if (wallBounce) 0f else -PlanarContact.frontHeight(shape)
             if (i == bi && flash > 0.01f && hitLightInst != 0) {
                 setTransform(hitLightEntity, px, py + 0.10f, Z_PAD_FRONT + 0.42f, 0f, 0f, 0f, 1f, 1f, 1f)
@@ -1546,6 +1602,15 @@ class FilamentStage(
         var pinIdx = 0
         val indices = if (wallBounce) (first until last).sortedBy { abs(it - bi) } else (first until last).toList()
         for (i in indices) {
+            val labSegment=if(wallBounce) mechanicalCourse?.segment(i) else null
+            if(labSegment?.guide==true) {
+                val tubes=MechanicalTrackGeometry.tubes(labSegment,ballRadius)
+                if(tubes.size<=RAIL_SEG_POOL-segIdx) {
+                    for(tube in tubes) placeTubeSegment(segIdx++,tube.from.x,tube.from.y,Z_PAD_FRONT+tube.from.z,
+                        tube.to.x,tube.to.y,Z_PAD_FRONT+tube.to.z,tube.radius,tube.pipe)
+                }
+                continue
+            }
             val motion = timeline.motionAfter(i)
             if (motion == Motion.BOUNCE) continue
             val guide = if (wallBounce) wallGuides.getOrNull(i) else null
