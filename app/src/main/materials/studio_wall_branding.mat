@@ -6,23 +6,16 @@ material {
     doubleSided : false,
     parameters : [
         { type : sampler2d, name : artwork },
-        { type : float2, name : offset },
-        { type : float4, name : options }
+        { type : float, name : glow }
     ],
     requires : [ uv0 ]
 }
 fragment {
     void material(inout MaterialInputs material) {
         prepareMaterial(material);
-        vec2 world = (getUV0() - 0.5 + materialParams.offset) * 144.0;
-        vec2 cell = world / materialParams.options.x + 0.5;
-        float inside = 1.0;
-        if (materialParams.options.y > 0.5) {
-            inside = step(0.0, cell.x) * step(cell.x, 1.0) * step(0.0, cell.y) * step(cell.y, 1.0);
-        }
-        vec2 uv = fract(cell);
-        vec4 tex = texture(materialParams_artwork, vec2(uv.x, 1.0-uv.y));
-        float a = tex.a * inside;
-        material.baseColor = vec4(tex.rgb * a * (1.0 + materialParams.options.z), a);
+        // Filament/Android upload already defines the texture orientation.
+        // Do not apply the old extra vertical flip.
+        vec4 tex = texture(materialParams_artwork, getUV0());
+        material.baseColor = vec4(tex.rgb * tex.a * (1.0 + materialParams.glow), tex.a);
     }
 }
