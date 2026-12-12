@@ -39,6 +39,8 @@ class BeatView(
 
     private var currentTheme: Theme = ThemeRegistry.default
     private var currentStudio = StudioOptions()
+    fun physicsV2Status():String=stage?.physicsV2Status() ?: "Physics V2 requires the 3D renderer"
+    fun physicsV2Ready():Boolean=!currentStudio.physicsV2.enabled || stage?.physicsV2Ready()==true
     fun setStudioOptions(value:StudioOptions) {
         currentStudio=value
         stage?.setStudioOptions(value)
