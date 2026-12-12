@@ -10,11 +10,11 @@ internal enum class TransferKind { GATE, ELEVATOR, CONVEYOR }
 internal class LinearCarrier private constructor(
     override val start:Double,override val end:Double,val entry:BallState,
     val kind:TransferKind,val ballRadius:Double,private val displacement:V2,
-    private val outgoing:V2,private val longHold:Boolean=false
+    private val outgoing:V2,private val longHold:Boolean=false,val terminal:Boolean=false
 ):Travel {
     private val duration=end-start
-    val brake=if(longHold) min(.18,duration*.24) else duration*.24
-    val launch=if(longHold) min(.17,duration*.23) else duration*.23
+    val brake=if(terminal) min(.18,duration*.60) else if(longHold) min(.18,duration*.24) else duration*.24
+    val launch=if(terminal) duration*.10 else if(longHold) min(.17,duration*.23) else duration*.23
     val hold=duration-brake-launch
     val stopped=entry.p+entry.v*(brake*.5)
     val dock=stopped+displacement
@@ -33,6 +33,7 @@ internal class LinearCarrier private constructor(
     }
     fun head(t:Double):V2 {
         if(t in start..end) return at(t).p
+        if(terminal && t>end) return release
         val before=t<start
         val age=if(before) start-t else t-end
         val span=.10
@@ -41,6 +42,7 @@ internal class LinearCarrier private constructor(
         return if(before) entry.p-entry.v*d else release+outgoing*d
     }
     fun gap(t:Double):Double {
+        if(terminal && t>=start) return 0.0
         val age=when {t<start->start-t;t>end->t-end;else->0.0}
         return .22*(age/.075).coerceIn(0.0,1.0)
     }
@@ -85,6 +87,10 @@ internal class LinearCarrier private constructor(
         return min(result,hypot((p-pivot).length,.105)-ballRadius-.024)
     }
     companion object {
+        fun ending(start:Double,end:Double,entry:BallState,radius:Double):LinearCarrier? {
+            if(end-start<.10 || entry.v.length>14.0 || entry.v.y>-.4 || radius !in .10.. .30) return null
+            return LinearCarrier(start,end,entry,TransferKind.GATE,radius,V2(0.0,0.0),V2(0.0,0.0),true,true)
+        }
         fun create(start:Double,end:Double,entry:BallState,radius:Double,kind:TransferKind,longHold:Boolean=false):LinearCarrier? {
             val dt=end-start
             if(dt !in (if(longHold && kind==TransferKind.GATE) .48..8.0 else .48..1.40) || entry.v.length !in 2.5..12.0 || entry.v.y>-.8 || radius !in .10.. .30) return null
