@@ -39,7 +39,7 @@ class Renderer {
         if(next==presetSelection) return
         if(next.padPresetId!=presetSelection.padPresetId) pads=PadRenderer(next.pad?.style(theme.pad) ?: theme.pad)
         if(next.ballPresetId!=presetSelection.ballPresetId) sphere=BallRenderer(next.ball?.style(theme.ball) ?: theme.ball)
-        if(next.backgroundPresetId!=presetSelection.backgroundPresetId) catalogBackground=next.background?.let { CatalogBackground(it) }
+        if(next.backgroundPresetId!=presetSelection.backgroundPresetId || next.backgroundLook!=presetSelection.backgroundLook) catalogBackground=next.background?.let { CatalogBackground(it,next.backgroundLook) }
         presetSelection=next
     }
     private var pads = PadRenderer(theme.pad)
