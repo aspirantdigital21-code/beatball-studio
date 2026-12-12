@@ -190,7 +190,7 @@ class MainActivity : AppCompatActivity() {
                         sync()
                     } else {
                         val (pcm, a, musical) = withContext(Dispatchers.Default) {
-                            val decoded = AudioDecoder.decode(this@MainActivity, uri)
+                            val decoded = AudioDecoder.decode(this@MainActivity, uri,185)
                             val ctx=currentCoroutineContext()
                             Triple(decoded,BeatDetector.analyze(decoded.samples, decoded.sampleRate),
                                 MusicIntelligence.analyze(decoded.samples,decoded.sampleRate){ctx.ensureActive()})
@@ -593,6 +593,7 @@ class MainActivity : AppCompatActivity() {
         slider(syncPage, R.string.sensitivity,60,settings.sensitivity){settings.sensitivity=it; sensitivity=it*.05; repick()}
         val offsetLabel=TextView(this).apply {text="Sync offset: ${settings.syncOffsetMs} ms"}
         syncPage.addView(offsetLabel)
+        syncPage.addView(TextView(this).apply {text="Positive offset: action earlier • negative: action later";textSize=12f})
         val offsetBar=SeekBar(this).apply {max=200;progress=(settings.syncOffsetMs+500)/5}
         syncPage.addView(offsetBar)
         offsetBar.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
@@ -603,7 +604,7 @@ class MainActivity : AppCompatActivity() {
             override fun onStartTrackingTouch(bar:SeekBar?)=Unit
             override fun onStopTrackingTouch(bar:SeekBar?)=Unit
         })
-        syncPage.addView(Button(this).apply {text="Reset sync offset";setOnClickListener {
+        syncPage.addView(Button(this).apply {text="Reset sync offset (shared audio clock)";setOnClickListener {
             settings.syncOffsetMs=0;beatView.offset=0.0;offsetBar.progress=100
         }})
         val musicModes=MusicMode.entries
@@ -1151,7 +1152,7 @@ class MainActivity : AppCompatActivity() {
             savedRun = savedRun?.copy(path=path)
             player.reset()
             beatView.setTimeline(timeline)
-            ready = timeline.beats.size >= 2
+            ready = if(settings.studioOptions.physicsV2.enabled && settings.studioOptions.physicsV2.musicFirst) beatView.physicsV2Ready() else timeline.beats.size >= 2
             if (r != null) {
                 info.text = if (ready) getString(R.string.stats, r.beats.size, r.bpm) else getString(R.string.not_enough)
             }
@@ -1281,7 +1282,7 @@ class MainActivity : AppCompatActivity() {
         val beatDur = (currentTimeline.beats.lastOrNull() ?: 0.0) + 1.5
         val exact=settings.studioOptions.physicsV2.enabled && settings.studioOptions.physicsV2.musicFirst
         val dur = if(exact && currentAudioUri!=null && currentDurationSec>0.0) currentDurationSec
-            else maxOf(scoreDur, currentDurationSec, beatDur).coerceAtLeast(2.0)
+            else maxOf(scoreDur, if(score==null) currentDurationSec.coerceAtMost(BeatDetector.MAX_ANALYSIS_SECONDS.toDouble()) else currentDurationSec, beatDur).coerceAtLeast(2.0)
         val req = VideoExporter.Request(
             timeline = currentTimeline,
             theme = ThemeRegistry.find(settings.themeId),
