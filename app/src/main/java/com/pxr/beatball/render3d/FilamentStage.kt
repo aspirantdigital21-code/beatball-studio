@@ -1204,7 +1204,7 @@ class FilamentStage(
         if(lab!=null && studioOptions.physicsV2.manualZoom) {
             val pose=ManualPhysicsCamera.at(lab,t,zoom,StableWallCamera.TARGET_Z)
             physicsHardwareDistance=pose.distance
-            val p=StudioCamera.pose(studioOptions.camera.copy(autoFrame=false,zoom=100,distance=100),pose.x,pose.y,pose.z,pose.distance,viewportW.toDouble()/viewportH.coerceAtLeast(1),0.0,0.0,0.0,1.0)
+            val p=StudioCamera.pose(studioOptions.camera.copy(autoFrame=false,zoom=100,distance=100),pose.x,pose.y,pose.z,pose.distance,viewportW.toDouble()/viewportH.coerceAtLeast(1),0.0,0.0,0.0,1.0,1.5)
             camera.lookAt(p.eye.x,p.eye.y,p.eye.z,p.target.x,p.target.y,p.target.z,p.up.x,p.up.y,p.up.z)
             decorX=pose.x.toFloat();decorY=pose.y.toFloat()
         } else if(lab!=null && !studioOptions.camera.active) {
@@ -1594,11 +1594,11 @@ class FilamentStage(
             val age=t-p.time
             val flash=if(age in 0.0.. .22) exp(-age*12).toFloat() else 0f
             val col=palette[Math.floorMod(if(p.beat>=0) p.beat else i,palette.size)]
-            setTransform(slot.padEntity,x,y,Z_PAD_FRONT,0f,0f,angle,.60f,.82f,.92f)
+            setTransform(slot.padEntity,x,y,Z_PAD_FRONT,0f,0f,angle,.60f*p.sizeScale.toFloat(),.82f*p.sizeScale.toFloat(),.92f)
             // Single fixed pivot for hinged paddles; ordinary pads use two fixed rods.
             val rest=Math.toDegrees(p.angle).toFloat()
             val single=p.kind==ElementKind.HINGE_PAD || p.kind==ElementKind.SPRING || p.kind==ElementKind.FLIPPER || p.kind==ElementKind.SEESAW
-            placeMountingPair(slot,p.pivot.x.toFloat(),p.pivot.y.toFloat(),rest,if(single) 0f else .20f,Z_PAD_FRONT,!single)
+            placeMountingPair(slot,p.pivot.x.toFloat(),p.pivot.y.toFloat(),rest,if(single) 0f else .20f*p.sizeScale.toFloat(),Z_PAD_FRONT,!single)
             val preset=padPreset
             slot.padMat.setLit(col,preset?.colors?.getOrElse(1){col} ?: col,preset?.edgeColor ?: theme.pad.edge,
                 metallic=preset?.metallic ?: .38f,roughness=preset?.roughness ?: .20f,clearCoat=preset?.clearCoat ?: .72f,
