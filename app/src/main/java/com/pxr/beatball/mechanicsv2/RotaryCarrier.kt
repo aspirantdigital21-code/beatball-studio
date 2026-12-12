@@ -59,7 +59,7 @@ internal class RotaryCarrier private constructor(
         // Open rapidly when unlatched; contact is maintained throughout the carry.
         return OPEN_GAP*(age/.075).coerceIn(0.0,1.0)
     }
-    data class Bar(val a:V2,val b:V2,val z:Double,val radius:Double)
+    data class Bar(val a:V2,val b:V2,val z:Double,val radius:Double,val endZ:Double=z)
     fun geometry(t:Double):List<Bar> {
         val p=head(t)
         val jawZ=ballRadius+JAW_RADIUS+gap(t)
@@ -73,16 +73,22 @@ internal class RotaryCarrier private constructor(
             out.add(Bar(p+V2(-.19,-.14),p+V2(-.19,.14),z,.028))
             out.add(Bar(p+V2(.19,-.14),p+V2(.19,.14),z,.028))
         }
+        // Back plate and a pair of depth-spanning jaws form a visible connected gripper.
+        for(side in doubleArrayOf(-1.0,1.0)) {
+            val q=p+V2(side*(ballRadius+.075),0.0)
+            out.add(Bar(p+V2(0.0,-.03),q,-.42,.028,-jawZ))
+            out.add(Bar(q,q,-jawZ,.025,jawZ))
+        }
         return out
     }
     fun clearance(p:V2,t:Double):Double {
         var result=Double.POSITIVE_INFINITY
         for(b in geometry(t)) {
-            val d=b.b-b.a
-            val u=((p-b.a).dot(d)/d.dot(d).coerceAtLeast(1e-10)).coerceIn(0.0,1.0)
+            val d=b.b-b.a;val dz=b.endZ-b.z
+            val u=(((p-b.a).dot(d)-b.z*dz)/(d.dot(d)+dz*dz).coerceAtLeast(1e-10)).coerceIn(0.0,1.0)
             val xy=(p-(b.a+d*u)).length
-            result=min(result,hypot(xy,b.z)-ballRadius-b.radius)
+            result=min(result,hypot(xy,b.z+dz*u)-ballRadius-b.radius)
         }
-        return result
+        return min(result,hypot((p-pivot).length,.105)-ballRadius-.024)
     }
 }
