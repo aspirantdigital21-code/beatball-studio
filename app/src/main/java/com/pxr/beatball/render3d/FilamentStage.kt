@@ -1707,7 +1707,21 @@ class FilamentStage(
                 if(!planarCourse && wallPadsX.size==n) wallPadsX[i] else (p.x*WORLD_SCALE).toFloat(),
                 if(!planarCourse && wallPadsY.size==n) wallPadsY[i] else (-p.y*WORLD_SCALE).toFloat())
         }
-        decorProps=StudioDecorLayout.props(points,studioOptions.props,customPropChoices)
+        val samples=if(studioOptions.props.mode!=PropMode.AUTO && studioOptions.props.mode!=PropMode.OFF && n>=2) {
+            val out=ArrayList<StudioDecorLayout.Point>()
+            for(i in 0 until n-1) for(k in 0..5) {
+                val st=timeline.beats[i]+(timeline.beats[i+1]-timeline.beats[i])*k/5
+                if(!planarCourse && wallPadsX.size==n) {
+                    wallBallAt(st,studioCameraSample)
+                    out.add(StudioDecorLayout.Point(studioCameraSample[0],studioCameraSample[1]))
+                } else {
+                    PlanarContact.at(timeline,st,samplePos)
+                    out.add(StudioDecorLayout.Point((samplePos.x*WORLD_SCALE).toFloat(),(-samplePos.y*WORLD_SCALE).toFloat()))
+                }
+            }
+            out
+        } else points
+        decorProps=StudioDecorLayout.props(points,studioOptions.props,customPropChoices,samples)
         decorSigns=StudioDecorLayout.signs(points,studioOptions.wall)
     }
     private fun applyStudioCamera(x:Double,y:Double,d:Double,ex:Double,ey:Double,ez:Double) {
