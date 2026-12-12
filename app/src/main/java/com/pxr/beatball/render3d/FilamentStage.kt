@@ -484,6 +484,9 @@ class FilamentStage(
 
     private var studioOptions = StudioOptions()
     private var physicsCourse:PhysicsCourse?=null
+    private var persistentHardware:PersistentHardware?=null
+    private val worldHardware=LinkedHashMap<String,Int>()
+    private var physicsHardwareDistance=16.0
     private val physicsCamera=CinematicFraming.Planner()
     private val steadyPhysicsCamera=SteadyPhysicsCamera()
     private val physicsRequested get()=studioOptions.physicsV2.enabled && !planarCourse
@@ -531,13 +534,16 @@ class FilamentStage(
      */
     private fun buildWallLayout(tl: Timeline) {
         decorDirty=true
+        clearPersistentHardware()
         physicsCourse=null
+        persistentHardware=null
         if(physicsRequested) {
             // Independent branch: no original path coordinates, guides, or spline planner.
             wallPadsX=FloatArray(0);wallPadsY=FloatArray(0);wallTilts=FloatArray(0)
             wallContacts=emptyArray();wallFlights=emptyArray();wallGuides=emptyArray()
             realisticGuides=emptyArray();realisticSpins=emptyArray()
             physicsCourse=MechanicalCourseBuilder.build(tl.beats,stableGuideRadius().toDouble(),tl.seed,studioOptions.physicsV2,DoubleArray(tl.beats.size){tl.impactAt(it)},tl.music)
+            if(studioOptions.physicsV2.musicFirst) persistentHardware=physicsCourse?.let{PersistentHardware(it)}
             android.util.Log.i("BeatBallPhysicsV2",physicsV2Status())
             return
         }
@@ -1197,6 +1203,7 @@ class FilamentStage(
         var decorX=cx;var decorY=cy
         if(lab!=null && studioOptions.physicsV2.manualZoom) {
             val pose=ManualPhysicsCamera.at(lab,t,zoom,StableWallCamera.TARGET_Z)
+            physicsHardwareDistance=pose.distance
             val p=StudioCamera.pose(studioOptions.camera.copy(autoFrame=false,zoom=100,distance=100),pose.x,pose.y,pose.z,pose.distance,viewportW.toDouble()/viewportH.coerceAtLeast(1),0.0,0.0,0.0,1.0)
             camera.lookAt(p.eye.x,p.eye.y,p.eye.z,p.target.x,p.target.y,p.target.z,p.up.x,p.up.y,p.up.z)
             decorX=pose.x.toFloat();decorY=pose.y.toFloat()
@@ -1571,7 +1578,10 @@ class FilamentStage(
     }
 
     private fun renderPhysicsV2(course:PhysicsCourse,t:Double,cx:Float,cy:Float,accent:Int) {
-        val frame=MechanicalRendererBridge.frame(course,t,cx.toDouble(),cy.toDouble())
+        val stable=persistentHardware
+        val frame=if(stable!=null) MechanicalRendererBridge.Frame(course.pads.filter{abs(it.center.x-cx)<max(8.0,physicsHardwareDistance*.65+4) && abs(it.center.y-cy)<max(10.0,physicsHardwareDistance*.75+4)}
+            .sortedBy{hypot(it.center.x-cx,it.center.y-cy)}.take(PAD_POOL).sortedBy{it.time},emptyList(),emptyList())
+            else MechanicalRendererBridge.frame(course,t,cx.toDouble(),cy.toDouble())
         val lm=engine.lightManager
         val hitLight=lm.getInstance(hitLightEntity)
         if(hitLight!=0) lm.setIntensity(hitLight,0f)
@@ -1602,6 +1612,7 @@ class FilamentStage(
             setSlotInScene(slot,true)
         }
         for(i in frame.pads.size until PAD_POOL) setSlotInScene(padSlots[i],false)
+        if(stable!=null) renderPersistentHardware(stable,t,cx,cy)
         for((i,w) in frame.wires.withIndex()) placeTubeSegment(i,w.a.x.toFloat(),w.a.y.toFloat(),Z_PAD_FRONT+w.z,
             w.b.x.toFloat(),w.b.y.toFloat(),Z_PAD_FRONT+w.endZ,w.radius,false)
         for(i in frame.wires.size until RAIL_SEG_POOL) if(railSegInScene[i]) {scene.removeEntity(railSegEntities[i]);railSegInScene[i]=false}
@@ -1611,6 +1622,46 @@ class FilamentStage(
             if(!railPinInScene[i]) {scene.addEntity(railPinEntities[i]);railPinInScene[i]=true}
         }
         for(i in frame.pins.size until RAIL_PIN_POOL) if(railPinInScene[i]) {scene.removeEntity(railPinEntities[i]);railPinInScene[i]=false}
+    }
+
+    private fun clearPersistentHardware() {
+        for(e in worldHardware.values) {
+            scene.removeEntity(e);engine.destroyEntity(e);EntityManager.get().destroy(e);transformStamps.remove(e)
+        }
+        worldHardware.clear()
+    }
+
+    private fun renderPersistentHardware(world:PersistentHardware,t:Double,cx:Float,cy:Float) {
+        val pieces=world.visible(t,cx.toDouble(),cy.toDouble(),physicsHardwareDistance)
+        val keys=pieces.mapTo(HashSet<String>()){it.id}
+        val it=worldHardware.entries.iterator()
+        while(it.hasNext()) {
+            val entry=it.next()
+            if(entry.key !in keys) {
+                val e=entry.value;scene.removeEntity(e);engine.destroyEntity(e);EntityManager.get().destroy(e)
+                transformStamps.remove(e);it.remove()
+            }
+        }
+        for(p in pieces) {
+            val e=worldHardware.getOrPut(p.id) {
+                createRenderable(meshCyl,if(p.pin!=null) metalRodMat else chromeRailMat,true,true).also{scene.addEntity(it)}
+            }
+            val pin=p.pin
+            if(pin!=null) {
+                val len=Z_PAD_FRONT-.105f
+                setTransform(e,pin.x.toFloat(),pin.y.toFloat(),len*.5f,0f,0f,0f,.024f,.024f,len)
+            } else {
+                val w=p.wire ?: continue
+                val ax=w.a.x.toFloat();val ay=w.a.y.toFloat();val az=Z_PAD_FRONT+w.z
+                val bx=w.b.x.toFloat();val by=w.b.y.toFloat();val bz=Z_PAD_FRONT+w.endZ
+                val dx=bx-ax;val dy=by-ay;val dz=bz-az
+                val xy=hypot(dx,dy)
+                val len=sqrt(dx*dx+dy*dy+dz*dz).coerceAtLeast(.01f)
+                val pitch=if(xy>1e-4f) Math.toDegrees(atan2(xy.toDouble(),dz.toDouble())).toFloat() else 0f
+                val yaw=if(xy>1e-4f) Math.toDegrees(atan2(dy.toDouble(),dx.toDouble())).toFloat() else 0f
+                setTransform(e,(ax+bx)*.5f,(ay+by)*.5f,(az+bz)*.5f,0f,pitch,yaw,w.radius,w.radius,len*1.04f)
+            }
+        }
     }
 
     private fun ensurePadMesh(slot: PadSlot, shape: PadShape) {
@@ -2148,6 +2199,7 @@ class FilamentStage(
     }
 
     private fun hideAllPools() {
+        clearPersistentHardware()
         for (slot in padSlots) setSlotInScene(slot, false)
         for (slot in propSlots) setPropInScene(slot, false)
         hideStudioProps()
@@ -2213,6 +2265,7 @@ class FilamentStage(
     private fun srgb(v: Int): Float = linearColors[v.coerceIn(0,255)]
 
     fun destroy() {
+        clearPersistentHardware()
         detachSurface()
         val em = EntityManager.get()
         fun kill(e: Int) {
