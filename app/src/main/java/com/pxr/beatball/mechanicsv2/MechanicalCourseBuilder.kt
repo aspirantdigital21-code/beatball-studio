@@ -7,7 +7,7 @@ data class PhysicsOptions(val enabled:Boolean=false,val rails:Boolean=true,val h
 internal class PhysicsCourse(
     val travels:List<Travel>,val pads:List<ContactPad>,val rails:List<RollingGuide>,
     val radius:Double,val sourceBeats:Int,val scoredContacts:Int,val advanced:Boolean=false,
-    val carriers:List<RotaryCarrier> = emptyList(),val linear:List<LinearCarrier> = emptyList(),val musicCues:List<MusicContactClock.Cue> = emptyList()
+    val carriers:List<RotaryCarrier> = emptyList(),val linear:List<LinearCarrier> = emptyList(),val musicCues:List<MusicContactClock.Cue> = emptyList(),val compactCadence:Boolean=false
 ) {
     val first get()=travels.first().start
     val last get()=travels.last().end
@@ -47,7 +47,8 @@ internal class PhysicsCourse(
     fun status():String {
         val types=pads.groupingBy{it.kind}.eachCount().entries.joinToString { "${it.key.name}=${it.value}" }
         val guides=rails.groupingBy{it.label}.eachCount().entries.joinToString { "${it.key}=${it.value}" }
-        return "${if(advanced) "Advanced" else "V2"} • $types • $guides • ROTARY=${carriers.count{!it.fullTurn}} WHEEL=${carriers.count{it.fullTurn}} ${linear.groupingBy{it.kind}.eachCount()} • $scoredContacts/$sourceBeats music beats used"
+        val sync=if(musicCues.isNotEmpty()) " • Sync ${musicCues.count{it.scored}}/${musicCues.size} cues • ${if(compactCadence) "compact" else "standard"} cadence" else ""
+        return "${if(advanced) "Advanced" else "V2"} • $types • $guides • ROTARY=${carriers.count{!it.fullTurn}} WHEEL=${carriers.count{it.fullTurn}} ${linear.groupingBy{it.kind}.eachCount()} • $scoredContacts/$sourceBeats music beats used$sync"
     }
     fun lastCapture(t:Double):Travel?=listOfNotNull(carriers.lastOrNull { it.start<=t+1e-9 },linear.lastOrNull { it.start<=t+1e-9 }).maxByOrNull { it.start }
     fun lastContact(t:Double):ContactPad? {
@@ -105,6 +106,12 @@ internal object MechanicalCourseBuilder {
         return false
     }
     fun build(beats:DoubleArray,radius:Double,seed:Long,options:PhysicsOptions,weights:DoubleArray=DoubleArray(beats.size){1.0}):PhysicsCourse? {
+        val first=attempt(beats,radius,seed,options,weights)
+        if(first!=null || !options.musicSync || !options.compact) return first
+        // Keep music sync and release timing on; retry the proven physical contact cadence.
+        return attempt(beats,radius,seed,options.copy(compact=false),weights)
+    }
+    private fun attempt(beats:DoubleArray,radius:Double,seed:Long,options:PhysicsOptions,weights:DoubleArray):PhysicsCourse? {
         if(!options.enabled || beats.size<2 || radius<=0) return null
         val events=if(options.musicSync && options.compact) MusicContactClock.contacts(beats,weights,radius).map{Event(it.t,it.beat)} else events(beats)
         if(events.size<2) return null
@@ -131,7 +138,7 @@ internal object MechanicalCourseBuilder {
             val end=e.t+dt
             val nearby=pads.takeLast(10)
             // Machine mode plans a longer contact interval around a complete powered transfer.
-            if(options.advanced && options.machines && machineCycle%4!=3 && sinceCarrier>=4 && i+2<events.size) {
+            if((!options.musicSync || e.beat>=0) && options.advanced && options.machines && machineCycle%4!=3 && sinceCarrier>=4 && i+2<events.size) {
                 val desired=TransferKind.entries[machineCycle%4]
                 var admitted=false
                 for(j in listOf(i+2,i+3).filter{it<events.size}) {
@@ -166,7 +173,7 @@ internal object MechanicalCourseBuilder {
             }
             // Rotary transfer reserves a complete contact interval (or two for dense notes).
             // The same gripper geometry is driven by the constrained motion, not an airborne spline.
-            if(options.advanced && options.rotary && sinceCarrier>=4 && i<events.lastIndex) {
+            if((!options.musicSync || e.beat>=0) && options.advanced && options.rotary && sinceCarrier>=4 && i<events.lastIndex) {
                 var admitted=false
                 val wheelRequested=options.machines && machineCycle%4==3
                 val destinations=if(wheelRequested) listOf(i+3,i+2,i+1).filter{it<events.size}
@@ -205,9 +212,39 @@ internal object MechanicalCourseBuilder {
                 }
                 if(admitted) continue
             }
+            // Music mode may reserve an extra beat for a loop or rolling guide.
+            if(options.musicSync && options.rails && e.beat>=0 && i<events.lastIndex && sinceRail>=3 &&
+                (abs(incoming.p.x)<1.4 || incoming.p.x*incoming.v.x<0)) {
+                var admitted=false
+                val destinations=listOf(i+1,i+2).filter{it<events.size && events[it].beat>=0}
+                for(j in destinations) {
+                    val landingTime=events[j].t
+                    val nextDt=if(j+1<events.size) events[j+1].t-landingTime else .48
+                    val releases=MusicContactClock.releases(beats,e.t,landingTime,.25,.95,.14,e.t+(landingTime-e.t)*.58)
+                    for(release in releases) {
+                        val primary=GuideProfile.entries[nextGuide%GuideProfile.entries.size]
+                        val guides=if(options.advanced) listOfNotNull(
+                            if(nextGuide%3==2) LoopRail.create(e.t,release,incoming,radius) else null,
+                            ShapedRail.create(e.t,release,incoming,primary),
+                            CurvedRail.create(e.t,release,incoming))
+                        else listOfNotNull(CurvedRail.create(e.t,release,incoming))
+                        for(r in guides) {
+                            val next=GravityFlight(release,landingTime,r.at(release))
+                            val landing=next.at(landingTime)
+                            if(abs(landing.p.x)>4.6 || landing.p.y>incoming.p.y-.40 || landing.v.y>=-1.5 ||
+                                !clear(r,nearby) || !clear(next,nearby) || !canLand(landing,next,nextDt,nearby,radius)) continue
+                            travels.add(r);travels.add(next);rails.add(r);incoming=landing
+                            skipBefore=j;sinceRail=0;sinceCarrier++;nextGuide++;admitted=true;break
+                        }
+                        if(admitted) break
+                    }
+                    if(admitted) break
+                }
+                if(admitted) continue
+            }
             // A rail occupies only part of this impact interval; its exact exit velocity
             // drives the remaining free flight to the next scored contact.
-            if(options.rails && i<events.lastIndex && sinceRail>=3 &&
+            if(!options.musicSync && options.rails && i<events.lastIndex && sinceRail>=3 &&
                 (abs(incoming.p.x)<1.4 || incoming.p.x*incoming.v.x<0)) {
                 val preferred=e.t+(dt*.60).coerceIn(.25,.52)
                 val railEnd=if(options.musicSync) MusicContactClock.releases(beats,e.t,end,.25,.52,.10,preferred).firstOrNull() ?: preferred else preferred
@@ -277,6 +314,6 @@ internal object MechanicalCourseBuilder {
         if(pads.isEmpty()) return null
         val course=PhysicsCourse(travels,pads,rails,radius,beats.size,pads.count{it.beat>=0}+rails.count{r->events.any{it.beat>=0 && abs(it.t-r.start)<1e-7}}+carriers.count{r->events.any{it.beat>=0 && abs(it.t-r.start)<1e-7}}+linear.count{r->events.any{it.beat>=0 && abs(it.t-r.start)<1e-7}},options.advanced,carriers,linear)
         if(!options.musicSync) return course
-        return PhysicsCourse(travels,pads,rails,radius,beats.size,course.scoredContacts,options.advanced,carriers,linear,MusicContactClock.cues(course,beats,weights))
+        return PhysicsCourse(travels,pads,rails,radius,beats.size,course.scoredContacts,options.advanced,carriers,linear,MusicContactClock.cues(course,beats,weights),options.compact)
     }
 }
