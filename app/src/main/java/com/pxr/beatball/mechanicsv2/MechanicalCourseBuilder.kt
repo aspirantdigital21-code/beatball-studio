@@ -2,11 +2,12 @@ package com.pxr.beatball.mechanicsv2
 
 import kotlin.math.*
 
-data class PhysicsOptions(val enabled:Boolean=false,val rails:Boolean=true,val hinges:Boolean=true,val advanced:Boolean=false)
+data class PhysicsOptions(val enabled:Boolean=false,val rails:Boolean=true,val hinges:Boolean=true,val advanced:Boolean=false,val rotary:Boolean=false)
 
 internal class PhysicsCourse(
     val travels:List<Travel>,val pads:List<ContactPad>,val rails:List<RollingGuide>,
-    val radius:Double,val sourceBeats:Int,val scoredContacts:Int,val advanced:Boolean=false
+    val radius:Double,val sourceBeats:Int,val scoredContacts:Int,val advanced:Boolean=false,
+    val carriers:List<RotaryCarrier> = emptyList()
 ) {
     val first get()=travels.first().start
     val last get()=travels.last().end
@@ -19,6 +20,7 @@ internal class PhysicsCourse(
             var dist=0.0;var prev=a.p
             for(k in 1..32) {val p=s.at(s.start+(s.end-s.start)*k/32).p;dist+=(p-prev).length;prev=p}
             if(advanced && s is RollingGuide) dist=s.travelled(s.end)
+            if(s is RotaryCarrier) dist=0.0 // held in gripper, not rolling on a surface
             spins[i+1]=spins[i]+(if(b.p.x>=a.p.x) -1 else 1)*dist/radius*180/PI
         }
     }
@@ -40,7 +42,7 @@ internal class PhysicsCourse(
     fun status():String {
         val types=pads.groupingBy{it.kind}.eachCount().entries.joinToString { "${it.key.name}=${it.value}" }
         val guides=rails.groupingBy{it.label}.eachCount().entries.joinToString { "${it.key}=${it.value}" }
-        return "${if(advanced) "Advanced" else "V2"} • $types • $guides • $scoredContacts/$sourceBeats music beats used"
+        return "${if(advanced) "Advanced" else "V2"} • $types • $guides • ROTARY=${carriers.size} • $scoredContacts/$sourceBeats music beats used"
     }
     fun lastContact(t:Double):ContactPad? {
         var lo=0;var hi=pads.size
@@ -108,14 +110,52 @@ internal object MechanicalCourseBuilder {
         val introStart=PhysicsIntegrator.flight(initial,-introDt)
         travels.add(GravityFlight(first-introDt,first,introStart))
         var incoming=initial
+        val carriers=ArrayList<RotaryCarrier>()
+        var skipBefore=0
+        var sinceCarrier=0
         var sinceRail=0
         var nextGuide=0
         var poweredCount=0
         for(i in events.indices) {
+            if(i<skipBefore) continue
             val e=events[i]
             val dt=if(i<events.lastIndex) events[i+1].t-e.t else .48
             val end=e.t+dt
             val nearby=pads.takeLast(10)
+            // Rotary transfer reserves a complete contact interval (or two for dense notes).
+            // The same gripper geometry is driven by the constrained motion, not an airborne spline.
+            if(options.advanced && options.rotary && sinceCarrier>=4 && i<events.lastIndex) {
+                var admitted=false
+                val destinations=if(i+2<events.size && dt<.70) listOf(i+2,i+1) else listOf(i+1)
+                for(j in destinations) {
+                    val landingTime=events[j].t
+                    val span=landingTime-e.t
+                    for(fraction in doubleArrayOf(.58,.48,.68)) {
+                        val release=e.t+(span*fraction).coerceIn(.30,.72)
+                        if(release>landingTime-.12) continue
+                        val carrier=RotaryCarrier.create(e.t,release,incoming,radius) ?: continue
+                        val next=GravityFlight(release,landingTime,carrier.at(release))
+                        val landing=next.at(landingTime)
+                        val nextDt=if(j+1<events.size) events[j+1].t-landingTime else .48
+                        if(abs(landing.p.x)>5.0 || landing.p.y>incoming.p.y-.65 ||
+                            !clear(carrier,nearby) || !clear(next,nearby) ||
+                            !canLand(landing,next,nextDt,nearby,radius)) continue
+                        if(nearby.any { (it.center-carrier.pivot).length<.65 }) continue
+                        // Check the entire swept grip, including arrival and release.
+                        if(listOf(travels.last(),carrier,next).any { travel ->
+                            (0..96).any { k ->
+                                val time=travel.start+(travel.end-travel.start)*k/96
+                                carrier.clearance(travel.at(time).p,time)<-.0015
+                            }
+                        }) continue
+                        travels.add(carrier);travels.add(next);carriers.add(carrier)
+                        incoming=landing;skipBefore=j;sinceCarrier=0;sinceRail=0
+                        admitted=true;break
+                    }
+                    if(admitted) break
+                }
+                if(admitted) continue
+            }
             // A rail occupies only part of this impact interval; its exact exit velocity
             // drives the remaining free flight to the next scored contact.
             if(options.rails && i<events.lastIndex && sinceRail>=3 &&
@@ -135,7 +175,7 @@ internal object MechanicalCourseBuilder {
                     if(clear(next,nearby) && abs(landing.p.x)<5.2 && landing.v.y< -1.5 &&
                         (!options.advanced || canLand(landing,next,nextDt,nearby,radius))) {
                         travels.add(r);travels.add(next);rails.add(r);incoming=next.at(end);sinceRail=0
-                        nextGuide++;added=true;break
+                        nextGuide++;sinceCarrier++;added=true;break
                     }
                 }
                 if(added) continue
@@ -180,10 +220,10 @@ internal object MechanicalCourseBuilder {
             }
             // Never silently replace an impossible physical course with an authored spline.
             val (pad,f)=best ?: return null
-            pads.add(pad);travels.add(f);incoming=f.at(end);sinceRail++
+            pads.add(pad);travels.add(f);incoming=f.at(end);sinceRail++;sinceCarrier++
             if(pad.kind==ElementKind.SPRING || pad.kind==ElementKind.FLIPPER) poweredCount++
         }
         if(pads.isEmpty()) return null
-        return PhysicsCourse(travels,pads,rails,radius,beats.size,pads.count{it.beat>=0}+rails.count{r->events.any{it.beat>=0 && abs(it.t-r.start)<1e-7}},options.advanced)
+        return PhysicsCourse(travels,pads,rails,radius,beats.size,pads.count{it.beat>=0}+rails.count{r->events.any{it.beat>=0 && abs(it.t-r.start)<1e-7}}+carriers.count{r->events.any{it.beat>=0 && abs(it.t-r.start)<1e-7}},options.advanced,carriers)
     }
 }
