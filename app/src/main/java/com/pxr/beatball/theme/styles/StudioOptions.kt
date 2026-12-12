@@ -13,7 +13,7 @@ data class CameraOptions(val angle: CameraAngle=CameraAngle.AUTO,val yaw:Int=0,v
     val roll:Int=0,val autoFrame:Boolean=true,val zoom:Int=100,val distance:Int=100,
     val fov:Int=38,val follow:Int=65,val lookAhead:Int=50) {
     val customLens get()=zoom!=100 || distance!=100 || fov!=38 || follow!=65 || lookAhead!=50
-    val active get()=angle!=CameraAngle.AUTO || customLens
+    val active get()=angle!=CameraAngle.AUTO || customLens || !autoFrame
     val lensFov get()=fov.coerceIn(24,65).toDouble()
     val effectiveYaw get()=if(angle==CameraAngle.CUSTOM) yaw.coerceIn(-60,60) else angle.yaw
     val effectivePitch get()=if(angle==CameraAngle.CUSTOM) pitch.coerceIn(-45,65) else angle.pitch
