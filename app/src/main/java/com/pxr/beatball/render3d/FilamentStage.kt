@@ -7,6 +7,7 @@ import android.opengl.Matrix
 import android.view.Surface
 import com.google.android.filament.*
 import com.pxr.beatball.engine.*
+import com.pxr.beatball.mechanicsv2.*
 import com.pxr.beatball.audio.MechanicalAudio
 import com.pxr.beatball.render.PlannedLook
 import com.pxr.beatball.render.SceneFilter
@@ -452,9 +453,11 @@ class FilamentStage(
     }
 
     fun setPlanarCourse(enabled: Boolean) {
-        if(planarCourse!=enabled) decorDirty=true
+        val changed=planarCourse!=enabled
+        if(changed) decorDirty=true
         planarCourse = enabled
         if (enabled && realisticMode) setRealisticMode(false)
+        else if(changed && studioOptions.physicsV2.enabled) buildWallLayout(timeline)
     }
 
     fun setRealisticMode(enabled: Boolean) {
@@ -480,11 +483,24 @@ class FilamentStage(
     }
 
     private var studioOptions = StudioOptions()
+    private var physicsCourse:PhysicsCourse?=null
+    private val physicsCamera=CinematicFraming.Planner()
+    private val physicsRequested get()=studioOptions.physicsV2.enabled && !planarCourse
+    fun physicsV2Ready()=!studioOptions.physicsV2.enabled || (!planarCourse && physicsCourse!=null)
+    fun physicsV2Status():String=when {
+        !studioOptions.physicsV2.enabled -> "Original engine"
+        planarCourse -> "Physics V2 requires Wall course geometry"
+        timeline.beats.size<2 -> "Physics V2 enabled • load a song"
+        physicsCourse==null -> "Physics V2 could not fit a safe course; choose Original or change beat detection"
+        else -> physicsCourse!!.status()
+    }
     private var customPropChoices = emptyList<com.pxr.beatball.theme.styles.PropPreset>()
     fun setStudioOptions(value:StudioOptions) {
         if(value==studioOptions) return
+        val rebuildPhysics=studioOptions.physicsV2!=value.physicsV2
         studioOptions=value
         decorDirty=true
+        if(rebuildPhysics) buildWallLayout(timeline)
         customPropChoices=when(value.props.mode) {
             PropMode.RANDOM -> PropCatalog.all
             PropMode.MANUAL -> PropCatalog.all.filter { it.id in value.props.ids }
@@ -514,6 +530,16 @@ class FilamentStage(
      */
     private fun buildWallLayout(tl: Timeline) {
         decorDirty=true
+        physicsCourse=null
+        if(physicsRequested) {
+            // Independent branch: no original path coordinates, guides, or spline planner.
+            wallPadsX=FloatArray(0);wallPadsY=FloatArray(0);wallTilts=FloatArray(0)
+            wallContacts=emptyArray();wallFlights=emptyArray();wallGuides=emptyArray()
+            realisticGuides=emptyArray();realisticSpins=emptyArray()
+            physicsCourse=MechanicalCourseBuilder.build(tl.beats,stableGuideRadius().toDouble(),tl.seed,studioOptions.physicsV2)
+            android.util.Log.i("BeatBallPhysicsV2",physicsV2Status())
+            return
+        }
         val startedNs=System.nanoTime()
         val n=tl.beats.size
         geometricWall=DirectionalPaths.supports(tl.pathStyle)
@@ -720,6 +746,7 @@ class FilamentStage(
 
     /** Evaluates raw piecewise-linear wall path position at any time st (used by smooth camera filter). */
     private fun evalWallPathAt(st: Double, out: FloatArray) {
+        physicsCourse?.let { c-> val p=c.at(st).p;out[0]=p.x.toFloat();out[1]=p.y.toFloat();return }
         val n = wallPadsX.size
         if (n == 0) { out[0] = 0f; out[1] = 0f; return }
         if (st <= timeline.beats[0]) { out[0] = wallPadsX[0]; out[1] = wallPadsY[0]; return }
@@ -882,6 +909,7 @@ class FilamentStage(
 
     /** Foley events from the retained wall guides, not the requested guides that may have been rejected. */
     internal fun mechanicalEvents(offset: Double): List<MechanicalAudio.Event> {
+        if (physicsRequested) return physicsCourse?.pads?.map { MechanicalAudio.Event(it.time-offset,MechanicalAudio.Kind.METAL,.65f) }.orEmpty()
         if (!realisticMode || planarCourse || timeline.beats.size<2) return emptyList()
         val events=ArrayList<MechanicalAudio.Event>()
         fun emit(t: Double,kind: MechanicalAudio.Kind,strength: Float) {
@@ -926,6 +954,7 @@ class FilamentStage(
     }
 
     private fun wallBallAt(t: Double, out: FloatArray) {
+        physicsCourse?.let { c-> val p=c.at(t).p;out[0]=p.x.toFloat();out[1]=p.y.toFloat();out[2]=Z_PAD_FRONT;return }
         val i = timeline.beatIndex(t)
         out[2] = Z_PAD_FRONT
         if (wallPadsX.isEmpty()) { out[0] = 0f; out[1] = 0f; return }
@@ -1035,7 +1064,8 @@ class FilamentStage(
             camera.setProjection(lens,viewportW.toDouble()/viewportH.coerceAtLeast(1),.2,80.0,Camera.Fov.VERTICAL)
         }
         val score = timeline.score
-        val hasBeats = timeline.beats.size >= 2
+        val lab=if(physicsRequested) physicsCourse else null
+        val hasBeats = timeline.beats.size >= 2 && (!physicsRequested || lab!=null)
         val bi = if (hasBeats) timeline.beatIndex(t) else -1
         val section = if (score != null && hasBeats) score.hits[max(0, bi)].section else BackgroundSequence.section(bi)
         val plannedScene = score?.plan?.scenes?.getOrNull(section)
@@ -1100,7 +1130,7 @@ class FilamentStage(
         val bx: Float
         val by: Float
         val bz: Float
-        if (wallBounce && wallPadsX.size == timeline.beats.size) {
+        if (wallBounce && (lab!=null || wallPadsX.size == timeline.beats.size)) {
             wallBallAt(t, wallBall)
             bx = wallBall[0]; by = wallBall[1]; bz = wallBall[2]
         } else {
@@ -1112,7 +1142,10 @@ class FilamentStage(
         // Buttery-smooth C2 Hann-filtered dolly camera: zero horizontal zigzag jerk, zero vertical stop-start lurch!
         val cx: Float
         val cy: Float
-        if (wallBounce && wallPadsX.size == timeline.beats.size) {
+        if(lab!=null) {
+            val pose=physicsCamera.at(t,1f,1f,viewportW.toDouble()/viewportH.coerceAtLeast(1),stableGuideRadius(),::wallBallAt)
+            cx=pose.x.toFloat();cy=pose.y.toFloat()
+        } else if (wallBounce && wallPadsX.size == timeline.beats.size) {
             cx = if(geometricWall) stableCamera.targetX(t,::evalWallPathAt).toFloat() else 0f
             cy = stableCamera.targetY(t,::evalWallPathAt).toFloat()
         } else {
@@ -1141,7 +1174,11 @@ class FilamentStage(
         val eyeY = cy + if (isCeramicFloor) -4.4f else 3.35f
         val eyeZ = dist * if (isCeramicFloor) 1.0f else 0.96f
         var decorX=cx;var decorY=cy
-        if (studioOptions.camera.active) {
+        if(lab!=null && !studioOptions.camera.active) {
+            val pose=physicsCamera.at(t,zoom,framing,viewportW.toDouble()/viewportH.coerceAtLeast(1),stableGuideRadius(),::wallBallAt)
+            camera.lookAt(pose.eyeX,pose.eyeY,pose.eyeZ,pose.x,pose.y,pose.z,0.0,1.0,0.0)
+            decorX=pose.x.toFloat();decorY=pose.y.toFloat()
+        } else if (studioOptions.camera.active) {
             val o=studioOptions.camera
             // Deterministic local Hann track; no frame-history or global worst-case zoom-out.
             val span=1.7-.011*o.follow.coerceIn(0,100)
@@ -1216,7 +1253,7 @@ class FilamentStage(
         val squash = 1f
         val stretch = 1f
         // Gentle, natural physical rolling spin proportional to horizontal motion (no frantic 3-axis tumbling!)
-        val rollDeg = if (wallBounce && realisticMode) {
+        val rollDeg = if(lab!=null) lab.spin(t) else if (wallBounce && realisticMode) {
             when {
                 bi < 0 -> 0f
                 bi >= timeline.beats.lastIndex -> realisticSpins.lastOrNull()?.at(1f) ?: 0f
@@ -1305,6 +1342,14 @@ class FilamentStage(
                 reflectance = if (wallBounce && realisticMode) 0.52f else 0.7f,
                 patternMode = bMode, pulse = pulse.toFloat()
             )
+        }
+
+        if(lab!=null) {
+            renderPhysicsV2(lab,t,decorX,decorY,accent)
+            for(slot in propSlots) setPropInScene(slot,false)
+            if(studioOptions.props.mode!=PropMode.AUTO) updateStudioProps(decorX,decorY,pulse) else hideStudioProps()
+            updateTrailAndParticles3D(t,-1,started,accent,true,scaleX,scaleY,ySign)
+            return
         }
 
         // Update Visible 3D Pads + Wall-Mounted Rear Rods + Flush Wall Sockets
@@ -1495,6 +1540,47 @@ class FilamentStage(
 
         // Update 3D Glowing Trail & 3D Impact Particles
         updateTrailAndParticles3D(t, bi, started, accent, wallBounce, scaleX, scaleY, ySign)
+    }
+
+    private fun renderPhysicsV2(course:PhysicsCourse,t:Double,cx:Float,cy:Float,accent:Int) {
+        val frame=MechanicalRendererBridge.frame(course,t,cx.toDouble(),cy.toDouble())
+        val lm=engine.lightManager
+        val hitLight=lm.getInstance(hitLightEntity)
+        if(hitLight!=0) lm.setIntensity(hitLight,0f)
+        val palette=padPreset?.colors ?: theme.pad.colors
+        for((i,p) in frame.pads.withIndex()) {
+            val slot=padSlots[i];ensurePadMesh(slot,PadShape.PIANO_BAR)
+            val x=p.center.x.toFloat();val y=p.center.y.toFloat()
+            val angle=Math.toDegrees(p.angleAt(t)).toFloat()
+            val age=t-p.time
+            val flash=if(age in 0.0.. .22) exp(-age*12).toFloat() else 0f
+            val col=palette[Math.floorMod(if(p.beat>=0) p.beat else i,palette.size)]
+            setTransform(slot.padEntity,x,y,Z_PAD_FRONT,0f,0f,angle,.60f,.82f,.92f)
+            // Single fixed pivot for hinged paddles; ordinary pads use two fixed rods.
+            val rest=Math.toDegrees(p.angle).toFloat()
+            placeMountingPair(slot,x,y,rest,if(p.kind==ElementKind.HINGE_PAD) 0f else .20f,Z_PAD_FRONT,p.kind!=ElementKind.HINGE_PAD)
+            val preset=padPreset
+            slot.padMat.setLit(col,preset?.colors?.getOrElse(1){col} ?: col,preset?.edgeColor ?: theme.pad.edge,
+                metallic=preset?.metallic ?: .38f,roughness=preset?.roughness ?: .20f,clearCoat=preset?.clearCoat ?: .72f,
+                emissiveColor=col,emissiveStrength=flash*.65f,patternMode=preset?.patternMode ?: 0f,
+                patternScale=preset?.patternScale ?: 1f,flash=flash*.20f)
+            if(flash>.5f && hitLight!=0) {
+                setTransform(hitLightEntity,x,y+.1f,Z_PAD_FRONT+.42f,0f,0f,0f,1f,1f,1f)
+                lm.setColor(hitLight,srgb(Color.red(col)),srgb(Color.green(col)),srgb(Color.blue(col)))
+                lm.setIntensity(hitLight,12000f*flash)
+            }
+            setSlotInScene(slot,true)
+        }
+        for(i in frame.pads.size until PAD_POOL) setSlotInScene(padSlots[i],false)
+        for((i,w) in frame.wires.withIndex()) placeTubeSegment(i,w.a.x.toFloat(),w.a.y.toFloat(),Z_PAD_FRONT+w.z,
+            w.b.x.toFloat(),w.b.y.toFloat(),Z_PAD_FRONT+w.z,.020f,false)
+        for(i in frame.wires.size until RAIL_SEG_POOL) if(railSegInScene[i]) {scene.removeEntity(railSegEntities[i]);railSegInScene[i]=false}
+        for((i,p) in frame.pins.withIndex()) {
+            val len=Z_PAD_FRONT-.105f
+            setTransform(railPinEntities[i],p.x.toFloat(),p.y.toFloat(),len*.5f,0f,0f,0f,.024f,.024f,len)
+            if(!railPinInScene[i]) {scene.addEntity(railPinEntities[i]);railPinInScene[i]=true}
+        }
+        for(i in frame.pins.size until RAIL_PIN_POOL) if(railPinInScene[i]) {scene.removeEntity(railPinEntities[i]);railPinInScene[i]=false}
     }
 
     private fun ensurePadMesh(slot: PadSlot, shape: PadShape) {
@@ -1713,7 +1799,7 @@ class FilamentStage(
         if(!decorDirty) return
         decorDirty=false
         val n=timeline.pads.size
-        val points=List(n) { i ->
+        val points=physicsCourse?.pads?.map { StudioDecorLayout.Point(it.anchor.x.toFloat(),it.anchor.y.toFloat()) } ?: List(n) { i ->
             val p=timeline.pads[i]
             StudioDecorLayout.Point(
                 if(!planarCourse && wallPadsX.size==n) wallPadsX[i] else (p.x*WORLD_SCALE).toFloat(),
@@ -1723,7 +1809,7 @@ class FilamentStage(
             val out=ArrayList<StudioDecorLayout.Point>()
             for(i in 0 until n-1) for(k in 0..5) {
                 val st=timeline.beats[i]+(timeline.beats[i+1]-timeline.beats[i])*k/5
-                if(!planarCourse && wallPadsX.size==n) {
+                if(!planarCourse && (physicsCourse!=null || wallPadsX.size==n)) {
                     wallBallAt(st,studioCameraSample)
                     out.add(StudioDecorLayout.Point(studioCameraSample[0],studioCameraSample[1]))
                 } else {
