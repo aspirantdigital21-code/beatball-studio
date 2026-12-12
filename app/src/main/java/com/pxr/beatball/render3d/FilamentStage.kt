@@ -485,6 +485,7 @@ class FilamentStage(
     private var studioOptions = StudioOptions()
     private var physicsCourse:PhysicsCourse?=null
     private val physicsCamera=CinematicFraming.Planner()
+    private val steadyPhysicsCamera=SteadyPhysicsCamera()
     private val physicsRequested get()=studioOptions.physicsV2.enabled && !planarCourse
     fun physicsV2Ready()=!studioOptions.physicsV2.enabled || (!planarCourse && physicsCourse!=null)
     fun physicsV2Status():String=when {
@@ -911,7 +912,8 @@ class FilamentStage(
     internal fun mechanicalEvents(offset: Double): List<MechanicalAudio.Event> {
         if (physicsRequested) return physicsCourse?.let { course ->
             (course.pads.map { MechanicalAudio.Event(it.time-offset,MechanicalAudio.Kind.METAL,.65f) } +
-                course.carriers.map { MechanicalAudio.Event(it.start-offset,MechanicalAudio.Kind.METAL,.58f) }).sortedBy { it.time }
+                course.carriers.map { MechanicalAudio.Event(it.start-offset,MechanicalAudio.Kind.METAL,.58f) } +
+                course.linear.map { MechanicalAudio.Event(it.start-offset,MechanicalAudio.Kind.METAL,.58f) }).sortedBy { it.time }
         }.orEmpty()
         if (!realisticMode || planarCourse || timeline.beats.size<2) return emptyList()
         val events=ArrayList<MechanicalAudio.Event>()
@@ -1070,7 +1072,8 @@ class FilamentStage(
         val lab=if(physicsRequested) physicsCourse else null
         val hasBeats = timeline.beats.size >= 2 && (!physicsRequested || lab!=null)
         val bi = if (hasBeats) timeline.beatIndex(t) else -1
-        val section = if (score != null && hasBeats) score.hits[max(0, bi)].section else BackgroundSequence.section(bi)
+        val section = if(lab!=null && studioOptions.physicsV2.steady) score?.hits?.firstOrNull()?.section ?: 0
+            else if (score != null && hasBeats) score.hits[max(0, bi)].section else BackgroundSequence.section(bi)
         val plannedScene = score?.plan?.scenes?.getOrNull(section)
 
         val activeBg=BackgroundAppearance.resolve(backgroundOverride,
@@ -1182,7 +1185,9 @@ class FilamentStage(
         val eyeZ = dist * if (isCeramicFloor) 1.0f else 0.96f
         var decorX=cx;var decorY=cy
         if(lab!=null && !studioOptions.camera.active) {
-            val pose=physicsCamera.at(t,zoom,framing,viewportW.toDouble()/viewportH.coerceAtLeast(1),stableGuideRadius(),::wallBallAt)
+            val aspect=viewportW.toDouble()/viewportH.coerceAtLeast(1)
+            val pose=if(studioOptions.physicsV2.steady) steadyPhysicsCamera.at(lab,t,zoom,framing,aspect,stableGuideRadius(),::wallBallAt)
+                else physicsCamera.at(t,zoom,framing,aspect,stableGuideRadius(),::wallBallAt)
             camera.lookAt(pose.eyeX,pose.eyeY,pose.eyeZ,pose.x,pose.y,pose.z,0.0,1.0,0.0)
             decorX=pose.x.toFloat();decorY=pose.y.toFloat()
         } else if (studioOptions.camera.active) {
@@ -2014,7 +2019,9 @@ class FilamentStage(
     private fun updateTrailAndParticles3D(t: Double, bi: Int, started: Boolean, accent: Int, wallBounce: Boolean, scaleX: Float, scaleY: Float, ySign: Float) {
         val showTrail = started && trailLength > 4 && theme.trail.additive &&
             theme.ball.material in listOf(BallMaterial.FLAME, BallMaterial.LAVA, BallMaterial.MOLTEN, BallMaterial.NEON)
-        val count = if (showTrail) min(TRAIL_POOL, trailLength / 2) else 0
+        val clean=physicsRequested && studioOptions.physicsV2.steady
+        val held=clean && physicsCourse?.let { c->c.carriers.any {t in it.start..it.end} || c.linear.any {t in it.start..it.end} }==true
+        val count = if (showTrail && !held) min(if(clean) 4 else TRAIL_POOL, trailLength / 2) else 0
         for (k in 0 until TRAIL_POOL) {
             if (k < count) {
                 val st = (t - (k + 2) * 0.016).coerceAtLeast(0.0)
@@ -2029,7 +2036,7 @@ class FilamentStage(
                     sy = (samplePos.y * scaleY * ySign).toFloat()
                     sz = Z_PAD_FRONT + samplePos.z.toFloat() + stableGuideRadius()
                 }
-                val r = (0.13f * f * f).coerceAtLeast(0.015f)
+                val r = ((if(clean) .055f else .13f) * f * f).coerceAtLeast(0.008f)
                 val col = theme.trail.colors.getOrElse((k * theme.trail.colors.size) / count) { accent }
                 setTransform(trailEntities[k], sx, sy, sz, 0f, 0f, 0f, r, r, r)
                 trailMats[k]?.setParameter(
@@ -2037,7 +2044,7 @@ class FilamentStage(
                     srgb(Color.red(col)) * f * 0.72f,
                     srgb(Color.green(col)) * f * 0.72f,
                     srgb(Color.blue(col)) * f * 0.72f,
-                    f * 0.50f
+                    f * (if(clean) .22f else .50f)
                 )
                 if (!trailInScene[k]) { scene.addEntity(trailEntities[k]); trailInScene[k] = true }
             } else if (trailInScene[k]) {
