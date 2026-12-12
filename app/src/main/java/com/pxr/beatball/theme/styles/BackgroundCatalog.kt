@@ -57,7 +57,7 @@ object BackgroundCatalog {
         BackgroundPreset("MEMPHIS_GEOMETRY", "Memphis Geometry", "Festive and graphic", 0xfff2d8b5.toInt(), 0xff5379c2.toInt(), 0xffdf5a8d.toInt(), 77f, 19f, 0.76f, 0.0f, 0.1f, 0.16f),
         BackgroundPreset("ART_NOUVEAU_VINES", "Art Nouveau Vines", "Festive and graphic", 0xff234b47.toInt(), 0xff8da168.toInt(), 0xffddc994.toInt(), 78f, 17f, 0.72f, 0.05f, 0.2f, 0.20f),
         BackgroundPreset("KALEIDOSCOPE", "Kaleidoscope", "Festive and graphic", 0xff35255a.toInt(), 0xff9e4b91.toInt(), 0xfff7d58a.toInt(), 79f, 12f, 0.45f, 0.15f, 0.5f, 0.24f)
-    )
+    ) + IndianBackgroundPack.all
     private val byId = all.associateBy { it.id }
     fun find(id: String): BackgroundPreset? = byId[id]
     fun normalize(id: String): String = if (id in byId) id else AUTO
