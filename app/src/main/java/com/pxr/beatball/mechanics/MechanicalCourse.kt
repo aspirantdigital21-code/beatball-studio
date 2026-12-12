@@ -48,6 +48,7 @@ internal class MechanicalCourse private constructor(
         fun pose(t:Double):Pose {
             val age=t-time
             val span=if(age<0) before else after
+            if(span<=0.0) return Pose(base.centerX,base.centerY,tilt)
             val u=(abs(age)/span).coerceIn(0.0,1.0).toFloat()
             // C1 pulse: exactly stationary in contact pose at the beat and at the window edge.
             val e=sin(PI*u).toFloat().pow(2)
@@ -129,10 +130,14 @@ internal class MechanicalCourse private constructor(
                     last=p
                     for(j in near) {
                         val pad=basePads[j]
-                        if(pad!=null && pad.clearance(p)<-.002f) return false
+                        if(pad!=null && pad.clearance(p)<(if(seg.guide && j!=i && j!=i+1) .12f else -.002f)) return false
                         if(j!=i && j!=i+1 && hardware[j].any{it.clearance(p,radius)<-.003f}) return false
                         val guide=guides.getOrNull(j)
                         if(guide!=null && guide.clearance(WallMechanics.Point(p.x,p.y),p.z)<0f) return false
+                        if(seg.guide && j<i && segments.getOrNull(j)?.guide==true) {
+                            val other=segments[j] ?: continue
+                            for(q in 0..16) if(dist(p,other.at(q/16f))<.60f) return false
+                        }
                     }
                 }
                 return pathLength>=dist(a,b)*.995f
@@ -207,18 +212,19 @@ internal class MechanicalCourse private constructor(
             }
             fun sample(i:Int,u:Float)=segments.getOrNull(i)?.at(u) ?: legacy(i,u)
             // Moving pads must clear both actual neighboring trajectories, including the new ones.
-            for(i in 1 until n-1) {
+            for(i in 0 until n-1) {
                 val seg=segments[i] ?: continue
-                if(seg.guide || segments.getOrNull(i-1)?.guide==true || moving[i-1]!=null) continue
+                if(seg.guide) continue
+                if(segments.getOrNull(i-1)?.guide==true || moving.getOrNull(i-1)!=null) {segments[i]=null;continue}
                 val base=basePads[i] ?: continue
-                val before=(beats[i]-beats[i-1]).coerceAtMost(.65)
+                val before=if(i>0) (beats[i]-beats[i-1]).coerceAtMost(.65) else 0.0
                 val after=(beats[i+1]-beats[i]).coerceAtMost(.65)
-                if(before<.16||after<.16) continue
+                if((i>0 && before<.16)||after<.16) {segments[i]=null;continue}
                 val direction=if(anchors[i+1].x>=anchors[i].x) 1f else -1f
                 for(factor in floatArrayOf(1f,.65f,.35f)) {
                     val pad=MovingPad(seg.kind,base,tilts[i],beats[i],before,after,intensity*factor,direction)
                     var safe=true
-                    for(j in i-1..i) {
+                    for(j in max(0,i-1)..i) {
                         val dt=beats[j+1]-beats[j]
                         for(k in 0..96) {
                             val u=k/96f;val time=beats[j]+dt*u
@@ -228,6 +234,7 @@ internal class MechanicalCourse private constructor(
                     }
                     if(safe) {moving[i]=pad;break}
                 }
+                if(moving[i]==null) segments[i]=null
             }
             val starts=FloatArray(n);val deltas=FloatArray(n-1)
             for(i in deltas.indices) {
@@ -237,7 +244,7 @@ internal class MechanicalCourse private constructor(
                 deltas[i]=sign*length/radius.coerceAtLeast(.1f)*180f/PI.toFloat()
                 starts[i+1]=starts[i]+deltas[i]
             }
-            return MechanicalCourse(beats.copyOf(),segments,moving,starts,deltas,accepted,attempted)
+            return MechanicalCourse(beats.copyOf(),segments,moving,starts,deltas,segments.count{it!=null},attempted)
         }
     }
 }
