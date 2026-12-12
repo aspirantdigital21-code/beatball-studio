@@ -215,6 +215,7 @@ class MainActivity : AppCompatActivity() {
         beatView.overlayConfig = OverlayConfig(title = settings.overlayTitle, showCounter = settings.overlayTitle.isNotBlank())
         beatView.setTheme(ThemeRegistry.find(settings.themeId))
         beatView.setPresetSelection(settings.presetSelection())
+        beatView.setStudioOptions(settings.studioOptions)
         val controls=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(16),dp(12),dp(16),dp(14)); background=GradientDrawable().apply { setColor(0xf7191b25.toInt()); cornerRadius=dp(28).toFloat(); setStroke(dp(1),0xff383b4d.toInt()) } }
         val params=FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM).apply { setMargins(dp(8),0,dp(8),dp(20)) }
         val scroll = ScrollView(this).apply {
@@ -434,6 +435,7 @@ class MainActivity : AppCompatActivity() {
                 if(id!="AUTO") beatView.applyAiBackground(null)
                 settings.backgroundPresetId=id
             }
+        if(beatView.supportsRealisticMode) com.pxr.beatball.ui.StudioPanel.attach(this,lookPage,settings) { beatView.setStudioOptions(it) }
         val backgroundIds=BackgroundId.values()
         val backgroundNames=intArrayOf(R.string.bg_auto,R.string.bg_tiles,R.string.bg_marble,R.string.bg_grid,R.string.bg_stars,R.string.bg_waves,R.string.bg_rangoli,R.string.bg_bubbles,R.string.bg_studio_wall,R.string.bg_purple_tiles,R.string.bg_speaker_wall,R.string.bg_concrete_grid,R.string.bg_toy_wall,R.string.bg_wood_slats,R.string.bg_hex_honeycomb,R.string.bg_terrazzo,R.string.bg_cyber_chevron)
         val backgroundRow=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
@@ -1122,7 +1124,8 @@ class MainActivity : AppCompatActivity() {
             planarCourse = beatView.planarCourse,
             aiBackgroundPath = beatView.aiBackgroundPath,
             propDirection = beatView.propDirection,
-            presetSelection = settings.presetSelection()
+            presetSelection = settings.presetSelection(),
+            studioOptions = settings.studioOptions
         )
         val label = beatView.overlayConfig.title.ifBlank { score?.plan?.title.orEmpty() }
         ExportController.startMp4Export(this, req, targetUri, label)
