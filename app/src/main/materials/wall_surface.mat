@@ -26,12 +26,18 @@ vertex {
 }
 fragment {
     highp float crispStep(highp float threshold, highp float v) {
-        highp float aa = max(fwidth(v) * (0.55 / max(materialParams.wallDetail.x, 0.5)), 0.0001);
+        highp float aa = max(fwidth(v-threshold) * (0.55 / max(materialParams.wallDetail.x, 0.5)), 0.0001);
         return smoothstep(threshold-aa, threshold+aa, v);
     }
     highp float lineMask(highp float d, highp float halfWidth, highp float edge) {
         highp float aa = max(edge / max(materialParams.wallDetail.x, 0.5), fwidth(d)*0.55);
         return 1.0-smoothstep(halfWidth-aa,halfWidth+aa,d);
+    }
+    highp float aaSmooth(highp float lo, highp float hi, highp float v) {
+        highp float mid=(lo+hi)*.5;
+        highp float natural=max((hi-lo)*.5,.0001);
+        highp float width=max(natural,fwidth(v-mid)*.55);
+        return smoothstep(mid-width,mid+width,v);
     }
     void material(inout MaterialInputs material) {
         prepareMaterial(material);
@@ -39,16 +45,16 @@ fragment {
         highp vec2 uv = variable_wallUvHD.xy + materialParams.wallOffset;
         highp float angle = materialParams.wallLook.y;
         uv = mat2(cos(angle), -sin(angle), sin(angle), cos(angle)) * uv;
-        float mode = materialParams.patternParams.x;
+        highp float mode = materialParams.patternParams.x;
         highp float scale = materialParams.patternParams.y * materialParams.wallLook.x;
-        float flash = materialParams.patternParams.z;
-        float pulse = materialParams.patternParams.w;
+        highp float flash = materialParams.patternParams.z;
+        highp float pulse = materialParams.patternParams.w;
 
         vec3 col = materialParams.baseColor.rgb;
-        float metallic = materialParams.pbrParams.x;
-        float roughness = materialParams.pbrParams.y;
-        float clearCoat = materialParams.pbrParams.z;
-        float reflectance = materialParams.pbrParams.w;
+        highp float metallic = materialParams.pbrParams.x;
+        highp float roughness = materialParams.pbrParams.y;
+        highp float clearCoat = materialParams.pbrParams.z;
+        highp float reflectance = materialParams.pbrParams.w;
         vec3 em = materialParams.emissive.rgb * materialParams.emissive.a;
 
         // Mode 1: Beveled Matte Ceramic Tiles with Bright Silver-White Grout (Videos 7, 8, 9)
@@ -56,12 +62,12 @@ fragment {
             highp vec2 g = uv * scale;
             highp vec2 cell = floor(g);
             highp vec2 f = fract(g);
-            float checker = mod(cell.x + cell.y, 2.0);
+            highp float checker = mod(cell.x + cell.y, 2.0);
             vec3 tileCol = mix(materialParams.baseColor.rgb, materialParams.colorB.rgb, checker);
-            float edgeDist = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y));
-            highp float grout = 1.0 - smoothstep(0.016, 0.028, edgeDist);
-            highp float bevel = smoothstep(0.024, 0.060, edgeDist);
-            float microGrad = 0.90 + 0.14 * (1.0 - f.x * 0.45 - f.y * 0.45);
+            highp float edgeDist = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y));
+            highp float grout = 1.0 - aaSmooth(0.016, 0.028, edgeDist);
+            highp float bevel = aaSmooth(0.024, 0.060, edgeDist);
+            highp float microGrad = 0.90 + 0.14 * (1.0 - f.x * 0.45 - f.y * 0.45);
             col = mix(tileCol * microGrad * (0.86 + 0.14 * bevel), materialParams.accentColor.rgb, grout);
             roughness = mix(roughness, 0.88, grout);
             clearCoat = mix(clearCoat, 0.0, grout);
@@ -70,10 +76,10 @@ fragment {
         else if (mode >= 1.5 && mode < 2.5) {
             highp vec2 g = uv * scale;
             highp vec2 f = fract(g);
-            float dEdge = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y));
-            highp float seam = 1.0 - smoothstep(0.018, 0.036, dEdge);
-            float hi = smoothstep(0.032, 0.048, min(f.x, f.y)) * (1.0 - smoothstep(0.048, 0.075, min(f.x, f.y)));
-            float grad = 0.92 + 0.10 * (1.0 - f.x * 0.45 - f.y * 0.35);
+            highp float dEdge = min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y));
+            highp float seam = 1.0 - aaSmooth(0.018, 0.036, dEdge);
+            highp float hi = aaSmooth(0.032, 0.048, min(f.x, f.y)) * (1.0 - aaSmooth(0.048, 0.075, min(f.x, f.y)));
+            highp float grad = 0.92 + 0.10 * (1.0 - f.x * 0.45 - f.y * 0.35);
             col = materialParams.baseColor.rgb * grad;
             col = mix(col, materialParams.colorB.rgb * 0.45, seam * 0.88);
             col += vec3(0.075) * hi;
@@ -83,7 +89,7 @@ fragment {
         else if (mode >= 2.5 && mode < 3.5) {
             highp vec2 g = uv * scale;
             highp float fx = fract(g.x * 0.5);
-            float seam = 1.0 - smoothstep(0.003, 0.009, min(fx, 1.0 - fx));
+            highp float seam = 1.0 - aaSmooth(0.003, 0.009, min(fx, 1.0 - fx));
             highp float grad = 0.96 + 0.06 * sin(g.x * 0.9 + g.y * 0.5);
             col = mix(materialParams.baseColor.rgb, materialParams.colorB.rgb, 0.35 + 0.30 * sin(g.x * 0.13)) * grad;
             col = mix(col, col * 0.78, seam * 0.60);
@@ -92,9 +98,9 @@ fragment {
         else if (mode >= 3.5 && mode < 4.5) {
             highp vec2 g = uv * scale;
             highp vec2 f = fract(g);
-            float line = 1.0 - smoothstep(0.014, 0.030, min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y)));
+            highp float line = 1.0 - aaSmooth(0.014, 0.030, min(min(f.x, 1.0 - f.x), min(f.y, 1.0 - f.y)));
             highp vec2 fSub = fract(g * 4.0);
-            float sub = 1.0 - smoothstep(0.02, 0.05, min(min(fSub.x, 1.0 - fSub.x), min(fSub.y, 1.0 - fSub.y)));
+            highp float sub = 1.0 - aaSmooth(0.02, 0.05, min(min(fSub.x, 1.0 - fSub.x), min(fSub.y, 1.0 - fSub.y)));
             col = materialParams.baseColor.rgb;
             em += materialParams.accentColor.rgb * (line * (0.45 + pulse * 0.35) + sub * 0.10);
         }
@@ -102,10 +108,10 @@ fragment {
         else if (mode >= 4.5 && mode < 5.5) {
             highp vec2 g = uv * scale;
             highp vec2 cell = floor(g);
-            float checker = mod(cell.x + cell.y, 2.0);
+            highp float checker = mod(cell.x + cell.y, 2.0);
             vec3 slab = mix(materialParams.baseColor.rgb, materialParams.colorB.rgb, checker);
             highp float wave = abs(sin(g.x * 3.4 + sin(g.y * 4.1) * 1.5));
-            float vein = 1.0 - smoothstep(0.0, 0.075, wave);
+            highp float vein = 1.0 - aaSmooth(0.0, 0.075, wave);
             col = mix(slab, materialParams.accentColor.rgb, vein * 0.32);
             clearCoat = 0.65;
         }
@@ -113,9 +119,9 @@ fragment {
         else if (mode >= 9.5 && mode < 10.5) {
             highp vec2 g = uv * scale;
             highp float fx = fract(g.x * 2.2);
-            float isSlat = smoothstep(0.18, 0.24, fx) * (1.0 - smoothstep(0.84, 0.90, fx));
+            highp float isSlat = aaSmooth(0.18, 0.24, fx) * (1.0 - aaSmooth(0.84, 0.90, fx));
             highp float grain = 0.92 + 0.08 * sin(g.y * 14.0 + sin(g.x * 9.0) * 2.5);
-            float bevel = 0.88 + 0.16 * smoothstep(0.24, 0.42, fx) * (1.0 - smoothstep(0.70, 0.84, fx));
+            highp float bevel = 0.88 + 0.16 * aaSmooth(0.24, 0.42, fx) * (1.0 - aaSmooth(0.70, 0.84, fx));
             vec3 wood = mix(materialParams.baseColor.rgb, materialParams.colorB.rgb, 0.35 + 0.25 * sin(floor(g.x * 2.2) * 1.7)) * grain * bevel;
             vec3 felt = materialParams.colorB.rgb * 0.16;
             col = mix(felt, wood, isSlat);
@@ -125,15 +131,15 @@ fragment {
         // Mode 11: 3D Beveled Hexagonal Honeycomb Wall with subtle beat accent rim
         else if (mode >= 10.5 && mode < 11.5) {
             highp vec2 p = uv * scale;
-            vec2 r = vec2(1.0, 1.73205);
-            vec2 h = r * 0.5;
-            vec2 a = mod(p, r) - h;
-            vec2 b = mod(p - h, r) - h;
-            vec2 gv = (dot(a, a) < dot(b, b)) ? a : b;
-            vec2 q = abs(gv);
-            float hexDist = max(q.x * 0.866025 + q.y * 0.5, q.y);
-            float groove = smoothstep(0.42, 0.47, hexDist);
-            float shade = 0.90 + 0.15 * (0.5 - gv.y);
+            highp vec2 r = vec2(1.0, 1.73205);
+            highp vec2 h = r * 0.5;
+            highp vec2 a = mod(p, r) - h;
+            highp vec2 b = mod(p - h, r) - h;
+            highp vec2 gv = (dot(a, a) < dot(b, b)) ? a : b;
+            highp vec2 q = abs(gv);
+            highp float hexDist = max(q.x * 0.866025 + q.y * 0.5, q.y);
+            highp float groove = aaSmooth(0.42, 0.47, hexDist);
+            highp float shade = 0.90 + 0.15 * (0.5 - gv.y);
             col = mix(materialParams.baseColor.rgb * shade, materialParams.colorB.rgb * 0.35, groove);
             em += materialParams.accentColor.rgb * groove * (0.14 + pulse * 0.35);
             roughness = mix(0.32, 0.85, groove);
@@ -146,9 +152,9 @@ fragment {
             highp vec2 f = fract(g) - 0.5;
             highp float h1 = fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453);
             highp float h2 = fract(sin(dot(cell, vec2(269.5, 183.3))) * 43758.5453);
-            vec2 off = vec2(h1 - 0.5, h2 - 0.5) * 0.48;
-            float d = length(f - off);
-            float chip = 1.0 - smoothstep(0.08 + h1 * 0.09, 0.11 + h1 * 0.09, d);
+            highp vec2 off = vec2(h1 - 0.5, h2 - 0.5) * 0.48;
+            highp float d = length(f - off);
+            highp float chip = 1.0 - aaSmooth(0.08 + h1 * 0.09, 0.11 + h1 * 0.09, d);
             vec3 chipCol = (h2 > 0.66) ? materialParams.accentColor.rgb : ((h2 > 0.33) ? materialParams.colorB.rgb : materialParams.baseColor.rgb * 0.72);
             col = mix(materialParams.baseColor.rgb, chipCol, chip * 0.78);
             roughness = mix(0.76, 0.42, chip);
@@ -157,8 +163,8 @@ fragment {
         else if (mode >= 12.5 && mode < 13.5) {
             highp vec2 g = uv * scale;
             highp float zig = fract(g.y + abs(fract(g.x * 0.5) - 0.5) * 1.6);
-            float seam = 1.0 - smoothstep(0.02, 0.06, min(zig, 1.0 - zig));
-            float band = step(0.5, zig);
+            highp float seam = 1.0 - aaSmooth(0.02, 0.06, min(zig, 1.0 - zig));
+            highp float band = step(0.5, zig);
             col = mix(materialParams.baseColor.rgb, materialParams.colorB.rgb, band * 0.55);
             col = mix(col, materialParams.colorB.rgb * 0.30, seam);
             em += materialParams.accentColor.rgb * seam * (0.12 + pulse * 0.35);
@@ -168,49 +174,49 @@ fragment {
 
         // Separate background modes instead of sharing one generic ring shader.
         else if (mode >= 16.5 && mode < 17.5) {
-            vec2 g=uv*scale;
-            vec2 cell=floor(g);
-            float h=fract(sin(dot(cell,vec2(127.1,311.7)))*43758.5453);
-            vec2 offset=vec2(h,fract(h*17.31))*.55+.225;
-            float star=(1.0-smoothstep(.025,.09,length(fract(g)-offset)))*step(.67,h);
+            highp vec2 g =uv*scale;
+            highp vec2 cell =floor(g);
+            highp float h =fract(sin(dot(cell,vec2(127.1,311.7)))*43758.5453);
+            highp vec2 offset =vec2(h,fract(h*17.31))*.55+.225;
+            highp float star =(1.0-aaSmooth(.025,.09,length(fract(g)-offset)))*step(.67,h);
             col=mix(materialParams.baseColor.rgb,materialParams.colorB.rgb,.3+.25*sin(g.x*.37+g.y*.29));
             em+=materialParams.accentColor.rgb*star*.65;
         }
         else if (mode >= 17.5 && mode < 18.5) {
-            vec2 g=uv*scale;
-            float w=.5+.5*sin(g.y*2.2+1.5*sin(g.x*.75));
-            col=mix(materialParams.baseColor.rgb,materialParams.colorB.rgb,smoothstep(.08,.92,w));
+            highp vec2 g =uv*scale;
+            highp float w =.5+.5*sin(g.y*2.2+1.5*sin(g.x*.75));
+            col=mix(materialParams.baseColor.rgb,materialParams.colorB.rgb,aaSmooth(.08,.92,w));
         }
         else if (mode >= 18.5 && mode < 19.5) {
-            vec2 p=fract(uv*scale)-.5;
-            float r=length(p);
-            float a=atan(p.y,p.x);
-            float flower=1.0-smoothstep(.02,.065,abs(r-(.24+.10*cos(a*8.0))));
-            float center=1.0-smoothstep(.05,.085,r);
-            col=mix(materialParams.baseColor.rgb,materialParams.colorB.rgb,smoothstep(.15,.6,r));
+            highp vec2 p =fract(uv*scale)-.5;
+            highp float r =length(p);
+            highp float a =atan(p.y,p.x);
+            highp float flower =1.0-aaSmooth(.02,.065,abs(r-(.24+.10*cos(a*8.0))));
+            highp float center =1.0-aaSmooth(.05,.085,r);
+            col=mix(materialParams.baseColor.rgb,materialParams.colorB.rgb,aaSmooth(.15,.6,r));
             col=mix(col,materialParams.accentColor.rgb,max(flower,center)*.82);
         }
         else if (mode >= 19.5 && mode < 20.5) {
-            vec2 p=fract(uv*scale)-.5;
-            float r=length(p);
-            float ring=1.0-smoothstep(.025,.055,abs(r-.34));
-            float shine=1.0-smoothstep(.025,.10,length(p-vec2(-.16,.18)));
+            highp vec2 p =fract(uv*scale)-.5;
+            highp float r =length(p);
+            highp float ring =1.0-aaSmooth(.025,.055,abs(r-.34));
+            highp float shine =1.0-aaSmooth(.025,.10,length(p-vec2(-.16,.18)));
             col=mix(materialParams.baseColor.rgb,materialParams.colorB.rgb,.5+.5*sin(uv.y*scale));
             col=mix(col,materialParams.accentColor.rgb,ring*.48+shine*.35);
         }
         else if (mode >= 20.5 && mode < 21.5) {
-            vec2 f=fract(uv*scale)-.5;
-            float r=length(f*vec2(1.0,1.15));
-            float grille=1.0-smoothstep(.07,.13,length(fract(f*16.0)-.5));
+            highp vec2 f =fract(uv*scale)-.5;
+            highp float r =length(f*vec2(1.0,1.15));
+            highp float grille =1.0-aaSmooth(.07,.13,length(fract(f*16.0)-.5));
             col=mix(materialParams.baseColor.rgb,materialParams.colorB.rgb,step(r,.38));
             col*=1.0-.3*grille*step(r,.38);
-            em+=materialParams.accentColor.rgb*(1.0-smoothstep(.015,.035,abs(r-.38)))*.08;
+            em+=materialParams.accentColor.rgb*(1.0-aaSmooth(.015,.035,abs(r-.38)))*.08;
         }
         else if (mode >= 21.5 && mode < 22.5) {
-            vec2 g=uv*scale;
-            vec2 f=fract(g)-.5;
-            float stripe=mod(floor(g.x)+floor(g.y),2.0);
-            float dotShape=1.0-smoothstep(.11,.18,length(f));
+            highp vec2 g =uv*scale;
+            highp vec2 f =fract(g)-.5;
+            highp float stripe =mod(floor(g.x)+floor(g.y),2.0);
+            highp float dotShape =1.0-aaSmooth(.11,.18,length(f));
             col=mix(materialParams.baseColor.rgb,materialParams.colorB.rgb,stripe*.55);
             col=mix(col,materialParams.accentColor.rgb,dotShape*.50);
         }
@@ -226,56 +232,56 @@ fragment {
             highp float h = fract(sin(dot(cell, vec2(127.1, 311.7))) * 43758.5453);
             highp float mask = 0.0;
             highp float detail = 0.0;
-            if (mode < 30.5) { mask = 1.0-smoothstep(.03,.07,edge); detail = .5+.5*sin(g.x*2.0); }
-            else if (mode < 31.5) { mask = .5+.5*sin(g.x*6.283+sin(g.y*.6)); detail = smoothstep(.7,.95,h)*.2; }
-            else if (mode < 32.5) { mask = crispStep(.23,f.x)*crispStep(f.x,.82); detail = 1.0-smoothstep(.015,.045,abs(f.x-.23)); }
-            else if (mode < 33.5) { mask = 1.0-smoothstep(.021,.039,abs(abs(p.x)+abs(p.y)-.4)); detail = crispStep(.45,abs(p.y))*crispStep(.3,abs(p.x)); }
-            else if (mode < 34.5) { mask = crispStep(.06,edge)*(.4+.6*h); detail = 1.0-smoothstep(.025,.05,edge); }
-            else if (mode < 35.5) { mask = abs(sin(g.x*3.14159)*sin(g.y*3.14159)); detail = smoothstep(.8,.98,r); }
-            else if (mode < 36.5) { mask = crispStep(.08,edge)*(.4+.6*h); detail = 1.0-smoothstep(.04,.085,length(abs(p)-vec2(.36))); }
-            else if (mode < 37.5) { mask = .5+.5*sin(g.x*.6+g.y*.4); detail = 1.0-smoothstep(.017,.04,min(edge,abs(f.x-.5))); }
-            else if (mode < 38.5) { mask = crispStep(.055,min(fract(g.x+.5*mod(cell.y,2.0)),f.y))*crispStep(.055,1.0-fract(g.x+.5*mod(cell.y,2.0))); detail = 1.0-smoothstep(.025,.06,min(f.y,1.0-f.y)); }
-            else if (mode < 39.5) { mask = crispStep(.07,edge)*crispStep(.04,abs(f.x-.5))*crispStep(.035,abs(f.y-.5)); detail = 1.0-smoothstep(.02,.045,edge); }
-            else if (mode < 40.5) { mask = mod(cell.x+cell.y,2.0); detail = 1.0-smoothstep(.018,.045,edge); }
-            else if (mode < 41.5) { mask = .5+.5*sin(g.x*.9+g.y*.8+sin(g.y*1.4)*1.8); detail = 1.0-smoothstep(.02,.10,abs(sin(g.x*1.1+g.y*.8+sin(g.y*1.4)*1.8))); }
-            else if (mode < 42.5) { mask = .5+.5*sin(g.x*.7+sin(g.y*2.0)*1.5); detail = 1.0-smoothstep(.012,.055,abs(sin(g.x*.9-g.y*.65+sin(g.y*1.1)*2.0))); }
-            else if (mode < 43.5) { mask = (1.0-smoothstep(.13,.28,length(p-vec2(h-.5,fract(h*17.0)-.5)*.4)))*crispStep(.15,h); detail = crispStep(.68,h)*(1.0-smoothstep(.08,.17,r)); }
-            else if (mode < 44.5) { mask = .5+.5*sin(g.x*9.0+1.2*sin(g.y*1.4)+.8*sin(g.y*.4)); detail = 1.0-smoothstep(.02,.08,abs(sin(g.x*4.0+sin(g.y)))); }
-            else if (mode < 45.5) { mask = .5+.5*sin(g.y*5.5+sin(g.x*.6)*2.0); detail = 1.0-smoothstep(.04,.09,abs(f.y-.5))*crispStep(.3,h); }
-            else if (mode < 46.5) { mask = crispStep(.28,h)*crispStep(.07,edge); detail = 1.0-smoothstep(.13,.23,length(p*vec2(1.3,.7))); }
+            if (mode < 30.5) { mask = 1.0-aaSmooth(.03,.07,edge); detail = .5+.5*sin(g.x*2.0); }
+            else if (mode < 31.5) { mask = .5+.5*sin(g.x*6.283+sin(g.y*.6)); detail = aaSmooth(.7,.95,h)*.2; }
+            else if (mode < 32.5) { mask = crispStep(.23,f.x)*crispStep(f.x,.82); detail = 1.0-aaSmooth(.015,.045,abs(f.x-.23)); }
+            else if (mode < 33.5) { mask = 1.0-aaSmooth(.021,.039,abs(abs(p.x)+abs(p.y)-.4)); detail = crispStep(.45,abs(p.y))*crispStep(.3,abs(p.x)); }
+            else if (mode < 34.5) { mask = crispStep(.06,edge)*(.4+.6*h); detail = 1.0-aaSmooth(.025,.05,edge); }
+            else if (mode < 35.5) { mask = abs(sin(g.x*3.14159)*sin(g.y*3.14159)); detail = aaSmooth(.8,.98,r); }
+            else if (mode < 36.5) { mask = crispStep(.08,edge)*(.4+.6*h); detail = 1.0-aaSmooth(.04,.085,length(abs(p)-vec2(.36))); }
+            else if (mode < 37.5) { mask = .5+.5*sin(g.x*.6+g.y*.4); detail = 1.0-aaSmooth(.017,.04,min(edge,abs(f.x-.5))); }
+            else if (mode < 38.5) { mask = crispStep(.055,min(fract(g.x+.5*mod(cell.y,2.0)),f.y))*crispStep(.055,1.0-fract(g.x+.5*mod(cell.y,2.0))); detail = 1.0-aaSmooth(.025,.06,min(f.y,1.0-f.y)); }
+            else if (mode < 39.5) { mask = crispStep(.07,edge)*crispStep(.04,abs(f.x-.5))*crispStep(.035,abs(f.y-.5)); detail = 1.0-aaSmooth(.02,.045,edge); }
+            else if (mode < 40.5) { mask = mod(cell.x+cell.y,2.0); detail = 1.0-aaSmooth(.018,.045,edge); }
+            else if (mode < 41.5) { mask = .5+.5*sin(g.x*.9+g.y*.8+sin(g.y*1.4)*1.8); detail = 1.0-aaSmooth(.02,.10,abs(sin(g.x*1.1+g.y*.8+sin(g.y*1.4)*1.8))); }
+            else if (mode < 42.5) { mask = .5+.5*sin(g.x*.7+sin(g.y*2.0)*1.5); detail = 1.0-aaSmooth(.012,.055,abs(sin(g.x*.9-g.y*.65+sin(g.y*1.1)*2.0))); }
+            else if (mode < 43.5) { mask = (1.0-aaSmooth(.13,.28,length(p-vec2(h-.5,fract(h*17.0)-.5)*.4)))*crispStep(.15,h); detail = crispStep(.68,h)*(1.0-aaSmooth(.08,.17,r)); }
+            else if (mode < 44.5) { mask = .5+.5*sin(g.x*9.0+1.2*sin(g.y*1.4)+.8*sin(g.y*.4)); detail = 1.0-aaSmooth(.02,.08,abs(sin(g.x*4.0+sin(g.y)))); }
+            else if (mode < 45.5) { mask = .5+.5*sin(g.y*5.5+sin(g.x*.6)*2.0); detail = 1.0-aaSmooth(.04,.09,abs(f.y-.5))*crispStep(.3,h); }
+            else if (mode < 46.5) { mask = crispStep(.28,h)*crispStep(.07,edge); detail = 1.0-aaSmooth(.13,.23,length(p*vec2(1.3,.7))); }
             else if (mode < 47.5) { mask = h*.75+.25*sin(g.x*3.0)*sin(g.y*3.0); detail = crispStep(.84,fract(h*73.0)); }
-            else if (mode < 48.5) { mask = .5+.5*sin(g.y*3.2+sin(g.x*.35)); detail = crispStep(.6,h)*(1.0-smoothstep(.04,.12,length(p*vec2(1.,3.)))); }
+            else if (mode < 48.5) { mask = .5+.5*sin(g.y*3.2+sin(g.x*.35)); detail = crispStep(.6,h)*(1.0-aaSmooth(.04,.12,length(p*vec2(1.,3.)))); }
             else if (mode < 49.5) { mask = .3+.5*h; detail = crispStep(.87,fract(h*91.0))*.3; }
-            else if (mode < 50.5) { mask = crispStep(.45,h)*(1.0-smoothstep(.025,.06,abs(p.x))); detail = max(1.0-smoothstep(.035,.08,r),crispStep(.55,h)*(1.0-smoothstep(.02,.055,abs(p.y)))); }
-            else if (mode < 51.5) { mask = .25+.25*sin(g.x*.3+g.y*.3); detail = 1.0-smoothstep(.012,.035,min(edge,abs(f.y-.5)*.6)); }
-            else if (mode < 52.5) { mask = crispStep(.15,edge)*(.3+.7*h); detail = 1.0-smoothstep(.02,.05,abs(max(abs(p.x)*.866+abs(p.y)*.5,abs(p.y))-.41)); }
-            else if (mode < 53.5) { mask = crispStep(.5,fract(g.y+abs(fract(g.x*.5)-.5)*1.7)); detail = 1.0-smoothstep(.02,.06,abs(fract(g.y+abs(fract(g.x*.5)-.5)*1.7)-.5)); }
+            else if (mode < 50.5) { mask = crispStep(.45,h)*(1.0-aaSmooth(.025,.06,abs(p.x))); detail = max(1.0-aaSmooth(.035,.08,r),crispStep(.55,h)*(1.0-aaSmooth(.02,.055,abs(p.y)))); }
+            else if (mode < 51.5) { mask = .25+.25*sin(g.x*.3+g.y*.3); detail = 1.0-aaSmooth(.012,.035,min(edge,abs(f.y-.5)*.6)); }
+            else if (mode < 52.5) { mask = crispStep(.15,edge)*(.3+.7*h); detail = 1.0-aaSmooth(.02,.05,abs(max(abs(p.x)*.866+abs(p.y)*.5,abs(p.y))-.41)); }
+            else if (mode < 53.5) { mask = crispStep(.5,fract(g.y+abs(fract(g.x*.5)-.5)*1.7)); detail = 1.0-aaSmooth(.02,.06,abs(fract(g.y+abs(fract(g.x*.5)-.5)*1.7)-.5)); }
             else if (mode < 54.5) { mask = crispStep(.5,fract(h*47.0+g.y*.07))*crispStep(.15,f.x)*crispStep(f.x,.75); detail = crispStep(.85,h)*crispStep(.12,f.y); }
-            else if (mode < 55.5) { mask = .5+.5*sin(g.y*.4); detail = max(1.0-smoothstep(.03,.06,min(edge,abs(f.y-.5))),1.0-smoothstep(.02,.055,abs(r-.34)))*.8; }
-            else if (mode < 56.5) { mask = .5+.5*sin(g.y*12.566); detail = 1.0-smoothstep(.02,.08,abs(sin(g.y*6.283))); }
+            else if (mode < 55.5) { mask = .5+.5*sin(g.y*.4); detail = max(1.0-aaSmooth(.03,.06,min(edge,abs(f.y-.5))),1.0-aaSmooth(.02,.055,abs(r-.34)))*.8; }
+            else if (mode < 56.5) { mask = .5+.5*sin(g.y*12.566); detail = 1.0-aaSmooth(.02,.08,abs(sin(g.y*6.283))); }
             else if (mode < 57.5) { mask = crispStep(.38,h); detail = crispStep(.87,h)*crispStep(.05,edge); }
-            else if (mode < 58.5) { mask = .5+.5*sin(g.x*3.0+g.y*2.0)*sin(g.x*2.0-g.y*3.0); detail = 1.0-smoothstep(.01,.06,abs(sin(g.x*2.0+g.y*2.0)+sin(g.x*2.1-g.y*1.9))); }
+            else if (mode < 58.5) { mask = .5+.5*sin(g.x*3.0+g.y*2.0)*sin(g.x*2.0-g.y*3.0); detail = 1.0-aaSmooth(.01,.06,abs(sin(g.x*2.0+g.y*2.0)+sin(g.x*2.1-g.y*1.9))); }
             else if (mode < 59.5) { mask = crispStep(f.y,.2+.6*fract(sin(cell.x*127.1)*43758.5453))*crispStep(.15,f.x)*crispStep(f.x,.85); detail = crispStep(.72,f.y)*crispStep(f.y,.8)*crispStep(.15,f.x)*crispStep(f.x,.85); }
-            else if (mode < 60.5) { mask = .35+.25*sin(g.x*.25+g.y*.19); detail = crispStep(.76,h)*(1.0-smoothstep(.025,.09,length(p-vec2(h-.5,fract(h*17.31)-.5)*.5))); }
-            else if (mode < 61.5) { mask = .5+.5*sin(g.x*.8+1.6*sin(g.y*.65)+.7*sin(g.x*1.7+g.y)); detail = smoothstep(.85,.98,sin(g.x*.65-g.y*.7+sin(g.y))); }
-            else if (mode < 62.5) { mask = .5+.5*sin(g.y*1.4+2.0*sin(g.x*.6)); detail = smoothstep(.66,.96,sin(g.y*1.4+2.0*sin(g.x*.6))); }
-            else if (mode < 63.5) { mask = .25+.25*sin(g.y*.6); detail = crispStep(.72,h)*(1.0-smoothstep(.015,.04,abs(p.y+p.x*.7)))*crispStep(abs(p.x),.35); }
-            else if (mode < 64.5) { mask = (1.0-smoothstep(.20,.38,r))*.75; detail = 1.0-smoothstep(.02,.06,abs(r-(.22+.09*h))); }
-            else if (mode < 65.5) { mask = .5+.5*sin(g.y*1.9+g.x*.4); detail = 1.0-smoothstep(.015,.05,abs(sin(g.y*4.2+g.x*.8+sin(g.x*.4)))); }
-            else if (mode < 66.5) { mask = .5+.5*sin(atan(sin(g.y*.3),cos(g.x*.3))*3.0+length(g)*.7); detail = crispStep(.82,h)*(1.0-smoothstep(.02,.08,r)); }
-            else if (mode < 67.5) { mask = .5+.5*sin(g.x*.8+sin(g.y*1.1)*2.0); detail = smoothstep(.75,.98,sin(g.x*1.3+sin(g.y*2.2)*2.0)); }
-            else if (mode < 68.5) { mask = .5+.5*sin(g.y*2.8+sin(g.x*1.1)*1.1); detail = 1.0-smoothstep(.02,.09,abs(sin(g.y*2.8+sin(g.x*1.1)*1.1))); }
-            else if (mode < 69.5) { mask = .5+.5*sin(g.y*.8+sin(g.x*.32)*2.1); detail = smoothstep(.76,.98,sin(g.y*1.8+sin(g.x*.7)*1.7))*.6; }
-            else if (mode < 70.5) { mask = .35+.35*h; detail = (1.0-smoothstep(.018,.045,abs(sin(theta*3.0)*r)))*crispStep(r,.4); }
-            else if (mode < 71.5) { mask = 1.0-smoothstep(.26,.42,length(vec2(p.x+p.y*.5,p.y)*vec2(1.7,.9))); detail = (1.0-smoothstep(.018,.04,abs(p.x+p.y*.5)))*crispStep(abs(p.y),.32); }
+            else if (mode < 60.5) { mask = .35+.25*sin(g.x*.25+g.y*.19); detail = crispStep(.76,h)*(1.0-aaSmooth(.025,.09,length(p-vec2(h-.5,fract(h*17.31)-.5)*.5))); }
+            else if (mode < 61.5) { mask = .5+.5*sin(g.x*.8+1.6*sin(g.y*.65)+.7*sin(g.x*1.7+g.y)); detail = aaSmooth(.85,.98,sin(g.x*.65-g.y*.7+sin(g.y))); }
+            else if (mode < 62.5) { mask = .5+.5*sin(g.y*1.4+2.0*sin(g.x*.6)); detail = aaSmooth(.66,.96,sin(g.y*1.4+2.0*sin(g.x*.6))); }
+            else if (mode < 63.5) { mask = .25+.25*sin(g.y*.6); detail = crispStep(.72,h)*(1.0-aaSmooth(.015,.04,abs(p.y+p.x*.7)))*crispStep(abs(p.x),.35); }
+            else if (mode < 64.5) { mask = (1.0-aaSmooth(.20,.38,r))*.75; detail = 1.0-aaSmooth(.02,.06,abs(r-(.22+.09*h))); }
+            else if (mode < 65.5) { mask = .5+.5*sin(g.y*1.9+g.x*.4); detail = 1.0-aaSmooth(.015,.05,abs(sin(g.y*4.2+g.x*.8+sin(g.x*.4)))); }
+            else if (mode < 66.5) { mask = .5+.5*sin(atan(sin(g.y*.3),cos(g.x*.3))*3.0+length(g)*.7); detail = crispStep(.82,h)*(1.0-aaSmooth(.02,.08,r)); }
+            else if (mode < 67.5) { mask = .5+.5*sin(g.x*.8+sin(g.y*1.1)*2.0); detail = aaSmooth(.75,.98,sin(g.x*1.3+sin(g.y*2.2)*2.0)); }
+            else if (mode < 68.5) { mask = .5+.5*sin(g.y*2.8+sin(g.x*1.1)*1.1); detail = 1.0-aaSmooth(.02,.09,abs(sin(g.y*2.8+sin(g.x*1.1)*1.1))); }
+            else if (mode < 69.5) { mask = .5+.5*sin(g.y*.8+sin(g.x*.32)*2.1); detail = aaSmooth(.76,.98,sin(g.y*1.8+sin(g.x*.7)*1.7))*.6; }
+            else if (mode < 70.5) { mask = .35+.35*h; detail = (1.0-aaSmooth(.018,.045,abs(sin(theta*3.0)*r)))*crispStep(r,.4); }
+            else if (mode < 71.5) { mask = 1.0-aaSmooth(.26,.42,length(vec2(p.x+p.y*.5,p.y)*vec2(1.7,.9))); detail = (1.0-aaSmooth(.018,.04,abs(p.x+p.y*.5)))*crispStep(abs(p.y),.32); }
             else if (mode < 72.5) { mask = crispStep(f.y,.26+.29*abs(sin(g.x*.8))+.17*sin(g.x*1.7)); detail = crispStep(f.y,.55+.20*sin(g.x*.8+1.1))*.45; }
-            else if (mode < 73.5) { mask = 1.0-smoothstep(.04,.11,abs(r-(.15+.09*cos(theta*5.0)))); detail = 1.0-smoothstep(.035,.07,r); }
-            else if (mode < 74.5) { mask = .5+.5*cos(theta*8.0)*cos(r*20.0); detail = 1.0-smoothstep(.02,.06,abs(r-(.25+.1*cos(theta*8.0)))); }
-            else if (mode < 75.5) { mask = 1.0-smoothstep(.21,.35,length(p*vec2(1.4,.85))); detail = 1.0-smoothstep(.025,.05,abs(r-.25))*crispStep(.25,abs(p.y)); }
-            else if (mode < 76.5) { mask = crispStep(.32,h)*(1.0-smoothstep(.11,.19,length(p*vec2(1.8,.75)))); detail = crispStep(.65,h)*(1.0-smoothstep(.035,.08,abs(p.x+p.y))); }
-            else if (mode < 77.5) { mask = crispStep(.5,h)*crispStep(p.x+p.y,0.1)+(1.0-crispStep(.5,h))*(1.0-smoothstep(.16,.32,r)); detail = 1.0-smoothstep(.02,.055,abs(p.x-p.y))*.6; }
-            else if (mode < 78.5) { mask = .5+.5*sin(g.x*2.0+sin(g.y*1.8)*2.0); detail = 1.0-smoothstep(.018,.06,abs(sin(g.x*2.0+sin(g.y*1.8)*2.0))); }
-            else if (mode < 79.5) { mask = .5+.5*cos(theta*12.0+r*12.0); detail = 1.0-smoothstep(.02,.06,abs(r-.32)); }
+            else if (mode < 73.5) { mask = 1.0-aaSmooth(.04,.11,abs(r-(.15+.09*cos(theta*5.0)))); detail = 1.0-aaSmooth(.035,.07,r); }
+            else if (mode < 74.5) { mask = .5+.5*cos(theta*8.0)*cos(r*20.0); detail = 1.0-aaSmooth(.02,.06,abs(r-(.25+.1*cos(theta*8.0)))); }
+            else if (mode < 75.5) { mask = 1.0-aaSmooth(.21,.35,length(p*vec2(1.4,.85))); detail = 1.0-aaSmooth(.025,.05,abs(r-.25))*crispStep(.25,abs(p.y)); }
+            else if (mode < 76.5) { mask = crispStep(.32,h)*(1.0-aaSmooth(.11,.19,length(p*vec2(1.8,.75)))); detail = crispStep(.65,h)*(1.0-aaSmooth(.035,.08,abs(p.x+p.y))); }
+            else if (mode < 77.5) { mask = crispStep(.5,h)*crispStep(p.x+p.y,0.1)+(1.0-crispStep(.5,h))*(1.0-aaSmooth(.16,.32,r)); detail = 1.0-aaSmooth(.02,.055,abs(p.x-p.y))*.6; }
+            else if (mode < 78.5) { mask = .5+.5*sin(g.x*2.0+sin(g.y*1.8)*2.0); detail = 1.0-aaSmooth(.018,.06,abs(sin(g.x*2.0+sin(g.y*1.8)*2.0))); }
+            else if (mode < 79.5) { mask = .5+.5*cos(theta*12.0+r*12.0); detail = 1.0-aaSmooth(.02,.06,abs(r-.32)); }
             mask = clamp(mask, 0.0, 1.0);
             detail = clamp(detail, 0.0, 1.0);
             col = mix(materialParams.baseColor.rgb, materialParams.colorB.rgb, mask);
@@ -292,7 +298,7 @@ fragment {
             highp float theta = atan(p.y,p.x+.00001);
             highp float edge = min(min(f.x,1.0-f.x),min(f.y,1.0-f.y));
             highp float h = fract(sin(dot(cell,vec2(127.1,311.7)))*43758.5453);
-            highp float mask=0.0, detail=0.0;
+            highp float mask =0.0, detail=0.0;
             if (mode < 80.5) { mask = crispStep(.12,f.x)*crispStep(f.x,.86)*crispStep(f.y,.22+.55*h); detail = crispStep(.55,fract(g.x*6.0))*crispStep(.48,fract(g.y*8.0))*mask; } // Mumbai illuminated skyline
             else if (mode < 81.5) { mask = crispStep(.12,edge); detail = lineMask(abs(length(vec2(p.x,max(p.y,.0)))-.32),.021,.004)+lineMask(abs(p.x)-.32,.012,.003)*crispStep(p.y,0.0); } // Delhi sandstone arches
             else if (mode < 82.5) { mask = crispStep(.07,edge); detail = lineMask(abs(length(vec2(p.x,max(p.y,.0)))-.25),.025,.004)+lineMask(abs(p.y+.34),.018,.003); } // Jaipur palace arch bands
