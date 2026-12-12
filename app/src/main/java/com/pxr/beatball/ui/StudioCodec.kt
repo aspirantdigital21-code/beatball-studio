@@ -21,10 +21,10 @@ internal object StudioCodec {
             WallOptions(w.optBoolean("enabled"),w.optString("text").take(120),w.optInt("font"),w.enum("placement",WallPlacement.GRID),
                 w.enum("finish",WallFinish.GOLD),w.optInt("color",0xffffdf9a.toInt()),w.optInt("size",100),w.optInt("opacity",85),
                 w.optInt("rotation"),w.optInt("tracking"),w.optInt("spacing",100),w.optInt("glow",40),w.optBoolean("reactive",true)),
-            PhysicsOptions(v.optBoolean("enabled",false),v.optBoolean("rails",true),v.optBoolean("hinges",true),v.optBoolean("advanced",false),v.optBoolean("rotary",false)))
+            PhysicsOptions(v.optBoolean("enabled",false),v.optBoolean("rails",true),v.optBoolean("hinges",true),v.optBoolean("advanced",false),v.optBoolean("rotary",false),v.optBoolean("machines",false),v.optBoolean("steady",false)))
     }.getOrDefault(StudioOptions())
     fun encode(o:StudioOptions):String = JSONObject().apply {
-        put("physicsV2",JSONObject().apply { put("enabled",o.physicsV2.enabled);put("rails",o.physicsV2.rails);put("hinges",o.physicsV2.hinges);put("advanced",o.physicsV2.advanced);put("rotary",o.physicsV2.rotary) })
+        put("physicsV2",JSONObject().apply { put("enabled",o.physicsV2.enabled);put("rails",o.physicsV2.rails);put("hinges",o.physicsV2.hinges);put("advanced",o.physicsV2.advanced);put("rotary",o.physicsV2.rotary);put("machines",o.physicsV2.machines);put("steady",o.physicsV2.steady) })
         put("camera",JSONObject().apply { with(o.camera) {
             put("angle",angle.name);put("yaw",yaw);put("pitch",pitch);put("roll",roll);put("frame",autoFrame)
             put("zoom",zoom);put("distance",distance);put("fov",fov);put("follow",follow);put("lookAhead",lookAhead)
