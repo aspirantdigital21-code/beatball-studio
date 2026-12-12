@@ -1,0 +1,106 @@
+package com.pxr.beatball.ui
+
+import android.content.Context
+import android.graphics.Color
+import android.text.InputFilter
+import android.widget.*
+import androidx.appcompat.app.AlertDialog
+import com.pxr.beatball.theme.styles.*
+
+/** Settings dialogs are opt-in. Applying a dialog snapshots all values for preview and export. */
+object StudioPanel {
+    fun attach(context:Context, parent:LinearLayout, store:SettingsStore, onChange:(StudioOptions)->Unit) {
+        fun button(title:String,action:()->Unit) {
+            parent.addView(Button(context).apply { text=title;setOnClickListener { action() } },LinearLayout.LayoutParams(-1,-2))
+        }
+        fun save(value:StudioOptions) { store.studioOptions=value;onChange(value) }
+        button("Camera viewing angle") {
+            val current=store.studioOptions
+            val old=current.camera;val f=Fields(context)
+            val mode=f.choice("Viewing angle",CameraAngle.entries.map { it.name },old.angle.ordinal)
+            val yaw=f.slider("Yaw",-60,60,old.yaw)
+            val pitch=f.slider("Pitch",-45,65,old.pitch)
+            val roll=f.slider("Roll",-35,35,old.roll)
+            val frame=f.check("Auto framing",old.autoFrame)
+            f.note("Select CUSTOM to use the angle sliders. Existing Zoom slider remains available.")
+            f.dialog("Camera viewing angle",{save(current.copy(camera=CameraOptions()))}) {
+                save(current.copy(camera=CameraOptions(CameraAngle.entries[mode.selectedItemPosition],yaw(),pitch(),roll(),frame.isChecked)))
+            }
+        }
+        button("3D props • 50 variants") {
+            val current=store.studioOptions;val old=current.props;val f=Fields(context)
+            val mode=f.choice("Mode",PropMode.entries.map { it.name },old.mode.ordinal)
+            val picked=old.ids.toMutableSet()
+            val select=Button(context).apply { text="Select props (${picked.size})" }
+            select.setOnClickListener {
+                val list=PropCatalog.all
+                val checked=BooleanArray(list.size){list[it].id in picked}
+                AlertDialog.Builder(context).setTitle("Choose props for MANUAL")
+                    .setMultiChoiceItems(list.map { "${it.category} • ${it.name}" }.toTypedArray(),checked) { _,i,yes->checked[i]=yes }
+                    .setPositiveButton("Apply"){_,_->picked.clear();list.forEachIndexed { i,p->if(checked[i])picked.add(p.id) };select.text="Select props (${picked.size})";mode.setSelection(PropMode.MANUAL.ordinal)}
+                    .setNegativeButton("Cancel",null).show()
+            }
+            f.root.addView(select)
+            val placement=f.choice("Placement",PropPlacement.entries.map { it.name },old.placement.ordinal)
+            val size=f.slider("Size %",50,150,old.size)
+            val density=f.slider("Density %",0,100,old.density)
+            val spacing=f.slider("Spacing %",75,180,old.spacing)
+            val glow=f.slider("Glow %",0,100,old.glow)
+            val reactive=f.check("Beat reactive",old.reactive)
+            f.dialog("3D props",{save(current.copy(props=PropOptions()))}) {
+                save(current.copy(props=PropOptions(PropMode.entries[mode.selectedItemPosition],picked.toSet(),
+                    PropPlacement.entries[placement.selectedItemPosition],size(),density(),spacing(),glow(),reactive.isChecked)))
+            }
+        }
+        button("Wall name / branding") {
+            val current=store.studioOptions;val old=current.wall;val f=Fields(context)
+            val enabled=f.check("Enable wall branding",old.enabled)
+            val text=EditText(context).apply { hint="Your name or brand";setText(old.text);maxLines=3;filters=arrayOf(InputFilter.LengthFilter(120)) }
+            f.root.addView(text)
+            val font=f.choice("Font style",WallFonts.all.map { it.name },old.font)
+            val place=f.choice("Placement",WallPlacement.entries.map { it.name },old.placement.ordinal)
+            val finish=f.choice("Finish",WallFinish.entries.map { it.name },old.finish.ordinal)
+            f.note("Text color (#RRGGBB)")
+            val color=EditText(context).apply { setSingleLine();setText(String.format("#%06X",old.color and 0xffffff)) }
+            f.root.addView(color)
+            val size=f.slider("Size %",40,160,old.size)
+            val opacity=f.slider("Opacity %",0,100,old.opacity)
+            val rotation=f.slider("Rotation",-45,45,old.rotation)
+            val tracking=f.slider("Letter spacing",0,20,old.tracking)
+            val spacing=f.slider("Repeat distance %",50,180,old.spacing)
+            val glow=f.slider("Glow %",0,100,old.glow)
+            val reactive=f.check("Beat reactive glow",old.reactive)
+            f.dialog("Wall name / branding",{save(current.copy(wall=WallOptions()))}) {
+                val col=runCatching { Color.parseColor(color.text.toString()) }.getOrElse { old.color }
+                save(current.copy(wall=WallOptions(enabled.isChecked,text.text.toString(),font.selectedItemPosition,
+                    WallPlacement.entries[place.selectedItemPosition],WallFinish.entries[finish.selectedItemPosition],col,
+                    size(),opacity(),rotation(),tracking(),spacing(),glow(),reactive.isChecked)))
+            }
+        }
+    }
+    private class Fields(val context:Context) {
+        val root=LinearLayout(context).apply { orientation=LinearLayout.VERTICAL;val d=(16*resources.displayMetrics.density).toInt();setPadding(d,d,d,d) }
+        fun note(s:String)=root.addView(TextView(context).apply { text=s })
+        fun check(label:String,checked:Boolean)=CheckBox(context).apply { text=label;isChecked=checked;root.addView(this) }
+        fun choice(label:String,labels:List<String>,selected:Int):Spinner {
+            note(label)
+            return Spinner(context).apply { adapter=ArrayAdapter(context,android.R.layout.simple_spinner_dropdown_item,labels);setSelection(selected.coerceIn(0,labels.lastIndex));root.addView(this) }
+        }
+        fun slider(label:String,min:Int,max:Int,initial:Int):()->Int {
+            val title=TextView(context);root.addView(title)
+            val seek=SeekBar(context).apply { this.max=max-min;progress=initial.coerceIn(min,max)-min }
+            fun refresh(){title.text="$label: ${seek.progress+min}"}
+            seek.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(s:SeekBar?,p:Int,user:Boolean)=refresh()
+                override fun onStartTrackingTouch(s:SeekBar?)=Unit
+                override fun onStopTrackingTouch(s:SeekBar?)=Unit
+            })
+            root.addView(seek);refresh();return {seek.progress+min}
+        }
+        fun dialog(title:String,reset:()->Unit,apply:()->Unit) {
+            val scroll=ScrollView(context).apply { addView(root) }
+            AlertDialog.Builder(context).setTitle(title).setView(scroll).setNeutralButton("Reset"){_,_->reset()}
+                .setNegativeButton("Cancel",null).setPositiveButton("Apply"){_,_->apply()}.show()
+        }
+    }
+}
