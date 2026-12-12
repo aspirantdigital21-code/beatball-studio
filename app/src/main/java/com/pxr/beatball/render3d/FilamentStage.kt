@@ -213,7 +213,8 @@ class FilamentStage(
     private val litStamps=java.util.IdentityHashMap<MaterialInstance,LitStamp>()
     private val linearColors=FloatArray(256){(it/255.0).pow(2.2).toFloat()}
     private var clearSky:Int?=null
-    private var previewQualityApplied:Boolean?=null
+    private var previewQualityApplied:Int?=null
+    private var playingPreview=false
     private var readBuf: ByteBuffer? = null
 
     init {
@@ -233,7 +234,7 @@ class FilamentStage(
         val isHeadlessExport = (headlessWidth > 0 && headlessHeight > 0)
         view.setShadowingEnabled(true)
         view.setShadowType(View.ShadowType.PCF)
-        view.antiAliasing = if (isHeadlessExport) View.AntiAliasing.FXAA else View.AntiAliasing.NONE
+        view.antiAliasing = View.AntiAliasing.FXAA
         view.isPostProcessingEnabled = true
 
         // Live preview uses fast 60fps GPU pipeline (zero audio lag!); offline MP4 export uses full SSAO + Bloom + 2048 shadows!
@@ -812,7 +813,8 @@ class FilamentStage(
     fun setTransition(value: TransitionStyle) { transition = value }
 
     /** Updates every 3D entity for timestamp t and renders one frame to the active SwapChain. */
-    fun renderFrame(t: Double, started: Boolean, frameTimeNanos: Long = System.nanoTime()): Boolean {
+    fun renderFrame(t: Double, started: Boolean, frameTimeNanos: Long = System.nanoTime(), playing: Boolean = true): Boolean {
+        playingPreview=playing
         val sc = swapChain ?: return false
         if (viewportW <= 0 || viewportH <= 0) return false
         // Never do scene work for a frame Filament has already rejected.
@@ -955,18 +957,25 @@ class FilamentStage(
     }
 
     private fun applyStudioLighting(realistic: Boolean): StudioLighting.Profile {
-        val fastPreview=!headlessLighting && smoothPlayback
-        if(previewQualityApplied!=fastPreview) {
-            previewQualityApplied=fastPreview
+        val quality=presetSelection.backgroundLook.quality
+        val fastPreview=!headlessLighting && playingPreview &&
+            (quality==com.pxr.beatball.theme.styles.PreviewQuality.SMOOTH ||
+                (quality==com.pxr.beatball.theme.styles.PreviewQuality.AUTO && smoothPlayback))
+        val ultra=quality==com.pxr.beatball.theme.styles.PreviewQuality.ULTRA
+        val level=if(fastPreview) 0 else if(ultra) 2 else 1
+        if(previewQualityApplied!=level) {
+            previewQualityApplied=level
+            view.antiAliasing=View.AntiAliasing.FXAA
+            view.setSampleCount(if(ultra) 4 else 1)
             view.setDynamicResolutionOptions(View.DynamicResolutionOptions().apply {
                 enabled=fastPreview
                 homogeneousScaling=true
-                minScale=0.80f
-                maxScale=0.80f
-                quality=View.QualityLevel.LOW
+                minScale=.90f
+                maxScale=1f
+                this.quality=View.QualityLevel.MEDIUM
             })
         }
-        val profile = StudioLighting.profile(realistic,headlessLighting,smoothPlayback)
+        val profile = StudioLighting.profile(realistic,headlessLighting,fastPreview)
         if (lightingProfile == profile) return profile
         lightingProfile = profile
         val lm = engine.lightManager
@@ -1007,6 +1016,9 @@ class FilamentStage(
             wallOriginX=wallX;wallOriginY=wallY
             wallMat.setParameter("wallOffset",BackgroundAppearance.uvOffset(wallX),BackgroundAppearance.uvOffset(wallY))
         }
+        val look=presetSelection.backgroundLook
+        wallMat.setParameter("wallLook",look.scale/100f,(look.rotation*Math.PI/180).toFloat(),look.brightness/100f,look.contrast/100f)
+        wallMat.setParameter("wallDetail",look.sharpness/100f,look.glow/100f,look.depth/100f,look.sharpness/100f)
         val custom=backgroundPreset
         if(custom!=null) wallMat.setLit(custom.a,custom.b,custom.accent,metallic=custom.metallic,
             roughness=custom.roughness,clearCoat=custom.clearCoat,reflectance=.38f,
