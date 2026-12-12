@@ -1,5 +1,7 @@
 package com.pxr.beatball.theme.styles
 
+import com.pxr.beatball.mechanicsv2.PhysicsOptions
+
 enum class CameraAngle(val yaw: Int, val pitch: Int, val roll: Int=0) {
     AUTO(0,0), FRONT(0,0), LEFT(-35,12), RIGHT(35,12), TOP(0,55),
     LOW(0,-25), ISOMETRIC(-35,35), CUSTOM(0,0)
@@ -30,6 +32,6 @@ data class WallOptions(val enabled:Boolean=false,val text:String="",val font:Int
     val active get()=enabled && text.isNotBlank()
 }
 data class StudioOptions(val camera:CameraOptions=CameraOptions(),val props:PropOptions=PropOptions(),
-    val wall:WallOptions=WallOptions()) {
-    val needs3d get()=camera.active || props.mode!=PropMode.AUTO || wall.active
+    val wall:WallOptions=WallOptions(),val physicsV2:PhysicsOptions=PhysicsOptions()) {
+    val needs3d get()=camera.active || props.mode!=PropMode.AUTO || wall.active || physicsV2.enabled
 }
