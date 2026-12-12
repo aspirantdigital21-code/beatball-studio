@@ -47,7 +47,7 @@ object PhysicsPanel {
                 store.studioOptions=store.studioOptions.copy(physicsV2=value)
                 onChange();refresh()
             }
-            AlertDialog.Builder(context).setTitle("Independent physics engine").setView(root)
+            AlertDialog.Builder(context).setTitle("Independent physics engine").setView(ScrollView(context).apply {addView(root)})
                 .setNegativeButton("Cancel",null).setPositiveButton("Apply"){_,_->
                     save(PhysicsOptions(modes.checkedRadioButtonId==v2.id,rails.isChecked,hinges.isChecked,advanced.isChecked,advanced.isChecked && rotary.isChecked,advanced.isChecked && machines.isChecked,steady.isChecked))
                 }.show()
