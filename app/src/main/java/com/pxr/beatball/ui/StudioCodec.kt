@@ -1,0 +1,37 @@
+package com.pxr.beatball.ui
+
+import com.pxr.beatball.theme.styles.*
+import org.json.JSONObject
+
+internal object StudioCodec {
+    private inline fun <reified T:Enum<T>> JSONObject.enum(key:String,default:T):T =
+        enumValues<T>().firstOrNull { it.name==optString(key) } ?: default
+    fun decode(raw:String?):StudioOptions = runCatching {
+        val j=JSONObject(raw ?: "{}")
+        val c=j.optJSONObject("camera") ?: JSONObject()
+        val p=j.optJSONObject("props") ?: JSONObject()
+        val w=j.optJSONObject("wall") ?: JSONObject()
+        val ids=p.optJSONArray("ids")
+        StudioOptions(
+            CameraOptions(c.enum("angle",CameraAngle.AUTO),c.optInt("yaw"),c.optInt("pitch"),c.optInt("roll"),c.optBoolean("frame",true)),
+            PropOptions(p.enum("mode",PropMode.AUTO),(0 until (ids?.length() ?: 0)).mapNotNull { ids?.optString(it)?.takeIf { id->PropCatalog.find(id)!=null } }.toSet(),
+                p.enum("placement",PropPlacement.SMART),p.optInt("size",100),p.optInt("density",50),p.optInt("spacing",100),p.optInt("glow",40),p.optBoolean("reactive",true)),
+            WallOptions(w.optBoolean("enabled"),w.optString("text").take(120),w.optInt("font"),w.enum("placement",WallPlacement.GRID),
+                w.enum("finish",WallFinish.GOLD),w.optInt("color",0xffffdf9a.toInt()),w.optInt("size",100),w.optInt("opacity",85),
+                w.optInt("rotation"),w.optInt("tracking"),w.optInt("spacing",100),w.optInt("glow",40),w.optBoolean("reactive",true)))
+    }.getOrDefault(StudioOptions())
+    fun encode(o:StudioOptions):String = JSONObject().apply {
+        put("camera",JSONObject().apply { with(o.camera) {
+            put("angle",angle.name);put("yaw",yaw);put("pitch",pitch);put("roll",roll);put("frame",autoFrame)
+        } })
+        put("props",JSONObject().apply { with(o.props) {
+            put("mode",mode.name);put("ids",org.json.JSONArray(ids.sorted()));put("placement",placement.name)
+            put("size",size);put("density",density);put("spacing",spacing);put("glow",glow);put("reactive",reactive)
+        } })
+        put("wall",JSONObject().apply { with(o.wall) {
+            put("enabled",enabled);put("text",text);put("font",font);put("placement",placement.name);put("finish",finish.name)
+            put("color",color);put("size",size);put("opacity",opacity);put("rotation",rotation);put("tracking",tracking)
+            put("spacing",spacing);put("glow",glow);put("reactive",reactive)
+        } })
+    }.toString()
+}
