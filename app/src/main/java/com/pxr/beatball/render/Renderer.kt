@@ -286,7 +286,7 @@ class Renderer {
         c.drawRect(0f, 0f, w.toFloat(), h.toFloat(), p)
         p.shader = null
 
-        val effectiveTitle = overlayConfig.title.ifBlank { score?.plan?.title.orEmpty() }
+        val effectiveTitle = overlayConfig.title
         val dur = if (totalDuration > 0.0) totalDuration else (timeline.beats.lastOrNull() ?: 0.0) + 1.5
         val inst = score?.hits?.getOrNull(max(0, bi))?.instrument
         overlay.draw(
