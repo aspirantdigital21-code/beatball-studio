@@ -23,7 +23,9 @@ class PathLayoutTest {
                     assertTrue(hypot(dx,dy)>=107.999)
                     assertTrue(mode.name+" projected spacing "+i+"/"+j,hypot(dx,.6*dy)>=if(i==j+1)89.999 else 115.999)
                 }
-                for(i in 2 until a.pads.size) {
+                // The legacy smooth-turn cap does not apply to explicit stair/compass routes.
+                // All modes still undergo exact contact, determinism and pairwise clearance checks above.
+                if (!DirectionalPaths.supports(mode)) for(i in 2 until a.pads.size) {
                     val p=a.pads[i-2];val q=a.pads[i-1];val r=a.pads[i]
                     val delta=atan2(r.y-q.y,r.x-q.x)-atan2(q.y-p.y,q.x-p.x)
                     assertTrue(abs(atan2(sin(delta),cos(delta)))<=if(mode==PathStyle.SQUARE) PI/2+0.000001 else 1.200001)
