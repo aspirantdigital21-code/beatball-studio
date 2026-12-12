@@ -537,7 +537,7 @@ class FilamentStage(
             wallPadsX=FloatArray(0);wallPadsY=FloatArray(0);wallTilts=FloatArray(0)
             wallContacts=emptyArray();wallFlights=emptyArray();wallGuides=emptyArray()
             realisticGuides=emptyArray();realisticSpins=emptyArray()
-            physicsCourse=MechanicalCourseBuilder.build(tl.beats,stableGuideRadius().toDouble(),tl.seed,studioOptions.physicsV2)
+            physicsCourse=MechanicalCourseBuilder.build(tl.beats,stableGuideRadius().toDouble(),tl.seed,studioOptions.physicsV2,DoubleArray(tl.beats.size){tl.impactAt(it)})
             android.util.Log.i("BeatBallPhysicsV2",physicsV2Status())
             return
         }
@@ -911,6 +911,7 @@ class FilamentStage(
     /** Foley events from the retained wall guides, not the requested guides that may have been rejected. */
     internal fun mechanicalEvents(offset: Double): List<MechanicalAudio.Event> {
         if (physicsRequested) return physicsCourse?.let { course ->
+            if(course.musicCues.isNotEmpty()) return course.musicCues.map { MechanicalAudio.Event(it.t-offset,MechanicalAudio.Kind.METAL,(it.strength*.68).toFloat()) }
             (course.pads.map { MechanicalAudio.Event(it.time-offset,MechanicalAudio.Kind.METAL,.65f) } +
                 course.carriers.map { MechanicalAudio.Event(it.start-offset,MechanicalAudio.Kind.METAL,.58f) } +
                 course.linear.map { MechanicalAudio.Event(it.start-offset,MechanicalAudio.Kind.METAL,.58f) }).sortedBy { it.time }
@@ -1115,7 +1116,8 @@ class FilamentStage(
         val since = if (bi >= 0) t - timeline.beats[bi] else 9.0
         val lastPhysical=if(lab?.advanced==true) lab.lastContact(t) else null
         val capture=if(lab?.advanced==true) lab.lastCapture(t) else null
-        val pulse = if(lab?.advanced==true) max(lastPhysical?.let { exp(-(t-it.time).coerceAtLeast(0.0)*7.0)*(if(it.beat>=0) timeline.impactAt(it.beat) else .65) } ?: 0.0,
+        val musicCue=lab?.lastMusicCue(t)
+        val pulse = if(musicCue!=null) musicCue.strength*exp(-(t-musicCue.t).coerceAtLeast(0.0)*12.0) else if(lab?.advanced==true) max(lastPhysical?.let { exp(-(t-it.time).coerceAtLeast(0.0)*7.0)*(if(it.beat>=0) timeline.impactAt(it.beat) else .65) } ?: 0.0,
             capture?.let { .58*exp(-(t-it.start).coerceAtLeast(0.0)*7.0) } ?: 0.0)
             else exp(-since * 7.0) * timeline.impactAt(bi)
         val compression = timeline.compressionAt(bi, since)
@@ -1186,7 +1188,7 @@ class FilamentStage(
         var decorX=cx;var decorY=cy
         if(lab!=null && !studioOptions.camera.active) {
             val aspect=viewportW.toDouble()/viewportH.coerceAtLeast(1)
-            val pose=if(studioOptions.physicsV2.steady) steadyPhysicsCamera.at(lab,t,zoom,framing,aspect,stableGuideRadius(),::wallBallAt)
+            val pose=if(studioOptions.physicsV2.steady) steadyPhysicsCamera.at(lab,t,zoom,framing,aspect,stableGuideRadius(),::wallBallAt,studioOptions.physicsV2.compact)
                 else physicsCamera.at(t,zoom,framing,aspect,stableGuideRadius(),::wallBallAt)
             camera.lookAt(pose.eyeX,pose.eyeY,pose.eyeZ,pose.x,pose.y,pose.z,0.0,1.0,0.0)
             decorX=pose.x.toFloat();decorY=pose.y.toFloat()
@@ -1571,7 +1573,7 @@ class FilamentStage(
             setTransform(slot.padEntity,x,y,Z_PAD_FRONT,0f,0f,angle,.60f,.82f,.92f)
             // Single fixed pivot for hinged paddles; ordinary pads use two fixed rods.
             val rest=Math.toDegrees(p.angle).toFloat()
-            val single=p.kind==ElementKind.HINGE_PAD || p.kind==ElementKind.SPRING || p.kind==ElementKind.FLIPPER
+            val single=p.kind==ElementKind.HINGE_PAD || p.kind==ElementKind.SPRING || p.kind==ElementKind.FLIPPER || p.kind==ElementKind.SEESAW
             placeMountingPair(slot,p.pivot.x.toFloat(),p.pivot.y.toFloat(),rest,if(single) 0f else .20f,Z_PAD_FRONT,!single)
             val preset=padPreset
             slot.padMat.setLit(col,preset?.colors?.getOrElse(1){col} ?: col,preset?.edgeColor ?: theme.pad.edge,
