@@ -141,7 +141,7 @@ internal object MechanicalCourseBuilder {
             if((!options.musicSync || e.beat>=0) && options.advanced && options.machines && machineCycle%4!=3 && sinceCarrier>=4 && i+2<events.size) {
                 val desired=TransferKind.entries[machineCycle%4]
                 var admitted=false
-                for(j in listOf(i+2,i+3).filter{it<events.size}) {
+                for(j in listOf(i+2,i+3).filter{it<events.size && (!options.musicSync || events[it].beat>=0)}) {
                     val landingTime=events[j].t
                     val span=landingTime-e.t
                     val releases=if(options.musicSync) MusicContactClock.releases(beats,e.t,landingTime,.48,1.40,.25,e.t+span*.55)
@@ -179,6 +179,7 @@ internal object MechanicalCourseBuilder {
                 val destinations=if(wheelRequested) listOf(i+3,i+2,i+1).filter{it<events.size}
                     else if(i+2<events.size && dt<.70) listOf(i+2,i+1) else listOf(i+1)
                 for(j in destinations) {
+                    if(options.musicSync && events[j].beat<0) continue
                     val landingTime=events[j].t
                     val span=landingTime-e.t
                     val releases=if(options.musicSync) MusicContactClock.releases(beats,e.t,landingTime,.30,if(wheelRequested) 1.25 else .72,.12,e.t+span*.58)
@@ -247,12 +248,11 @@ internal object MechanicalCourseBuilder {
             if(!options.musicSync && options.rails && i<events.lastIndex && sinceRail>=3 &&
                 (abs(incoming.p.x)<1.4 || incoming.p.x*incoming.v.x<0)) {
                 val preferred=e.t+(dt*.60).coerceIn(.25,.52)
-                val railEnd=if(options.musicSync) MusicContactClock.releases(beats,e.t,end,.25,.52,.10,preferred).firstOrNull() ?: preferred else preferred
+                val railEnd=preferred
                 val choices=if(options.advanced) {
                     val primary=GuideProfile.entries[nextGuide%GuideProfile.entries.size]
                     val secondary=GuideProfile.entries[(nextGuide+1)%GuideProfile.entries.size]
-                    listOfNotNull(if(options.musicSync && nextGuide%3==2) LoopRail.create(e.t,railEnd,incoming,radius) else null,
-                        ShapedRail.create(e.t,railEnd,incoming,primary),
+                    listOfNotNull(ShapedRail.create(e.t,railEnd,incoming,primary),
                         ShapedRail.create(e.t,railEnd,incoming,secondary),CurvedRail.create(e.t,railEnd,incoming))
                 } else listOfNotNull(CurvedRail.create(e.t,railEnd,incoming))
                 var added=false
