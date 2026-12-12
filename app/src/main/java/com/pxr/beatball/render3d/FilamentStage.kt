@@ -1107,7 +1107,9 @@ class FilamentStage(
         }
 
         val since = if (bi >= 0) t - timeline.beats[bi] else 9.0
-        val pulse = exp(-since * 7.0) * timeline.impactAt(bi)
+        val lastPhysical=if(lab?.advanced==true) lab.lastContact(t) else null
+        val pulse = if(lab?.advanced==true) lastPhysical?.let { exp(-(t-it.time).coerceAtLeast(0.0)*7.0)*(if(it.beat>=0) timeline.impactAt(it.beat) else .65) } ?: 0.0
+            else exp(-since * 7.0) * timeline.impactAt(bi)
         val compression = timeline.compressionAt(bi, since)
         if (planarCourse) PlanarContact.at(timeline,t,ballPos)
         else if(wallPadsX.size!=timeline.beats.size) timeline.ballAt(t,ballPos)
@@ -1550,7 +1552,8 @@ class FilamentStage(
         val palette=padPreset?.colors ?: theme.pad.colors
         for((i,p) in frame.pads.withIndex()) {
             val slot=padSlots[i];ensurePadMesh(slot,PadShape.PIANO_BAR)
-            val x=p.center.x.toFloat();val y=p.center.y.toFloat()
+            val position=p.centerAt(t)
+            val x=position.x.toFloat();val y=position.y.toFloat()
             val angle=Math.toDegrees(p.angleAt(t)).toFloat()
             val age=t-p.time
             val flash=if(age in 0.0.. .22) exp(-age*12).toFloat() else 0f
@@ -1558,7 +1561,8 @@ class FilamentStage(
             setTransform(slot.padEntity,x,y,Z_PAD_FRONT,0f,0f,angle,.60f,.82f,.92f)
             // Single fixed pivot for hinged paddles; ordinary pads use two fixed rods.
             val rest=Math.toDegrees(p.angle).toFloat()
-            placeMountingPair(slot,x,y,rest,if(p.kind==ElementKind.HINGE_PAD) 0f else .20f,Z_PAD_FRONT,p.kind!=ElementKind.HINGE_PAD)
+            val single=p.kind==ElementKind.HINGE_PAD || p.kind==ElementKind.SPRING || p.kind==ElementKind.FLIPPER
+            placeMountingPair(slot,p.pivot.x.toFloat(),p.pivot.y.toFloat(),rest,if(single) 0f else .20f,Z_PAD_FRONT,!single)
             val preset=padPreset
             slot.padMat.setLit(col,preset?.colors?.getOrElse(1){col} ?: col,preset?.edgeColor ?: theme.pad.edge,
                 metallic=preset?.metallic ?: .38f,roughness=preset?.roughness ?: .20f,clearCoat=preset?.clearCoat ?: .72f,
@@ -1573,7 +1577,7 @@ class FilamentStage(
         }
         for(i in frame.pads.size until PAD_POOL) setSlotInScene(padSlots[i],false)
         for((i,w) in frame.wires.withIndex()) placeTubeSegment(i,w.a.x.toFloat(),w.a.y.toFloat(),Z_PAD_FRONT+w.z,
-            w.b.x.toFloat(),w.b.y.toFloat(),Z_PAD_FRONT+w.z,.020f,false)
+            w.b.x.toFloat(),w.b.y.toFloat(),Z_PAD_FRONT+w.z,w.radius,false)
         for(i in frame.wires.size until RAIL_SEG_POOL) if(railSegInScene[i]) {scene.removeEntity(railSegEntities[i]);railSegInScene[i]=false}
         for((i,p) in frame.pins.withIndex()) {
             val len=Z_PAD_FRONT-.105f
