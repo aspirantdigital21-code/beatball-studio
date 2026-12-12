@@ -68,6 +68,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var restart: Button
     private lateinit var info: TextView
     private var analysis: BeatDetector.Analysis? = null
+    private var musicMap: MusicMap? = null
     private var job: Job? = null
     private var layoutJob: Job? = null
     private var score: GeneratedScore? = null
@@ -188,14 +189,17 @@ class MainActivity : AppCompatActivity() {
                         info.text = getString(R.string.generated_stats, generated.seconds, generated.sections, generated.bpm)
                         sync()
                     } else {
-                        val (pcm, a) = withContext(Dispatchers.Default) {
+                        val (pcm, a, musical) = withContext(Dispatchers.Default) {
                             val decoded = AudioDecoder.decode(this@MainActivity, uri)
-                            decoded to BeatDetector.analyze(decoded.samples, decoded.sampleRate)
+                            val ctx=currentCoroutineContext()
+                            Triple(decoded,BeatDetector.analyze(decoded.samples, decoded.sampleRate),
+                                MusicIntelligence.analyze(decoded.samples,decoded.sampleRate){ctx.ensureActive()})
                         }
                         currentAudioUri = uri
                         currentDurationSec = pcm.samples.size.toDouble() / pcm.sampleRate
                         beatView.totalDuration = currentDurationSec
                         analysis = a
+                        musicMap = musical
                         repick()
                         player.load(uri)
                     }
@@ -646,6 +650,7 @@ class MainActivity : AppCompatActivity() {
         score = null
         savedRun = null
         analysis = null
+        musicMap = null
         result = null
         ready = false
         currentAudioUri = null
@@ -1052,6 +1057,7 @@ class MainActivity : AppCompatActivity() {
         val generated = score
         val r = result
         val a = analysis
+        val musical=musicMap
         if (generated == null && (r == null || a == null)) return
         val path = settings.path
         val seed = settings.seed
@@ -1071,7 +1077,7 @@ class MainActivity : AppCompatActivity() {
                         val frame = ((r.beats[i] - a.windowOffset) / a.hopTime).roundToInt().coerceIn(0, a.flux.lastIndex)
                         (.35 + .65 * kotlin.math.sqrt(a.flux[frame] / peak)).coerceIn(.35, 1.0)
                     }
-                    Timeline(r.beats, path, seed, strengths)
+                    Timeline(r.beats, path, seed, strengths, music=musical)
                 }
             }
             currentTimeline = timeline
@@ -1206,7 +1212,9 @@ class MainActivity : AppCompatActivity() {
         val bgOverride = BackgroundId.values().firstOrNull { it.name == settings.backgroundId }
         val scoreDur = score?.seconds?.toDouble() ?: 0.0
         val beatDur = (currentTimeline.beats.lastOrNull() ?: 0.0) + 1.5
-        val dur = maxOf(scoreDur, currentDurationSec, beatDur).coerceAtLeast(2.0)
+        val exact=settings.studioOptions.physicsV2.enabled && settings.studioOptions.physicsV2.musicFirst
+        val dur = if(exact && currentAudioUri!=null && currentDurationSec>0.0) currentDurationSec
+            else maxOf(scoreDur, currentDurationSec, beatDur).coerceAtLeast(2.0)
         val req = VideoExporter.Request(
             timeline = currentTimeline,
             theme = ThemeRegistry.find(settings.themeId),
