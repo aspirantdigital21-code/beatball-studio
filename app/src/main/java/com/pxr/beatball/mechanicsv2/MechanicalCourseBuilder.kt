@@ -2,7 +2,7 @@ package com.pxr.beatball.mechanicsv2
 
 import kotlin.math.*
 
-internal data class PhysicsOptions(val enabled:Boolean=false,val rails:Boolean=true,val hinges:Boolean=true)
+data class PhysicsOptions(val enabled:Boolean=false,val rails:Boolean=true,val hinges:Boolean=true)
 
 internal class PhysicsCourse(
     val travels:List<Travel>,val pads:List<ContactPad>,val rails:List<CurvedRail>,
