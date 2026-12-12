@@ -261,7 +261,7 @@ object VideoExporter {
                     val since = if (bi >= 0) t - req.timeline.beats[bi] else 9.0
                     val pulse = exp(-since * 7.0) * req.timeline.impactAt(bi)
                     val activeAccent = score?.plan?.scenes?.getOrNull(sec)?.palette?.accent ?: req.theme.accent
-                    val effectiveTitle = req.overlayConfig.title.ifBlank { score?.plan?.title.orEmpty() }
+                    val effectiveTitle = req.overlayConfig.title
                     val startBeat = if (score != null) {
                         var k = max(0, bi)
                         while (k > 0 && score.hits[k - 1].section == sec) k--
