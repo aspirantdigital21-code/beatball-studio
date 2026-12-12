@@ -10,7 +10,11 @@ enum class WallPlacement { SINGLE, TRIPLE, GRID, STAGGERED, DIAGONAL, SCATTER, C
 enum class WallFinish { GOLD, CHROME, NEON, GLASS_EFFECT, MATTE, EMBOSSED, BACKLIT, LED }
 
 data class CameraOptions(val angle: CameraAngle=CameraAngle.AUTO,val yaw:Int=0,val pitch:Int=0,
-    val roll:Int=0,val autoFrame:Boolean=true) {
+    val roll:Int=0,val autoFrame:Boolean=true,val zoom:Int=100,val distance:Int=100,
+    val fov:Int=38,val follow:Int=65,val lookAhead:Int=50) {
+    val customLens get()=zoom!=100 || distance!=100 || fov!=38 || follow!=65 || lookAhead!=50
+    val active get()=angle!=CameraAngle.AUTO || customLens
+    val lensFov get()=fov.coerceIn(24,65).toDouble()
     val effectiveYaw get()=if(angle==CameraAngle.CUSTOM) yaw.coerceIn(-60,60) else angle.yaw
     val effectivePitch get()=if(angle==CameraAngle.CUSTOM) pitch.coerceIn(-45,65) else angle.pitch
     val effectiveRoll get()=if(angle==CameraAngle.CUSTOM) roll.coerceIn(-35,35) else angle.roll
@@ -27,5 +31,5 @@ data class WallOptions(val enabled:Boolean=false,val text:String="",val font:Int
 }
 data class StudioOptions(val camera:CameraOptions=CameraOptions(),val props:PropOptions=PropOptions(),
     val wall:WallOptions=WallOptions()) {
-    val needs3d get()=camera.angle!=CameraAngle.AUTO || props.mode!=PropMode.AUTO || wall.active
+    val needs3d get()=camera.active || props.mode!=PropMode.AUTO || wall.active
 }
