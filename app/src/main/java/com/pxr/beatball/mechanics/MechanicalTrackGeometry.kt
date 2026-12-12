@@ -24,7 +24,12 @@ internal object MechanicalTrackGeometry {
             val shift=phase.coerceIn(0f,1f)
             for(i in 0 until 8) {
                 val u=.07f+.86f*((i+shift*8f)%8f)/8f
-                val p=segment.trackAt(u,ballRadius)
+                val rail=segment.trackAt(u,ballRadius)
+                val marble=segment.at(u)
+                val dx=rail.x-marble.x;val dy=rail.y-marble.y
+                val length=kotlin.math.hypot(dx,dy).coerceAtLeast(.001f)
+                val offset=(ballRadius+.032f)/length
+                val p=rail.copy(x=marble.x+dx*offset,y=marble.y+dy*offset)
                 out.add(Tube(p.copy(z=p.z-.14f),p.copy(z=p.z+.14f),.028f,false))
             }
         }
