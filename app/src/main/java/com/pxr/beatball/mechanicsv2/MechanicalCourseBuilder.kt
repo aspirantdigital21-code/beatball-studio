@@ -2,11 +2,11 @@ package com.pxr.beatball.mechanicsv2
 
 import kotlin.math.*
 
-data class PhysicsOptions(val enabled:Boolean=false,val rails:Boolean=true,val hinges:Boolean=true)
+data class PhysicsOptions(val enabled:Boolean=false,val rails:Boolean=true,val hinges:Boolean=true,val advanced:Boolean=false)
 
 internal class PhysicsCourse(
-    val travels:List<Travel>,val pads:List<ContactPad>,val rails:List<CurvedRail>,
-    val radius:Double,val sourceBeats:Int,val scoredContacts:Int
+    val travels:List<Travel>,val pads:List<ContactPad>,val rails:List<RollingGuide>,
+    val radius:Double,val sourceBeats:Int,val scoredContacts:Int,val advanced:Boolean=false
 ) {
     val first get()=travels.first().start
     val last get()=travels.last().end
@@ -35,7 +35,16 @@ internal class PhysicsCourse(
         val u=((t-s.start)/(s.end-s.start)).coerceIn(0.0,1.0)
         return (spins[i]+(spins[i+1]-spins[i])*u).rem(360.0).toFloat()
     }
-    fun status()="${pads.size} physical contacts • ${pads.count{it.kind==ElementKind.HINGE_PAD}} hinges • ${rails.size} curved rails • ${scoredContacts}/${sourceBeats} music beats used"
+    fun status():String {
+        val types=pads.groupingBy{it.kind}.eachCount().entries.joinToString { "${it.key.name}=${it.value}" }
+        val guides=rails.groupingBy{it.label}.eachCount().entries.joinToString { "${it.key}=${it.value}" }
+        return "${if(advanced) "Advanced" else "V2"} • $types • $guides • $scoredContacts/$sourceBeats music beats used"
+    }
+    fun lastContact(t:Double):ContactPad? {
+        var lo=0;var hi=pads.size
+        while(lo<hi) { val m=(lo+hi)/2;if(pads[m].time<=t+1e-9) lo=m+1 else hi=m }
+        return pads.getOrNull(lo-1)
+    }
 }
 
 /** Plans surfaces from ballistic motion, NOT a flight spline from legacy pad positions.
@@ -73,7 +82,7 @@ internal object MechanicalCourseBuilder {
         if(!options.enabled || beats.size<2 || radius<=0) return null
         val events=events(beats)
         if(events.size<2) return null
-        val travels=ArrayList<Travel>();val pads=ArrayList<ContactPad>();val rails=ArrayList<CurvedRail>()
+        val travels=ArrayList<Travel>();val pads=ArrayList<ContactPad>();val rails=ArrayList<RollingGuide>()
         val first=events.first().t
         val dir=if(seed and 1L==0L) 1.0 else -1.0
         val initial=BallState(V2(-dir*.65,0.0),V2(dir*2.7,-6.8))
@@ -82,6 +91,8 @@ internal object MechanicalCourseBuilder {
         travels.add(GravityFlight(first-introDt,first,introStart))
         var incoming=initial
         var sinceRail=0
+        var nextGuide=0
+        var poweredCount=0
         for(i in events.indices) {
             val e=events[i]
             val dt=if(i<events.lastIndex) events[i+1].t-e.t else .48
@@ -92,46 +103,66 @@ internal object MechanicalCourseBuilder {
             if(options.rails && i<events.lastIndex && sinceRail>=3 &&
                 (abs(incoming.p.x)<1.4 || incoming.p.x*incoming.v.x<0)) {
                 val railEnd=e.t+(dt*.60).coerceIn(.25,.52)
-                val r=CurvedRail.create(e.t,railEnd,incoming)
-                if(r!=null && railEnd<end-.10 && clear(r,nearby)) {
+                val choices=if(options.advanced) {
+                    val primary=GuideProfile.entries[nextGuide%GuideProfile.entries.size]
+                    val secondary=GuideProfile.entries[(nextGuide+1)%GuideProfile.entries.size]
+                    listOfNotNull(ShapedRail.create(e.t,railEnd,incoming,primary),
+                        ShapedRail.create(e.t,railEnd,incoming,secondary),CurvedRail.create(e.t,railEnd,incoming))
+                } else listOfNotNull(CurvedRail.create(e.t,railEnd,incoming))
+                var added=false
+                for(r in choices) if(railEnd<end-.10 && clear(r,nearby)) {
                     val next=GravityFlight(railEnd,end,r.at(railEnd))
                     if(clear(next,nearby) && abs(next.at(end).p.x)<5.2 && next.at(end).v.y< -1.5) {
                         travels.add(r);travels.add(next);rails.add(r);incoming=next.at(end);sinceRail=0
-                        continue
+                        nextGuide++;added=true;break
                     }
                 }
+                if(added) continue
             }
             val aim=if(abs(incoming.p.x)>1.55) -sign(incoming.p.x)
                 else if((i+Math.floorMod(seed,3L).toInt())%4==1) sign(incoming.v.x) else -sign(incoming.v.x)
             var best:Pair<ContactPad,GravityFlight>?=null
             var cost=Double.POSITIVE_INFINITY
-            for(side in doubleArrayOf(aim,-aim)) for(vx in doubleArrayOf(2.4,2.0,2.8,1.6,3.2,3.7,1.25)) {
-                for(vy in doubleArrayOf(.75,1.15,.4,1.5,1.9,2.25)) {
-                    if(vy>PhysicsIntegrator.G*dt*.29) continue
-                    val impact=SurfaceContactSolver.solve(incoming.v,V2(side*vx,vy)) ?: continue
-                    val f=GravityFlight(e.t,end,BallState(incoming.p,impact.out))
+            val wantPower=options.advanced && i%4==2
+            val kinds=if(wantPower) listOf(if(poweredCount%2==0) ElementKind.SPRING else ElementKind.FLIPPER,ElementKind.ANGLED_PAD)
+                else listOf(ElementKind.ANGLED_PAD)
+            val targetVx=if(options.advanced) doubleArrayOf(1.65,2.4,3.1,2.0,2.8)[i%5] else 2.4
+            val targetVy=if(options.advanced) doubleArrayOf(.60,1.55,2.4,.85,1.8)[i%5] else 1.15
+            for(power in kinds) for(side in doubleArrayOf(aim,-aim)) for(vx in doubleArrayOf(2.4,2.0,2.8,1.6,3.2,3.7,1.25)) {
+                for(vy in doubleArrayOf(.75,1.15,.4,1.5,1.9,2.25,2.6,3.0)) {
+                    if(vy>PhysicsIntegrator.G*dt*(if(options.advanced) .36 else .29)) continue
+                    if(!options.advanced && vy>2.25) continue
+                    val powered=power==ElementKind.SPRING || power==ElementKind.FLIPPER
+                    val motor=if(powered) .85 else 0.0
+                    val target=V2(side*vx,vy)
+                    val passive=if(!powered) SurfaceContactSolver.solve(incoming.v,target) else null
+                    val driven=if(powered) PoweredContact.solve(incoming.v,target,motor) else null
+                    val normal=passive?.normal ?: driven?.normal ?: continue
+                    val out=passive?.out ?: driven?.velocity ?: continue
+                    val f=GravityFlight(e.t,end,BallState(incoming.p,out))
                     val next=f.at(end)
                     if(next.p.y>incoming.p.y-.35 || (next.p-incoming.p).length<.80 || next.v.y>=-1.0) continue
-                    val kind=if(options.hinges && i%3==1) ElementKind.HINGE_PAD else ElementKind.ANGLED_PAD
-                    val base=ContactPad(e.t,incoming.p,impact.normal,radius,kind,e.beat)
+                    val kind=if(powered) power else if(options.hinges && i%3==1) ElementKind.HINGE_PAD else ElementKind.ANGLED_PAD
+                    val base=ContactPad(e.t,incoming.p,normal,radius,kind,e.beat,motorSpeed=motor)
                     if(!separated(base,nearby) || !clear(travels.last(),listOf(base)) || !clear(f,nearby+base)) continue
-                    var pad=base.copy(kind=ElementKind.ANGLED_PAD)
+                    var pad=if(powered) base else base.copy(kind=ElementKind.ANGLED_PAD)
                     if(kind==ElementKind.HINGE_PAD) {
                         for(amp in doubleArrayOf(.62,.40,.24)) {
                             val h=base.copy(hingeAmplitude=-side*amp)
                             if(clear(f,listOf(h))) {pad=h;break}
                         }
                     }
-                    val c=abs(next.p.x)*.25+abs(vx-2.4)*.18+abs(vy-1.15)*.12+
-                        (if(side!=aim) 2.0 else 0.0)+abs(impact.normal.x)*.15
+                    val c=abs(next.p.x)*.25+abs(vx-targetVx)*.18+abs(vy-targetVy)*(if(options.advanced) .32 else .12)+
+                        (if(side!=aim) 2.0 else 0.0)+abs(normal.x)*.15+(if(wantPower && !powered) 4.0 else 0.0)
                     if(c<cost) {cost=c;best=pad to f}
                 }
             }
             // Never silently replace an impossible physical course with an authored spline.
             val (pad,f)=best ?: return null
             pads.add(pad);travels.add(f);incoming=f.at(end);sinceRail++
+            if(pad.kind==ElementKind.SPRING || pad.kind==ElementKind.FLIPPER) poweredCount++
         }
         if(pads.isEmpty()) return null
-        return PhysicsCourse(travels,pads,rails,radius,beats.size,pads.count{it.beat>=0}+rails.count{r->events.any{it.beat>=0 && abs(it.t-r.start)<1e-7}})
+        return PhysicsCourse(travels,pads,rails,radius,beats.size,pads.count{it.beat>=0}+rails.count{r->events.any{it.beat>=0 && abs(it.t-r.start)<1e-7}},options.advanced)
     }
 }
