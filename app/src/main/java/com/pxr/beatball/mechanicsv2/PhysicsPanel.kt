@@ -37,14 +37,16 @@ object PhysicsPanel {
             root.addView(music);root.addView(compact)
             val first=CheckBox(context).apply {text="Music First • melody, rhythm, pauses & phrase planning";isChecked=o.musicFirst}
             root.addView(first)
-            first.setOnCheckedChangeListener {_,checked->if(checked) { music.isChecked=true;advanced.isChecked=true;machines.isChecked=true;rotary.isChecked=true }}
+            val manual=CheckBox(context).apply {text="Manual zoom only • no automatic zoom";isChecked=o.manualZoom || o.musicFirst}
+            root.addView(manual)
+            first.setOnCheckedChangeListener {_,checked->if(checked) { music.isChecked=true;advanced.isChecked=true;machines.isChecked=true;rotary.isChecked=true;steady.isChecked=true;manual.isChecked=true }}
             compact.setOnCheckedChangeListener {_,checked->if(checked) steady.isChecked=true }
             machines.isEnabled=advanced.isChecked
             machines.setOnCheckedChangeListener {_,checked->if(checked) rotary.isChecked=true }
             rotary.isEnabled=advanced.isChecked
             advanced.setOnCheckedChangeListener {_,checked->rotary.isEnabled=checked;machines.isEnabled=checked }
             root.addView(TextView(context).apply {
-                text="V2 builds its own descending wall course. Path presets and pad shapes apply to Original mode; V2 retains selected colors/materials. Advanced uses the same gravity solver with additional powered contacts and track shapes. Rotary is optional and may occupy more than one beat interval. Disable New machines and Steady for Build 94 behavior. Disable Rotary for Build 93; disable Advanced for Build 92. Steady fixes the automatic lens distance and holds the initial background; manual angles remain available. Music Sync uses detected note times for machine releases and impact cues. Dense notes still share a feasible contact cadence. Audio is unchanged. New sync mode also enables seesaw, pendulum/drum variants and physically viable loop candidates."
+                text="V2 builds its own descending wall course. Path presets and pad shapes apply to Original mode; V2 retains selected colors/materials. Advanced uses the same gravity solver with additional powered contacts and track shapes. Rotary is optional and may occupy more than one beat interval. Disable New machines and Steady for Build 94 behavior. Disable Rotary for Build 93; disable Advanced for Build 92. Steady fixes the automatic lens distance and holds the initial background; manual angles remain available. Music Sync uses detected note times for machine releases and impact cues. Dense notes still share a feasible contact cadence. Audio is unchanged. Music First analyzes melody proxies, rhythmic attacks, energy transitions and pauses before planning. It tries faster compact contacts, with safe fallback. Music settings are in Sync; manual zoom is in Camera. Vocal separation is not provided."
             })
             fun save(value:PhysicsOptions) {
                 if(value.enabled && store.planarCourse) {
@@ -56,7 +58,7 @@ object PhysicsPanel {
             }
             AlertDialog.Builder(context).setTitle("Independent physics engine").setView(ScrollView(context).apply {addView(root)})
                 .setNegativeButton("Cancel",null).setPositiveButton("Apply"){_,_->
-                    save(PhysicsOptions(modes.checkedRadioButtonId==v2.id,rails.isChecked,hinges.isChecked,advanced.isChecked,advanced.isChecked && rotary.isChecked,advanced.isChecked && machines.isChecked,steady.isChecked,music.isChecked || first.isChecked,compact.isChecked,first.isChecked,o.musicMode,o.noteSensitivity,o.manualZoom || first.isChecked))
+                    save(PhysicsOptions(modes.checkedRadioButtonId==v2.id,rails.isChecked,hinges.isChecked,advanced.isChecked,advanced.isChecked && rotary.isChecked,advanced.isChecked && machines.isChecked,steady.isChecked,music.isChecked || first.isChecked,compact.isChecked,first.isChecked,o.musicMode,o.noteSensitivity,manual.isChecked || first.isChecked))
                 }.show()
         }
     }
