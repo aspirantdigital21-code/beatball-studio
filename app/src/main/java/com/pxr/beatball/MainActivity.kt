@@ -477,6 +477,7 @@ class MainActivity : AppCompatActivity() {
         lookPage.addView(backgroundRow)
         backgroundRow.addView(TextView(this).apply{setText(R.string.background)},LinearLayout.LayoutParams(dp(105),-2))
         val backgroundSpinner=com.pxr.beatball.ui.SelectedSpinner(this).apply{
+            pickerTitle="Built-in background"
             adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,backgroundNames.map{getString(it)})
             setSelection(backgroundIds.indexOfFirst{it.name==settings.backgroundId}+1)
         }
@@ -551,6 +552,7 @@ class MainActivity : AppCompatActivity() {
         brandingPage.addView(titleInput, LinearLayout.LayoutParams(-1, -2))
         pathRow.addView(TextView(this).apply { setText(R.string.path_style) },LinearLayout.LayoutParams(dp(105),-2))
         val spinner=com.pxr.beatball.ui.SelectedSpinner(this).apply {
+            pickerTitle="Path style"
             adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,pathLabels.map { getString(it) } + DirectionalPaths.styles.map { DirectionalPaths.label(it) })
             setSelection(paths.indexOf(settings.path))
         }
