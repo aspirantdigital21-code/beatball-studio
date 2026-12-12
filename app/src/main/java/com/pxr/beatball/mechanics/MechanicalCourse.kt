@@ -22,7 +22,7 @@ internal class MechanicalCourse private constructor(
 ) {
     data class Pose(val x:Float,val y:Float,val angle:Float)
     data class Segment(val kind:Mechanism,val from:PadContact.Point,val to:PadContact.Point,
-                       val curve:(Float)->PadContact.Point) {
+                       val transfer:MechanicalTransfer?=null,val curve:(Float)->PadContact.Point) {
         fun at(u:Float):PadContact.Point=when {
             u<=0f->from
             u>=1f->to
@@ -44,10 +44,12 @@ internal class MechanicalCourse private constructor(
         }
     }
     private data class MovingPad(val kind:Mechanism,val base:PadContact.Pad,val tilt:Float,
-        val time:Double,val before:Double,val after:Double,val amount:Float,val direction:Float) {
+        val time:Double,val before:Double,val after:Double,val amount:Float,val direction:Float,
+        val transfer:MechanicalTransfer) {
         fun pose(t:Double):Pose {
             val age=t-time
-            val span=if(age<0) before else after
+            if(age>=0.0) return transfer.support((age/after).toFloat().coerceIn(0f,1f))
+            val span=before
             if(span<=0.0) return Pose(base.centerX,base.centerY,tilt)
             val u=(abs(age)/span).coerceIn(0.0,1.0).toFloat()
             // C1 pulse: exactly stationary in contact pose at the beat and at the window edge.
@@ -130,7 +132,10 @@ internal class MechanicalCourse private constructor(
                     last=p
                     for(j in near) {
                         val pad=basePads[j]
-                        if(pad!=null && pad.clearance(p)<(if(seg.guide && j!=i && j!=i+1) .12f else -.002f)) return false
+                        if(pad!=null) {
+                            val clearance=if(j==i && seg.transfer!=null) movingClear(p,pad,seg.transfer.support(u)) else pad.clearance(p)
+                            if(clearance<(if(seg.guide && j!=i && j!=i+1) .12f else -.002f)) return false
+                        }
                         if(j!=i && j!=i+1 && hardware[j].any{it.clearance(p,radius)<-.003f}) return false
                         val guide=guides.getOrNull(j)
                         if(guide!=null && guide.clearance(WallMechanics.Point(p.x,p.y),p.z)<0f) return false
@@ -176,23 +181,10 @@ internal class MechanicalCourse private constructor(
                         }
                     }
                 }
-                // Powered contacts modify the incoming/outgoing trajectory, not merely the pad animation.
-                return Segment(kind,a,b) { u ->
-                    val p=legacy(i,u);val e=4f*u*(1f-u)
-                    val side=direction*amp
-                    when(kind) {
-                        Mechanism.SPRING -> PadContact.Point(p.x,p.y+.52f*amp*e,p.z)
-                        Mechanism.FLIPPER -> PadContact.Point(p.x+side*.30f*e*(1f-u),p.y+.25f*amp*e,p.z)
-                        Mechanism.HINGE -> PadContact.Point(p.x+side*.15f*e,p.y+.12f*amp*e,p.z)
-                        Mechanism.ROTOR -> PadContact.Point(p.x+side*.23f*e,p.y+.18f*amp*e,p.z)
-                        Mechanism.SHUTTLE -> PadContact.Point(p.x+side*.32f*e,p.y,p.z)
-                        Mechanism.ELEVATOR -> PadContact.Point(p.x,p.y+.27f*amp*e,p.z)
-                        Mechanism.PENDULUM -> PadContact.Point(p.x+side*.26f*e*(1f-2f*u),p.y+.12f*amp*e,p.z)
-                        Mechanism.SEESAW -> PadContact.Point(p.x+side*.14f*e,p.y+.20f*amp*e,p.z)
-                        Mechanism.GATE -> PadContact.Point(p.x+side*.16f*e,p.y+.08f*amp*e,p.z)
-                        else -> p
-                    }
-                }
+                val source=basePads[i] ?: return null
+                val target=basePads[i+1] ?: return null
+                val transfer=MechanicalTransfer(kind,source,tilts[i],direction,amp,dt)
+                return Segment(kind,a,b,transfer) { u -> transfer.flight(target,u) }
             }
             // Only isolated legacy bounce segments are candidates. Never rewrite an existing pipe/ladder/rail.
             for(i in 0 until n-1) {
@@ -218,11 +210,11 @@ internal class MechanicalCourse private constructor(
                 if(segments.getOrNull(i-1)?.guide==true || moving.getOrNull(i-1)!=null) {segments[i]=null;continue}
                 val base=basePads[i] ?: continue
                 val before=if(i>0) (beats[i]-beats[i-1]).coerceAtMost(.65) else 0.0
-                val after=(beats[i+1]-beats[i]).coerceAtMost(.65)
+                val after=beats[i+1]-beats[i]
                 if((i>0 && before<.16)||after<.16) {segments[i]=null;continue}
                 val direction=if(anchors[i+1].x>=anchors[i].x) 1f else -1f
                 for(factor in floatArrayOf(1f,.65f,.35f)) {
-                    val pad=MovingPad(seg.kind,base,tilts[i],beats[i],before,after,intensity*factor,direction)
+                    val pad=MovingPad(seg.kind,base,tilts[i],beats[i],before,after,intensity*factor,direction,seg.transfer ?: continue)
                     var safe=true
                     for(j in max(0,i-1)..i) {
                         val dt=beats[j+1]-beats[j]
