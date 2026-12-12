@@ -47,7 +47,7 @@ class BeatView(
     private var currentPresets = PresetSelection()
     fun setPresetSelection(value: PresetSelection) {
         val next=value.normalized()
-        if(next==currentPresets) return
+        if(next==currentPresets) { requestRender();return }
         currentPresets=next
         stage?.setPresetSelection(next)
         fallback2d?.renderer?.setPresetSelection(next)
@@ -82,7 +82,10 @@ class BeatView(
     private var lastHudNs = 0L
     private val previewStats=com.pxr.beatball.render3d.PreviewStats()
     private var framePending=false
-    private var pausedRetries=0
+    private var requestedRevision=1L
+    private var presentedRevision=0L
+    private var pausedSettleFrames=0
+    private var surfaceReady=false
     private var lastSceneTime: Double?=null
     private fun scheduleFrame() {
         if(attached && stage!=null && !framePending) {
@@ -110,8 +113,8 @@ class BeatView(
             val s=stage
             val helper=uiHelper
             val isPlaying=playing()
-            var retry=false
-            if(s!=null && helper!=null && helper.isReadyToRender) {
+            if(s!=null && helper!=null && helper.isReadyToRender && surfaceReady) {
+                val revision=requestedRevision
                 val began=System.nanoTime()
                 val hasStarted=started()
                 // The audio clock is the master. HUD and 3D use the same submitted timestamp.
@@ -119,21 +122,20 @@ class BeatView(
                 val refresh=display?.refreshRate?.takeIf{it.isFinite() && it>=30f} ?: 60f
                 val lead=if(isPlaying) (1.0/refresh).coerceIn(.008,.025) else 0.0
                 val t=if(hasStarted) time()+offset+lead else intro
-                val accepted=s.renderFrame(t,hasStarted,frameTimeNanos)
+                val accepted=s.renderFrame(t,hasStarted,frameTimeNanos,isPlaying)
                 if(isPlaying) previewStats.record(frameTimeNanos,System.nanoTime()-began,accepted)?.let {
                     android.util.Log.i("BeatBallPerf",it)
                 } else previewStats.reset()
                 if(accepted) {
                     lastSceneTime=t
-                    pausedRetries=0
+                    presentedRevision=revision
+                    if(!isPlaying && pausedSettleFrames>0) pausedSettleFrames--
                     if(!isPlaying || frameTimeNanos-lastHudNs>=50_000_000L) {
                         lastHudNs=frameTimeNanos;hudView.invalidate()
                     }
-                } else if(!isPlaying && pausedRetries<5) {
-                    pausedRetries++;retry=true
                 }
             }
-            if(isPlaying || retry) scheduleFrame()
+            if(surfaceReady && helper?.isReadyToRender==true && (isPlaying || presentedRevision!=requestedRevision || pausedSettleFrames>0)) scheduleFrame()
         }
     }
 
@@ -151,10 +153,12 @@ class BeatView(
             helper.renderCallback = object : UiHelper.RendererCallback {
                 override fun onNativeWindowChanged(surface: Surface) {
                     createdStage.attachSurface(surface)
+                    surfaceReady=true
                     if (sv.width > 0 && sv.height > 0) createdStage.resize(sv.width, sv.height)
                     requestRender()
                 }
                 override fun onDetachedFromSurface() {
+                    surfaceReady=false
                     createdStage.detachSurface()
                 }
                 override fun onResized(width: Int, height: Int) {
@@ -162,8 +166,8 @@ class BeatView(
                     requestRender()
                 }
             }
-            helper.attachTo(sv)
             uiHelper = helper
+            helper.attachTo(sv)
         } else {
             android.widget.Toast.makeText(context,"3D renderer unavailable; using 2D preview",android.widget.Toast.LENGTH_LONG).show()
             val fb = FallbackCanvasView(context)
@@ -202,6 +206,17 @@ class BeatView(
         requestRender()
     }
 
+    fun applyBackgroundSelection(id:BackgroundId?,value:PresetSelection) {
+        currentBackground=id
+        aiBackgroundPath=null
+        currentPresets=value.normalized()
+        stage?.setBackground(id)
+        stage?.setPresetSelection(currentPresets)
+        fallback2d?.renderer?.setBackground(id)
+        fallback2d?.renderer?.setPresetSelection(currentPresets)
+        requestRender()
+    }
+
     fun setBackground(id: BackgroundId?) {
         currentBackground = id
         aiBackgroundPath = null
@@ -234,7 +249,8 @@ class BeatView(
     private fun requestRender() {
         fallback2d?.invalidate()
         hudView.invalidate()
-        pausedRetries=0
+        requestedRevision++
+        pausedSettleFrames=2
         scheduleFrame()
     }
 
