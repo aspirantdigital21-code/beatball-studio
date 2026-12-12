@@ -68,10 +68,11 @@ internal class RotaryCarrier private constructor(
         // depth jaws grip the marble at its equator rather than intersecting it.
         out.add(Bar(pivot,p,-.42,.065))
         out.add(Bar(pivot+V2(-.12,0.0),pivot+V2(.12,0.0),-.42,.10))
+        val half=ballRadius+.075
         for(z in doubleArrayOf(-jawZ,jawZ)) {
-            out.add(Bar(p+V2(-.19,0.0),p+V2(.19,0.0),z,JAW_RADIUS))
-            out.add(Bar(p+V2(-.19,-.14),p+V2(-.19,.14),z,.028))
-            out.add(Bar(p+V2(.19,-.14),p+V2(.19,.14),z,.028))
+            out.add(Bar(p+V2(-half,0.0),p+V2(half,0.0),z,JAW_RADIUS))
+            out.add(Bar(p+V2(-half,-.14),p+V2(-half,.14),z,.028))
+            out.add(Bar(p+V2(half,-.14),p+V2(half,.14),z,.028))
         }
         // Back plate and a pair of depth-spanning jaws form a visible connected gripper.
         for(side in doubleArrayOf(-1.0,1.0)) {
