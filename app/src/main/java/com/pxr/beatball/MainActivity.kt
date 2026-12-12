@@ -1152,9 +1152,10 @@ class MainActivity : AppCompatActivity() {
             savedRun = savedRun?.copy(path=path)
             player.reset()
             beatView.setTimeline(timeline)
-            ready = if(settings.studioOptions.physicsV2.enabled && settings.studioOptions.physicsV2.musicFirst) beatView.physicsV2Ready() else timeline.beats.size >= 2
+            ready = timeline.beats.size >= 2 || (settings.studioOptions.physicsV2.musicFirst && (timeline.music?.notes?.size ?: 0)>=2)
             if (r != null) {
-                info.text = if (ready) getString(R.string.stats, r.beats.size, r.bpm) else getString(R.string.not_enough)
+                info.text = if (settings.studioOptions.physicsV2.enabled && settings.studioOptions.physicsV2.musicFirst) beatView.physicsV2Status()
+                else if (ready) getString(R.string.stats, r.beats.size, r.bpm) else getString(R.string.not_enough)
             }
             sync()
         }
