@@ -494,7 +494,7 @@ class FilamentStage(
     fun physicsV2Status():String=when {
         !studioOptions.physicsV2.enabled -> "Original engine"
         planarCourse -> "Physics V2 requires Wall course geometry"
-        timeline.beats.size<2 -> "Physics V2 enabled • load a song"
+        timeline.beats.size<2 && (timeline.music?.notes?.size ?: 0)<2 -> "Physics V2 enabled • load a song"
         physicsCourse==null -> "Physics V2 could not fit a safe course; choose Original or change beat detection"
         else -> physicsCourse!!.status()
     }
@@ -917,7 +917,7 @@ class FilamentStage(
     /** Foley events from the retained wall guides, not the requested guides that may have been rejected. */
     internal fun mechanicalEvents(offset: Double): List<MechanicalAudio.Event> {
         if (physicsRequested) return physicsCourse?.let { course ->
-            if(course.musicCues.isNotEmpty()) return course.musicCues.map {
+            if(course.musicCues.isNotEmpty()) return course.musicCues.filter { it.scored || course.musicalMap?.frameAt(it.t)?.quiet!=true }.map {
                 val kind=when(it.kind) {
                     "rail entry" -> MechanicalAudio.Kind.TUBE
                     "rail exit" -> MechanicalAudio.Kind.ROLL
