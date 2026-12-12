@@ -9,7 +9,7 @@ import com.pxr.beatball.ui.SettingsStore
 object PhysicsPanel {
     fun attach(context:Context,parent:LinearLayout,store:SettingsStore,onChange:()->Unit) {
         val button=Button(context).apply {isAllCaps=false}
-        fun refresh(){button.text=if(store.studioOptions.physicsV2.enabled) "Course engine • Physics V2" else "Course engine • Original"}
+        fun refresh(){button.text=if(store.studioOptions.physicsV2.enabled) (if(store.studioOptions.physicsV2.advanced) "Course engine • Advanced mechanics" else "Course engine • Physics V2") else "Course engine • Original"}
         refresh();parent.addView(button,LinearLayout.LayoutParams(-1,-2))
         button.setOnClickListener {
             val o=store.studioOptions.physicsV2
@@ -25,8 +25,10 @@ object PhysicsPanel {
             val rails=CheckBox(context).apply {text="Curved rolling rails";isChecked=o.rails}
             val hinges=CheckBox(context).apply {text="Hinged paddles";isChecked=o.hinges}
             root.addView(rails);root.addView(hinges)
+            val advanced=CheckBox(context).apply {text="Advanced: variable bounces, spring, flipper, S-bend & scoop";isChecked=o.advanced}
+            root.addView(advanced)
             root.addView(TextView(context).apply {
-                text="V2 builds its own descending wall course. Path presets and pad shapes apply to Original mode; V2 retains selected colors/materials. Dense music notes share a physical contact cadence; the audio track is unchanged."
+                text="V2 builds its own descending wall course. Path presets and pad shapes apply to Original mode; V2 retains selected colors/materials. Advanced uses the same gravity solver with additional powered contacts and track shapes. Turn it off for the tested Build 92 motion. Dense notes share a contact cadence; audio is unchanged."
             })
             fun save(value:PhysicsOptions) {
                 if(value.enabled && store.planarCourse) {
@@ -38,7 +40,7 @@ object PhysicsPanel {
             }
             AlertDialog.Builder(context).setTitle("Independent physics engine").setView(root)
                 .setNegativeButton("Cancel",null).setPositiveButton("Apply"){_,_->
-                    save(PhysicsOptions(modes.checkedRadioButtonId==v2.id,rails.isChecked,hinges.isChecked))
+                    save(PhysicsOptions(modes.checkedRadioButtonId==v2.id,rails.isChecked,hinges.isChecked,advanced.isChecked))
                 }.show()
         }
     }
