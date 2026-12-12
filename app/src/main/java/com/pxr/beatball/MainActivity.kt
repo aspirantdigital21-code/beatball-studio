@@ -215,7 +215,7 @@ class MainActivity : AppCompatActivity() {
         settings=SettingsStore(this); sensitivity=settings.sensitivity*.05
         player=PlayerController(this){sync()}
         val root=FrameLayout(this); beatView=BeatView(this,{player.time},{player.playing},{player.started}); root.addView(beatView,FrameLayout.LayoutParams(-1,-1))
-        beatView.offset=(settings.offset-40)*.005; beatView.zoom=.75f+settings.zoom*.01f; beatView.trailLength=settings.trail
+        beatView.offset=settings.syncOffsetMs/1000.0; beatView.zoom=if(settings.studioOptions.physicsV2.manualZoom) settings.manualZoomPercent/100f else .75f+settings.zoom*.01f; beatView.trailLength=settings.trail
         beatView.overlayConfig = OverlayConfig(title = settings.overlayTitle, showProgress=false, showCounter=false)
         beatView.setTheme(ThemeRegistry.find(settings.themeId))
         beatView.setPresetSelection(settings.presetSelection())
@@ -478,6 +478,7 @@ class MainActivity : AppCompatActivity() {
         if(beatView.supportsRealisticMode) com.pxr.beatball.mechanicsv2.PhysicsPanel.attach(this,pathPage,settings) {
             player.pause()
             beatView.setStudioOptions(settings.studioOptions)
+            if(settings.studioOptions.physicsV2.manualZoom) beatView.zoom=settings.manualZoomPercent/100f
             Toast.makeText(this,beatView.physicsV2Status(),Toast.LENGTH_LONG).show()
         }
         val backgroundIds=BackgroundId.values()
@@ -590,8 +591,74 @@ class MainActivity : AppCompatActivity() {
         })
         fun slider(page: LinearLayout,label: Int,max: Int,initial: Int,changed:(Int)->Unit) { val r=LinearLayout(this); page.addView(r); r.gravity=Gravity.CENTER_VERTICAL; r.addView(TextView(this).apply { setText(label) },LinearLayout.LayoutParams(dp(105),-2)); r.addView(SeekBar(this).apply { sliders.add(this);this.max=max; progress=initial; setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener { override fun onProgressChanged(bar:SeekBar?,value:Int,fromUser:Boolean){if(fromUser)changed(value)}; override fun onStartTrackingTouch(bar:SeekBar?){}; override fun onStopTrackingTouch(bar:SeekBar?){} }) },LinearLayout.LayoutParams(0,-2,1f)) }
         slider(syncPage, R.string.sensitivity,60,settings.sensitivity){settings.sensitivity=it; sensitivity=it*.05; repick()}
-        slider(syncPage, R.string.offset,80,settings.offset){settings.offset=it; beatView.offset=(it-40)*.005}
-        slider(cameraPage, R.string.zoom,50,settings.zoom){settings.zoom=it; beatView.zoom=.75f+it*.01f}
+        val offsetLabel=TextView(this).apply {text="Sync offset: ${settings.syncOffsetMs} ms"}
+        syncPage.addView(offsetLabel)
+        val offsetBar=SeekBar(this).apply {max=200;progress=(settings.syncOffsetMs+500)/5}
+        syncPage.addView(offsetBar)
+        offsetBar.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar:SeekBar?,value:Int,user:Boolean) {
+                val ms=value*5-500;offsetLabel.text="Sync offset: $ms ms"
+                if(user) {settings.syncOffsetMs=ms;beatView.offset=ms/1000.0}
+            }
+            override fun onStartTrackingTouch(bar:SeekBar?)=Unit
+            override fun onStopTrackingTouch(bar:SeekBar?)=Unit
+        })
+        syncPage.addView(Button(this).apply {text="Reset sync offset";setOnClickListener {
+            settings.syncOffsetMs=0;beatView.offset=0.0;offsetBar.progress=100
+        }})
+        val musicModes=MusicMode.entries
+        val musicModeButton=Button(this)
+        fun refreshMusicMode(){musicModeButton.text="Music First mode: ${settings.studioOptions.physicsV2.musicMode.name}"}
+        refreshMusicMode();syncPage.addView(musicModeButton)
+        musicModeButton.setOnClickListener {
+            val labels=arrayOf("Combined","Dominant melody (vocal/instrument proxy)","Rhythm / bass / percussion","Instrumental emphasis (estimated)")
+            androidx.appcompat.app.AlertDialog.Builder(this).setTitle("Music emphasis")
+                .setSingleChoiceItems(labels,settings.studioOptions.physicsV2.musicMode.ordinal){dialog,index->
+                    val o=settings.studioOptions
+                    settings.studioOptions=o.copy(physicsV2=o.physicsV2.copy(musicMode=musicModes[index]))
+                    player.pause();beatView.setStudioOptions(settings.studioOptions)
+                    refreshMusicMode();dialog.dismiss()
+                    Toast.makeText(this,beatView.physicsV2Status(),Toast.LENGTH_LONG).show()
+                }.setNegativeButton("Cancel",null).show()
+        }
+        val noteLabel=TextView(this).apply {text="Music note sensitivity: ${settings.studioOptions.physicsV2.noteSensitivity}%"}
+        syncPage.addView(noteLabel)
+        val noteBar=SeekBar(this).apply {max=100;progress=settings.studioOptions.physicsV2.noteSensitivity}
+        syncPage.addView(noteBar)
+        noteBar.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar:SeekBar?,value:Int,user:Boolean){noteLabel.text="Music note sensitivity: $value%"}
+            override fun onStartTrackingTouch(bar:SeekBar?)=Unit
+            override fun onStopTrackingTouch(bar:SeekBar?) {
+                val o=settings.studioOptions
+                settings.studioOptions=o.copy(physicsV2=o.physicsV2.copy(noteSensitivity=noteBar.progress))
+                player.pause();beatView.setStudioOptions(settings.studioOptions)
+                Toast.makeText(this@MainActivity,beatView.physicsV2Status(),Toast.LENGTH_LONG).show()
+            }
+        })
+        val zoomLabel=TextView(this).apply {text="Camera zoom: %.2fx".format(settings.manualZoomPercent/100f)}
+        cameraPage.addView(zoomLabel)
+        val zoomBar=SeekBar(this).apply {max=250;progress=settings.manualZoomPercent-50}
+        cameraPage.addView(zoomBar)
+        fun applyManualZoom(factor:Float) {
+            val pct=(factor*100).roundToInt().coerceIn(50,300)
+            settings.manualZoomPercent=pct
+            val o=settings.studioOptions
+            if(o.physicsV2.enabled && !o.physicsV2.manualZoom) {
+                settings.studioOptions=o.copy(physicsV2=o.physicsV2.copy(manualZoom=true))
+                beatView.setStudioOptions(settings.studioOptions)
+            }
+            settings.zoom=(pct-75).coerceIn(0,50)
+            beatView.zoom=if(o.physicsV2.enabled) pct/100f else .75f+settings.zoom*.01f
+            zoomBar.progress=pct-50
+            zoomLabel.text="Camera zoom: %.2fx".format(beatView.zoom)
+        }
+        zoomBar.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar:SeekBar?,value:Int,user:Boolean){if(user) applyManualZoom((value+50)/100f)}
+            override fun onStartTrackingTouch(bar:SeekBar?)=Unit
+            override fun onStopTrackingTouch(bar:SeekBar?)=Unit
+        })
+        beatView.onZoomGesture={applyManualZoom(it)}
+        cameraPage.addView(Button(this).apply {text="Reset zoom • 1x";setOnClickListener{applyManualZoom(1f)}})
         slider(effectsPage, R.string.trail_length,46,settings.trail){settings.trail=it; beatView.trailLength=it}
         accent(ThemeRegistry.find(settings.themeId).accent)
         var fraction=settings.studioPanelHeight/100f
