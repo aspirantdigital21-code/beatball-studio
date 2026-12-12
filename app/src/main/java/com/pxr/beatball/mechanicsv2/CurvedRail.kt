@@ -6,7 +6,13 @@ import kotlin.math.*
  * the tangent (solid sphere rolling inertia), not an interpolation between beat points. */
 internal class CurvedRail private constructor(override val start:Double,override val end:Double,
     val entry:BallState,val radius:Double,val direction:Double,private val theta0:Double,
-    private val distances:DoubleArray,private val speeds:DoubleArray):Travel {
+    private val distances:DoubleArray,private val speeds:DoubleArray):RollingGuide {
+    override val label="CURVED_RAIL"
+    override fun travelled(t:Double):Double {
+        val f=((t-start)/(end-start)).coerceIn(0.0,1.0)*distances.lastIndex
+        val i=f.toInt().coerceAtMost(distances.lastIndex-1)
+        return distances[i]+(distances[i+1]-distances[i])*(f-i)
+    }
     private val duration=end-start
     private fun theta(s:Double)=theta0+s/radius
     private fun point(s:Double):V2 {
@@ -21,7 +27,7 @@ internal class CurvedRail private constructor(override val start:Double,override
         val a=theta(s)
         return BallState(point(s),V2(direction*cos(a)*v,sin(a)*v))
     }
-    fun wire(t:Double,ballRadius:Double,zOffset:Double):V2 {
+    override fun wire(t:Double,ballRadius:Double,zOffset:Double):V2 {
         val b=at(t);val tangent=b.v.unit()
         val normal=V2(-tangent.y*direction,tangent.x*direction)
         val separation=sqrt(((ballRadius+.020).pow(2)-zOffset*zOffset).coerceAtLeast(.001))
