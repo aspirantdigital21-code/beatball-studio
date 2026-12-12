@@ -1221,7 +1221,7 @@ class MainActivity : AppCompatActivity() {
             audioUri = currentAudioUri,
             durationSec = dur,
             realisticMode = beatView.realisticMode,
-            mechanicalAudio = beatView.realisticMode && mechanicalAudioExport,
+            mechanicalAudio = (beatView.realisticMode || settings.studioOptions.physicsV2.enabled) && mechanicalAudioExport,
             planarCourse = beatView.planarCourse,
             aiBackgroundPath = beatView.aiBackgroundPath,
             propDirection = beatView.propDirection,
