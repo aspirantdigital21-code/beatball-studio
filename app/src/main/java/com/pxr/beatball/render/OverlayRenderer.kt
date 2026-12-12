@@ -9,8 +9,8 @@ data class OverlayConfig(
     val enabled: Boolean = true,
     val title: String = "",
     val subtitle: String = "",
-    val showProgress: Boolean = true,
-    val showCounter: Boolean = true
+    val showProgress: Boolean = false,
+    val showCounter: Boolean = false
 )
 
 class OverlayRenderer {
@@ -42,84 +42,23 @@ class OverlayRenderer {
         if (!config.enabled || w <= 0 || h <= 0) return
         val unit = w / 1080f
 
-        if (config.showProgress && duration > 0.1) {
-            val segs = sectionCount.coerceIn(1, 8)
-            val totalW = w * 0.74f
-            val gap = 10f * unit
-            val segW = (totalW - gap * (segs - 1)) / segs
-            val barH = 8f * unit
-            val startX = (w - totalW) * 0.5f
-            val top = h * 0.045f
-            val frac = (t / duration).coerceIn(0.0, 1.0).toFloat()
-            val progressTotal = frac * segs
-
-            for (s in 0 until segs) {
-                val left = startX + s * (segW + gap)
-                bgPaint.color = 0x42ffffff
-                rect.set(left, top, left + segW, top + barH)
-                c.drawRoundRect(rect, barH, barH, bgPaint)
-
-                val fill = (progressTotal - s).coerceIn(0f, 1f)
-                if (fill > 0f) {
-                    bgPaint.color = if (s == section.coerceIn(0, segs - 1)) ColorUtils.blendARGB(accent, Color.WHITE, .22f) else accent
-                    rect.set(left, top, left + segW * fill, top + barH)
-                    c.drawRoundRect(rect, barH, barH, bgPaint)
-                }
-            }
-        }
-
-        val cleanTitle = config.title.trim()
-        val displaySection = (if (sectionCount > 1) section else if (beatIndex >= 0) beatIndex / 16 else 0) + 1
-        val counterText = String.format("%02d", displaySection)
-
-        if (cleanTitle.isNotEmpty()) {
-            titlePaint.textSize = 44f * unit
-            badgePaint.textSize = 32f * unit
-            subPaint.textSize = 26f * unit
-            val textW = titlePaint.measureText(cleanTitle)
-            val badgeW = if (config.showCounter) 68f * unit else 0f
-            val pillW = (textW + badgeW + 96f * unit).coerceAtMost(w * 0.88f)
-            val pillH = if (config.subtitle.isNotBlank()) 126f * unit else 86f * unit
-            val top = h * 0.072f
-            val cx = w * 0.5f
-            rect.set(cx - pillW * 0.5f, top, cx + pillW * 0.5f, top + pillH)
-
-            bgPaint.color = 0xb8101420.toInt()
-            c.drawRoundRect(rect, 44f * unit, 44f * unit, bgPaint)
-
-            strokePaint.strokeWidth = (2.4f + 1.6f * pulse.toFloat()) * unit
-            strokePaint.color = ColorUtils.setAlphaComponent(accent, (150 + 95 * pulse).toInt().coerceIn(0, 255))
-            c.drawRoundRect(rect, 44f * unit, 44f * unit, strokePaint)
-
-            val titleY = if (config.subtitle.isNotBlank()) top + 56f * unit else top + pillH * 0.5f + 15f * unit
-            if (config.showCounter) {
-                val bx = rect.left + 22f * unit
-                val by = top + (pillH - 48f * unit) * 0.5f
-                bgPaint.color = accent
-                c.drawRoundRect(bx, by, bx + 62f * unit, by + 48f * unit, 16f * unit, 16f * unit, bgPaint)
-                badgePaint.color = 0xff11141e.toInt()
-                c.drawText(counterText, bx + 31f * unit, by + 35f * unit, badgePaint)
-                c.drawText(cleanTitle, cx + 34f * unit, titleY, titlePaint)
-            } else {
-                c.drawText(cleanTitle, cx, titleY, titlePaint)
-            }
-            if (config.subtitle.isNotBlank()) {
-                c.drawText(config.subtitle, cx, top + 100f * unit, subPaint)
-            }
-        } else if (config.showCounter && sectionCount > 1) {
-            val bx = w * 0.07f
-            val by = h * 0.072f
-            val bw = 88f * unit
-            val bh = 74f * unit
-            bgPaint.color = 0xc8161a26.toInt()
-            rect.set(bx, by, bx + bw, by + bh)
-            c.drawRoundRect(rect, 18f * unit, 18f * unit, bgPaint)
-            strokePaint.strokeWidth = 3f * unit
-            strokePaint.color = accent
-            c.drawRoundRect(rect, 18f * unit, 18f * unit, strokePaint)
-            badgePaint.textSize = 40f * unit
-            badgePaint.color = Color.WHITE
-            c.drawText(counterText, bx + bw * 0.5f, by + bh * 0.5f + 14f * unit, badgePaint)
+        val cleanTitle=config.title.trim()
+        if(cleanTitle.isNotEmpty()) {
+            titlePaint.textSize=44f*unit
+            val maxText=w*.88f-72f*unit
+            val width=titlePaint.measureText(cleanTitle)
+            if(width>maxText && width>0f) titlePaint.textSize*=maxText/width
+            val pillW=(titlePaint.measureText(cleanTitle)+72f*unit).coerceAtMost(w*.88f)
+            val pillH=86f*unit
+            val top=h*.055f
+            val cx=w*.5f
+            rect.set(cx-pillW*.5f,top,cx+pillW*.5f,top+pillH)
+            bgPaint.color=0xb8101420.toInt()
+            c.drawRoundRect(rect,44f*unit,44f*unit,bgPaint)
+            strokePaint.strokeWidth=2.4f*unit
+            strokePaint.color=ColorUtils.setAlphaComponent(accent,190)
+            c.drawRoundRect(rect,44f*unit,44f*unit,strokePaint)
+            c.drawText(cleanTitle,cx,top+pillH*.5f-(titlePaint.ascent()+titlePaint.descent())*.5f,titlePaint)
         }
 
         if (instrument != null && sectionAge in 0.0..2.2) {
