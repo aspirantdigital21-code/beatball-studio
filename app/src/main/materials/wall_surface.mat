@@ -26,11 +26,11 @@ vertex {
 }
 fragment {
     highp float crispStep(highp float threshold, highp float v) {
-        highp float aa = max(fwidth(v) * 0.55, 0.0001);
+        highp float aa = max(fwidth(v) * (0.55 / max(materialParams.wallDetail.x, 0.5)), 0.0001);
         return smoothstep(threshold-aa, threshold+aa, v);
     }
     highp float lineMask(highp float d, highp float halfWidth, highp float edge) {
-        highp float aa = max(edge, fwidth(d)*0.55);
+        highp float aa = max(edge / max(materialParams.wallDetail.x, 0.5), fwidth(d)*0.55);
         return 1.0-smoothstep(halfWidth-aa,halfWidth+aa,d);
     }
     void material(inout MaterialInputs material) {
@@ -328,7 +328,7 @@ fragment {
         col = max(vec3(0.0), (col - vec3(.18)) * materialParams.wallLook.w + vec3(.18));
         col *= materialParams.wallLook.z;
         em *= materialParams.wallDetail.y;
-        roughness = clamp(roughness + (1.0-materialParams.wallDetail.w)*.25, .04, 1.0);
+        roughness = clamp(roughness + (1.0-materialParams.wallDetail.z)*.25, .04, 1.0);
 
         // Full bright HDR light-up at exact landing moment, then cleanly turns OFF!
         if (flash > 0.005) {
