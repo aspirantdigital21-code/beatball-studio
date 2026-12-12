@@ -16,6 +16,7 @@ import com.pxr.beatball.theme.BackgroundId
 import com.pxr.beatball.theme.Theme
 import com.pxr.beatball.theme.ThemeRegistry
 import com.pxr.beatball.theme.styles.PresetSelection
+import com.pxr.beatball.theme.styles.StudioOptions
 import kotlin.math.exp
 import kotlin.math.max
 
@@ -37,6 +38,12 @@ class BeatView(
     private val hudView = HudOverlayView(context)
 
     private var currentTheme: Theme = ThemeRegistry.default
+    private var currentStudio = StudioOptions()
+    fun setStudioOptions(value:StudioOptions) {
+        currentStudio=value
+        stage?.setStudioOptions(value)
+        requestRender()
+    }
     private var currentPresets = PresetSelection()
     fun setPresetSelection(value: PresetSelection) {
         val next=value.normalized()
@@ -243,6 +250,7 @@ class BeatView(
             FilamentStage(context, width, height).apply {
                 setTheme(currentTheme)
                 setPresetSelection(currentPresets)
+                setStudioOptions(currentStudio)
                 setPlanarCourse(this@BeatView.planarCourse)
                 setRealisticMode(this@BeatView.realisticMode)
                 setBackground(currentBackground)
