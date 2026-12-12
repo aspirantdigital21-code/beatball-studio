@@ -23,6 +23,7 @@ internal object MechanicalRendererBridge {
             .take(2).toList()
         // Current moving mechanism has priority over distant static rail segments.
         for(carrier in carriers) {
+            if(rails.any{it is LoopRail && t in it.start..it.end} && t !in carrier.start..carrier.end) continue
             if(course.linear.any {t in it.start..it.end} && t !in carrier.start..carrier.end) continue
             if(t !in carrier.start-.4..carrier.end+.4 && wires.isNotEmpty()) continue
             val bars=carrier.geometry(t)
@@ -35,14 +36,15 @@ internal object MechanicalRendererBridge {
             .sortedBy { if(t in it.start..it.end) 0.0 else min(abs(t-it.start),abs(t-it.end)) }
             .take(2).toList()
         for(machine in machines) {
+            if(rails.any{it is LoopRail && t in it.start..it.end} && t !in machine.start..machine.end) continue
             val bars=machine.geometry(t)
             if(wires.size+bars.size>64 || pins.size>=36) break
             for(b in bars) wires.add(Wire(b.a,b.b,b.z.toFloat(),b.radius.toFloat(),b.endZ.toFloat()))
             pins.add(machine.pivot)
         }
         for(r in rails) {
-            if(wires.size+28>64 || pins.size+4>36) continue
-            val n=14
+            val n=if(r is LoopRail) 28 else 14
+            if(wires.size+2*n>64 || pins.size+(n+3)/4>36) continue
             for(i in 0 until n) {
                 val a=r.wire(r.start+(r.end-r.start)*i/n,course.radius,.105)
                 val b=r.wire(r.start+(r.end-r.start)*(i+1)/n,course.radius,.105)
