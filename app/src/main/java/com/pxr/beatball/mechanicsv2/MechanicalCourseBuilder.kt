@@ -1,13 +1,14 @@
 package com.pxr.beatball.mechanicsv2
 
 import kotlin.math.*
+import com.pxr.beatball.audio.*
 
-data class PhysicsOptions(val enabled:Boolean=false,val rails:Boolean=true,val hinges:Boolean=true,val advanced:Boolean=false,val rotary:Boolean=false,val machines:Boolean=false,val steady:Boolean=false,val musicSync:Boolean=false,val compact:Boolean=false)
+data class PhysicsOptions(val enabled:Boolean=false,val rails:Boolean=true,val hinges:Boolean=true,val advanced:Boolean=false,val rotary:Boolean=false,val machines:Boolean=false,val steady:Boolean=false,val musicSync:Boolean=false,val compact:Boolean=false,val musicFirst:Boolean=false,val musicMode:MusicMode=MusicMode.COMBINED,val noteSensitivity:Int=75,val manualZoom:Boolean=false)
 
 internal class PhysicsCourse(
     val travels:List<Travel>,val pads:List<ContactPad>,val rails:List<RollingGuide>,
     val radius:Double,val sourceBeats:Int,val scoredContacts:Int,val advanced:Boolean=false,
-    val carriers:List<RotaryCarrier> = emptyList(),val linear:List<LinearCarrier> = emptyList(),val musicCues:List<MusicContactClock.Cue> = emptyList(),val compactCadence:Boolean=false
+    val carriers:List<RotaryCarrier> = emptyList(),val linear:List<LinearCarrier> = emptyList(),val musicCues:List<MusicContactClock.Cue> = emptyList(),val compactCadence:Boolean=false,val musicalMap:MusicMap?=null,val directorStatus:String=""
 ) {
     val first get()=travels.first().start
     val last get()=travels.last().end
@@ -48,7 +49,7 @@ internal class PhysicsCourse(
         val types=pads.groupingBy{it.kind}.eachCount().entries.joinToString { "${it.key.name}=${it.value}" }
         val guides=rails.groupingBy{it.label}.eachCount().entries.joinToString { "${it.key}=${it.value}" }
         val sync=if(musicCues.isNotEmpty()) " • Sync ${musicCues.count{it.scored}}/${musicCues.size} cues • ${if(compactCadence) "compact" else "standard"} cadence" else ""
-        return "${if(advanced) "Advanced" else "V2"} • $types • $guides • ROTARY=${carriers.count{!it.fullTurn}} WHEEL=${carriers.count{it.fullTurn}} ${linear.groupingBy{it.kind}.eachCount()} • $scoredContacts/$sourceBeats music beats used$sync"
+        return "${if(advanced) "Advanced" else "V2"} • $types • $guides • ROTARY=${carriers.count{!it.fullTurn}} WHEEL=${carriers.count{it.fullTurn}} ${linear.groupingBy{it.kind}.eachCount()} • $scoredContacts/$sourceBeats music beats used$sync $directorStatus"
     }
     fun lastCapture(t:Double):Travel?=listOfNotNull(carriers.lastOrNull { it.start<=t+1e-9 },linear.lastOrNull { it.start<=t+1e-9 }).maxByOrNull { it.start }
     fun lastContact(t:Double):ContactPad? {
