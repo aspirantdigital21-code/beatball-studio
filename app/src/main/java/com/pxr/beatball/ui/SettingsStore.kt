@@ -50,6 +50,14 @@ class SettingsStore(context: Context) {
     var studioOptions: StudioOptions
         get() = StudioCodec.decode(prefs.getString("studioOptionsV1",null))
         set(value) { prefs.edit().putString("studioOptionsV1",StudioCodec.encode(value)).apply() }
+    var studioPanelHeight: Int
+        get() = prefs.getInt("studioPanelHeight",88).coerceIn(15,90)
+        set(value) { prefs.edit().putInt("studioPanelHeight",value.coerceIn(15,90)).apply() }
+    var studioTab: Int
+        get() = prefs.getInt("studioTab",0).coerceIn(0,7)
+        set(value) { prefs.edit().putInt("studioTab",value.coerceIn(0,7)).apply() }
+    fun studioScroll(tab:Int)=prefs.getInt("studioScrollV2_$tab",0).coerceAtLeast(0)
+    fun saveStudioScroll(tab:Int,y:Int) { prefs.edit().putInt("studioScrollV2_$tab",y.coerceAtLeast(0)).apply() }
     var pathStyle: PathStyle
         get() = path
         set(value) { path = value }
