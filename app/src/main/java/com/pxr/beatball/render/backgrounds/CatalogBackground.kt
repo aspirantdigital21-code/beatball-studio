@@ -2,16 +2,17 @@ package com.pxr.beatball.render.backgrounds
 
 import android.graphics.*
 import com.pxr.beatball.theme.styles.BackgroundPreset
+import com.pxr.beatball.theme.styles.BackgroundLook
 import kotlin.math.*
 
 /** Lightweight Canvas approximation for devices where Filament cannot initialize. */
-internal class CatalogBackground(private val preset: BackgroundPreset): Background {
+internal class CatalogBackground(private val preset: BackgroundPreset,private val look: BackgroundLook=BackgroundLook()): Background {
     private val paint=Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val tile=TilesBackground.SIZE
-    private val bitmap=Bitmap.createBitmap(128,128,Bitmap.Config.ARGB_8888)
+    private val bitmap=Bitmap.createBitmap(512,512,Bitmap.Config.ARGB_8888)
     private val shader: BitmapShader
     init {
-        val c=Canvas(bitmap);c.drawColor(preset.a)
+        val c=Canvas(bitmap);c.drawColor(preset.a);c.scale(4f,4f)
         val p=Paint(Paint.ANTI_ALIAS_FLAG);val kind=preset.mode.toInt()-30
         val n=3+kind%5;val step=128f/n
         for (i in 0 until n) for(j in 0 until n) {
@@ -31,12 +32,16 @@ internal class CatalogBackground(private val preset: BackgroundPreset): Backgrou
             }
         }
         shader=BitmapShader(bitmap,Shader.TileMode.REPEAT,Shader.TileMode.REPEAT)
-        shader.setLocalMatrix(Matrix().apply { setScale(tile/128f,tile/128f) })
+        shader.setLocalMatrix(Matrix().apply { val k=tile/512f*100f/look.scale;setScale(k,k);postRotate(look.rotation.toFloat()) })
+    }
+    init {
+        val ct=look.contrast/100f;val br=look.brightness/100f;val m=ct*br;val shift=128f*(1f-ct)*br
+        paint.colorFilter=ColorMatrixColorFilter(floatArrayOf(m,0f,0f,0f,shift,0f,m,0f,0f,shift,0f,0f,m,0f,shift,0f,0f,0f,1f,0f))
     }
     override fun draw(c:Canvas,i0:Int,i1:Int,j0:Int,j1:Int) = drawBeat(c,i0,i1,j0,j1,0.0)
     override fun drawBeat(c:Canvas,i0:Int,i1:Int,j0:Int,j1:Int,pulse:Double) {
         val l=i0*tile;val t=j0*tile;val r=(i1+1)*tile;val b=(j1+1)*tile
         paint.shader=shader;paint.alpha=255;c.drawRect(l,t,r,b,paint);paint.shader=null
-        paint.color=preset.accent;paint.alpha=(pulse.coerceIn(0.0,1.0)*preset.pulseStrength*90).toInt();c.drawRect(l,t,r,b,paint);paint.alpha=255
+        paint.color=preset.accent;paint.alpha=(pulse.coerceIn(0.0,1.0)*preset.pulseStrength*90*look.glow/100f).toInt();c.drawRect(l,t,r,b,paint);paint.alpha=255
     }
 }
