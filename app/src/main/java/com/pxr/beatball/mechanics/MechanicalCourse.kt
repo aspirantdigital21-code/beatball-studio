@@ -30,7 +30,7 @@ internal class MechanicalCourse private constructor(
         }
         val guide get()=kind.guide
         val pipe get()=kind==Mechanism.LOOP || kind==Mechanism.SPIRAL
-        val steps get()=if(pipe) 24 else 12
+        val steps get()=if(pipe) 32 else 12
         /** The same centerline used for playback is used to build track geometry. */
         fun trackAt(u:Float,radius:Float):PadContact.Point {
             val p=at(u)
@@ -154,10 +154,12 @@ internal class MechanicalCourse private constructor(
                 val direction=if(dx>=0) 1f else -1f
                 val dt=beats[i+1]-beats[i]
                 if(kind.guide) {
-                    if(dt<if(kind==Mechanism.LOOP||kind==Mechanism.SPIRAL) .82 else .50) return null
+                    if(dt < (if(kind==Mechanism.LOOP||kind==Mechanism.SPIRAL) .82 else .50)) return null
                     if(length<.75f) return null
                     val source=basePads[i] ?: return null
                     val target=basePads[i+1] ?: return null
+                    if(kind==Mechanism.LOOP || kind==Mechanism.SPIRAL)
+                        return Segment(kind,a,b,curve=MechanicalTrackCurves.turn(kind,source,target,amp))
                     val h=(length*.27f).coerceIn(.28f,.85f)
                     val c1=PadContact.Point(a.x+source.nx*h,a.y+source.ny*h)
                     val c2=PadContact.Point(b.x+target.nx*h,b.y+target.ny*h)
@@ -168,15 +170,6 @@ internal class MechanicalCourse private constructor(
                         when(kind) {
                             Mechanism.CURVED_RAIL -> PadContact.Point(q.x+direction*.24f*amp*envelope,q.y-.10f*amp*envelope)
                             Mechanism.CONVEYOR -> PadContact.Point(q.x,q.y)
-                            Mechanism.SPIRAL -> {
-                                val angle=2f*PI.toFloat()*v
-                                PadContact.Point(q.x+.50f*amp*sin(angle)*envelope,q.y+.40f*amp*cos(angle)*envelope,.60f*envelope)
-                            }
-                            Mechanism.LOOP -> {
-                                val angle=2f*PI.toFloat()*v
-                                val r=(length*.26f).coerceIn(.42f,.90f)*amp
-                                PadContact.Point(q.x+direction*r*sin(angle)*envelope,q.y+r*(1f-cos(angle)),.80f*envelope)
-                            }
                             else -> q
                         }
                     }
