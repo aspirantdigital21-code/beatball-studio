@@ -1,7 +1,7 @@
 name: Android
 on:
   push:
-    branches: [main, fix/generated-run-export-state, feature/studio-controls-build86, feature/hd-indian-build89, experimental/physics-v2-build92, experimental/physics-v2-variety-build93]
+    branches: [main, fix/generated-run-export-state, feature/studio-controls-build86, feature/hd-indian-build89, experimental/physics-v2-build92, experimental/physics-v2-variety-build93, experimental/cinematic-machines-build95]
   workflow_dispatch:
 permissions:
   contents: read
