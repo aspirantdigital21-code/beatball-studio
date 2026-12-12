@@ -78,6 +78,22 @@ internal object MechanicalCourseBuilder {
     private fun separated(pad:ContactPad,others:List<ContactPad>):Boolean =
         others.none{(it.center-pad.center).length<.78}
 
+    /** A rolling guide is admitted only if its exit can land on a subsequent passive pad.
+     * Test the actual prospective pad and both adjacent flights, not just endpoint distance. */
+    private fun canLand(incoming:BallState,previous:Travel,dt:Double,near:List<ContactPad>,radius:Double):Boolean {
+        val aim=if(incoming.p.x>=0) -1.0 else 1.0
+        for(side in doubleArrayOf(aim,-aim)) for(vx in doubleArrayOf(2.4,2.0,2.8,1.6,3.2,3.7,1.25))
+            for(vy in doubleArrayOf(.75,1.15,.4,1.5,1.9,2.25,2.6,3.0)) {
+                if(vy>PhysicsIntegrator.G*dt*.36) continue
+                val impact=SurfaceContactSolver.solve(incoming.v,V2(side*vx,vy)) ?: continue
+                val p=ContactPad(previous.end,incoming.p,impact.normal,radius,ElementKind.ANGLED_PAD,-1)
+                val f=GravityFlight(previous.end,previous.end+dt,BallState(incoming.p,impact.out))
+                val end=f.at(f.end)
+                if(end.p.y>incoming.p.y-.35 || (end.p-incoming.p).length<.80 || end.v.y>=-1.0) continue
+                if(separated(p,near) && clear(previous,listOf(p)) && clear(f,near+p)) return true
+            }
+        return false
+    }
     fun build(beats:DoubleArray,radius:Double,seed:Long,options:PhysicsOptions):PhysicsCourse? {
         if(!options.enabled || beats.size<2 || radius<=0) return null
         val events=events(beats)
@@ -112,7 +128,10 @@ internal object MechanicalCourseBuilder {
                 var added=false
                 for(r in choices) if(railEnd<end-.10 && clear(r,nearby)) {
                     val next=GravityFlight(railEnd,end,r.at(railEnd))
-                    if(clear(next,nearby) && abs(next.at(end).p.x)<5.2 && next.at(end).v.y< -1.5) {
+                    val landing=next.at(end)
+                    val nextDt=if(i+2<events.size) events[i+2].t-end else .48
+                    if(clear(next,nearby) && abs(landing.p.x)<5.2 && landing.v.y< -1.5 &&
+                        (!options.advanced || canLand(landing,next,nextDt,nearby,radius))) {
                         travels.add(r);travels.add(next);rails.add(r);incoming=next.at(end);sinceRail=0
                         nextGuide++;added=true;break
                     }
