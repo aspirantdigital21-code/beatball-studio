@@ -537,7 +537,7 @@ class FilamentStage(
             wallPadsX=FloatArray(0);wallPadsY=FloatArray(0);wallTilts=FloatArray(0)
             wallContacts=emptyArray();wallFlights=emptyArray();wallGuides=emptyArray()
             realisticGuides=emptyArray();realisticSpins=emptyArray()
-            physicsCourse=MechanicalCourseBuilder.build(tl.beats,stableGuideRadius().toDouble(),tl.seed,studioOptions.physicsV2,DoubleArray(tl.beats.size){tl.impactAt(it)})
+            physicsCourse=MechanicalCourseBuilder.build(tl.beats,stableGuideRadius().toDouble(),tl.seed,studioOptions.physicsV2,DoubleArray(tl.beats.size){tl.impactAt(it)},tl.music)
             android.util.Log.i("BeatBallPhysicsV2",physicsV2Status())
             return
         }
@@ -1080,7 +1080,7 @@ class FilamentStage(
         }
         val score = timeline.score
         val lab=if(physicsRequested) physicsCourse else null
-        val hasBeats = timeline.beats.size >= 2 && (!physicsRequested || lab!=null)
+        val hasBeats = if(physicsRequested) lab!=null else timeline.beats.size>=2
         val bi = if (hasBeats) timeline.beatIndex(t) else -1
         val section = if(lab!=null && studioOptions.physicsV2.steady) score?.hits?.firstOrNull()?.section ?: 0
             else if (score != null && hasBeats) score.hits[max(0, bi)].section else BackgroundSequence.section(bi)
@@ -1126,7 +1126,7 @@ class FilamentStage(
         val lastPhysical=if(lab?.advanced==true) lab.lastContact(t) else null
         val capture=if(lab?.advanced==true) lab.lastCapture(t) else null
         val musicCue=lab?.lastMusicCue(t)
-        val pulse = if(musicCue!=null) musicCue.strength*exp(-(t-musicCue.t).coerceAtLeast(0.0)*12.0) else if(lab?.advanced==true) max(lastPhysical?.let { exp(-(t-it.time).coerceAtLeast(0.0)*7.0)*(if(it.beat>=0) timeline.impactAt(it.beat) else .65) } ?: 0.0,
+        val pulse = if(lab?.musicalMap?.frameAt(t)?.quiet==true) 0.0 else if(musicCue!=null) musicCue.strength*exp(-(t-musicCue.t).coerceAtLeast(0.0)*12.0) else if(lab?.advanced==true) max(lastPhysical?.let { exp(-(t-it.time).coerceAtLeast(0.0)*7.0)*(if(it.beat>=0) timeline.impactAt(it.beat) else .65) } ?: 0.0,
             capture?.let { .58*exp(-(t-it.start).coerceAtLeast(0.0)*7.0) } ?: 0.0)
             else exp(-since * 7.0) * timeline.impactAt(bi)
         val compression = timeline.compressionAt(bi, since)
