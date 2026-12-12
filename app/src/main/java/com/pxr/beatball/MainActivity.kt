@@ -471,6 +471,11 @@ class MainActivity : AppCompatActivity() {
                 beatView.applyBackgroundSelection(BackgroundId.entries.firstOrNull { it.name==settings.backgroundId },settings.presetSelection())
             }
         if(beatView.supportsRealisticMode) com.pxr.beatball.ui.StudioPanel.attach(this,cameraPage,propsPage,brandingPage,settings) { beatView.setStudioOptions(it) }
+        if(beatView.supportsRealisticMode) com.pxr.beatball.mechanicsv2.PhysicsPanel.attach(this,pathPage,settings) {
+            player.pause()
+            beatView.setStudioOptions(settings.studioOptions)
+            Toast.makeText(this,beatView.physicsV2Status(),Toast.LENGTH_LONG).show()
+        }
         val backgroundIds=BackgroundId.values()
         val backgroundNames=intArrayOf(R.string.bg_auto,R.string.bg_tiles,R.string.bg_marble,R.string.bg_grid,R.string.bg_stars,R.string.bg_waves,R.string.bg_rangoli,R.string.bg_bubbles,R.string.bg_studio_wall,R.string.bg_purple_tiles,R.string.bg_speaker_wall,R.string.bg_concrete_grid,R.string.bg_toy_wall,R.string.bg_wood_slats,R.string.bg_hex_honeycomb,R.string.bg_terrazzo,R.string.bg_cyber_chevron)
         val backgroundRow=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
