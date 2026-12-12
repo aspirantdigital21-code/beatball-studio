@@ -27,7 +27,7 @@ internal object StudioDecorLayout {
         }
         return true
     }
-    fun props(route:List<Point>,o:PropOptions,choices:List<PropPreset>):List<PropSpot> {
+    fun props(route:List<Point>,o:PropOptions,choices:List<PropPreset>,clearanceRoute:List<Point> = route):List<PropSpot> {
         if(o.mode==PropMode.AUTO || o.mode==PropMode.OFF || o.density<=0 || choices.isEmpty()) return emptyList()
         val points=route.ifEmpty { listOf(Point(0f,0f)) }
         val out=ArrayList<PropSpot>()
@@ -55,7 +55,7 @@ internal object StudioDecorLayout {
                         o.placement==PropPlacement.RIGHT && !right ||
                         o.placement==PropPlacement.ALTERNATE && (if(side<0) !left else !right)) continue
                     val p=Point(a.x+v.x*(clearance+extra),a.y+v.y*(clearance+extra))
-                    if(!clear(p,points,clearance)) continue
+                    if(!clear(p,clearanceRoute.ifEmpty { points },clearance)) continue
                     if(out.any { distance(p,it.point)<radius+it.radius+.22f }) continue
                     out.add(PropSpot(p,preset,radius));placed++
                 }
