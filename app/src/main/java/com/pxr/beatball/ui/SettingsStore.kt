@@ -85,6 +85,12 @@ class SettingsStore(context: Context) {
     var sensitivity: Int
         get() = prefs.getInt("sensitivity", 22).coerceIn(0,60)
         set(value) { prefs.edit().putInt("sensitivity", value).apply() }
+    var syncOffsetMs:Int
+        get()=prefs.getInt("syncOffsetMs",(offset-40)*5).coerceIn(-500,500)
+        set(value){prefs.edit().putInt("syncOffsetMs",value.coerceIn(-500,500)).apply()}
+    var manualZoomPercent:Int
+        get()=prefs.getInt("manualZoomPercent",75+zoom).coerceIn(50,300)
+        set(value){prefs.edit().putInt("manualZoomPercent",value.coerceIn(50,300)).apply()}
     var offset: Int
         get() = prefs.getInt("offset", 40).coerceIn(0,80)
         set(value) { prefs.edit().putInt("offset", value).apply() }
