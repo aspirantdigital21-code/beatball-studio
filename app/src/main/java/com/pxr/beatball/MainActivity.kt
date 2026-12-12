@@ -1196,6 +1196,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun startMp4Export(targetUri: Uri? = null) {
         if (!ready || ExportController.isRunning) return
+        if(!beatView.physicsV2Ready()) { Toast.makeText(this,beatView.physicsV2Status(),Toast.LENGTH_LONG).show();return }
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) {
