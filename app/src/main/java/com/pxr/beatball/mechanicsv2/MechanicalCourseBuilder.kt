@@ -81,27 +81,22 @@ internal object MechanicalCourseBuilder {
         val introStart=PhysicsIntegrator.flight(initial,-introDt)
         travels.add(GravityFlight(first-introDt,first,introStart))
         var incoming=initial
-        var railExit=false
         var sinceRail=0
         for(i in events.indices) {
             val e=events[i]
             val dt=if(i<events.lastIndex) events[i+1].t-e.t else .48
             val end=e.t+dt
             val nearby=pads.takeLast(10)
-            if(railExit) {
-                val f=GravityFlight(e.t,end,incoming)
-                if(!clear(f,nearby)) return null
-                travels.add(f);incoming=f.at(end);railExit=false;sinceRail++
-                continue
-            }
-            // A rail is a real guide rather than a bounce. Its exit velocity is used unchanged.
-            if(options.rails && i<events.lastIndex-1 && sinceRail>=3 &&
+            // A rail occupies only part of this impact interval; its exact exit velocity
+            // drives the remaining free flight to the next scored contact.
+            if(options.rails && i<events.lastIndex && sinceRail>=3 &&
                 (abs(incoming.p.x)<1.4 || incoming.p.x*incoming.v.x<0)) {
-                val r=CurvedRail.create(e.t,end,incoming)
-                if(r!=null && clear(r,nearby) && abs(r.at(end).p.x)<5.0) {
-                    val next=GravityFlight(end,events[i+2].t,r.at(end))
-                    if(clear(next,nearby) && abs(next.at(next.end).p.x)<6.5) {
-                        travels.add(r);rails.add(r);incoming=r.at(end);railExit=true;sinceRail=0
+                val railEnd=e.t+(dt*.60).coerceIn(.25,.52)
+                val r=CurvedRail.create(e.t,railEnd,incoming)
+                if(r!=null && railEnd<end-.10 && clear(r,nearby)) {
+                    val next=GravityFlight(railEnd,end,r.at(railEnd))
+                    if(clear(next,nearby) && abs(next.at(end).p.x)<5.2 && next.at(end).v.y< -1.5) {
+                        travels.add(r);travels.add(next);rails.add(r);incoming=next.at(end);sinceRail=0
                         continue
                     }
                 }
