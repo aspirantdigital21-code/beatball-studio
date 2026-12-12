@@ -29,10 +29,15 @@ object PhysicsPanel {
             root.addView(advanced)
             val rotary=CheckBox(context).apply {text="Rotary gripper • catch, carry and release";isChecked=o.rotary}
             root.addView(rotary)
+            val machines=CheckBox(context).apply {text="New machines: gate, lift, conveyor & full-turn wheel";isChecked=o.machines}
+            val steady=CheckBox(context).apply {text="Steady AUTO camera • short trail • fixed theme";isChecked=o.steady}
+            root.addView(machines);root.addView(steady)
+            machines.isEnabled=advanced.isChecked
+            machines.setOnCheckedChangeListener {_,checked->if(checked) rotary.isChecked=true }
             rotary.isEnabled=advanced.isChecked
-            advanced.setOnCheckedChangeListener {_,checked->rotary.isEnabled=checked }
+            advanced.setOnCheckedChangeListener {_,checked->rotary.isEnabled=checked;machines.isEnabled=checked }
             root.addView(TextView(context).apply {
-                text="V2 builds its own descending wall course. Path presets and pad shapes apply to Original mode; V2 retains selected colors/materials. Advanced uses the same gravity solver with additional powered contacts and track shapes. Rotary is optional and may occupy more than one beat interval. Disable Rotary to retain Build 93; disable Advanced for Build 92. Dense notes share a contact cadence; audio is unchanged."
+                text="V2 builds its own descending wall course. Path presets and pad shapes apply to Original mode; V2 retains selected colors/materials. Advanced uses the same gravity solver with additional powered contacts and track shapes. Rotary is optional and may occupy more than one beat interval. Disable New machines and Steady for Build 94 behavior. Disable Rotary for Build 93; disable Advanced for Build 92. Steady fixes the automatic lens distance and holds the initial background; manual angles remain available. Dense notes share a contact cadence; audio is unchanged."
             })
             fun save(value:PhysicsOptions) {
                 if(value.enabled && store.planarCourse) {
@@ -44,7 +49,7 @@ object PhysicsPanel {
             }
             AlertDialog.Builder(context).setTitle("Independent physics engine").setView(root)
                 .setNegativeButton("Cancel",null).setPositiveButton("Apply"){_,_->
-                    save(PhysicsOptions(modes.checkedRadioButtonId==v2.id,rails.isChecked,hinges.isChecked,advanced.isChecked,advanced.isChecked && rotary.isChecked))
+                    save(PhysicsOptions(modes.checkedRadioButtonId==v2.id,rails.isChecked,hinges.isChecked,advanced.isChecked,advanced.isChecked && rotary.isChecked,advanced.isChecked && machines.isChecked,steady.isChecked))
                 }.show()
         }
     }
