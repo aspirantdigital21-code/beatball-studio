@@ -6,6 +6,7 @@ import com.pxr.beatball.engine.*
 import com.pxr.beatball.render.backgrounds.*
 import com.pxr.beatball.theme.*
 import com.pxr.beatball.theme.styles.*
+import com.pxr.beatball.render3d.BackgroundAppearance
 import kotlin.math.*
 
 class Renderer {
@@ -27,7 +28,7 @@ class Renderer {
     private val ball = Timeline.Position()
     private val center = Timeline.Position()
     private var order = BackgroundSequence.order(theme.background)
-    private var backgrounds = Array(order.size) { BackgroundRegistry.create(order[it], theme) }
+    private var backgrounds = Array(order.size) { BackgroundRegistry.create(order[it], BackgroundAppearance.themed(order[it],theme)) }
     private var plannedLooks = emptyList<PlannedLook>()
     private var backgroundOverride: BackgroundId? = null
     fun setBackground(id: BackgroundId?) { backgroundOverride = id }
@@ -72,7 +73,7 @@ class Renderer {
         refreshPlannedLooks()
         camera = CameraController(timeline, cameraStyle)
         order = BackgroundSequence.order(theme.background)
-        backgrounds = Array(order.size) { BackgroundRegistry.create(order[it], theme) }
+        backgrounds = Array(order.size) { BackgroundRegistry.create(order[it], BackgroundAppearance.themed(order[it],theme)) }
         pads = PadRenderer(theme.pad)
         trail = TrailRenderer(theme.trail, theme.ball.radius)
         particles = ParticleSystem(theme.particle)
@@ -100,8 +101,16 @@ class Renderer {
     }
 
     private fun drawScene(c: Canvas, w: Int, h: Int, t: Double, started: Boolean) {
-        if (timeline.beats.size < 2 || w == 0 || h == 0) {
-            c.drawColor(theme.sky)
+        if(w<=0 || h<=0) return
+        if(timeline.beats.size<2) {
+            val id=backgroundOverride ?: theme.background
+            c.drawColor(BackgroundAppearance.of(id).a)
+            val scale=w/340f*zoom
+            c.save()
+            c.scale(scale,scale*.6f)
+            val tile=TilesBackground.SIZE
+            backgrounds[order.indexOf(id).coerceAtLeast(0)].draw(c,0,ceil(w/scale/tile).toInt(),0,ceil(h/(scale*.6f)/tile).toInt())
+            c.restore()
             return
         }
         val score = timeline.score
@@ -123,7 +132,8 @@ class Renderer {
         val transMix = if (section > 0) (sectionAge / 0.34).coerceIn(0.0, 1.0).toFloat() else 1f
         val smoothMix = transMix * transMix * (3f - 2f * transMix)
 
-        c.drawColor(if (backgroundOverride == null) look?.sky ?: theme.sky else theme.sky)
+        val activeId=BackgroundAppearance.resolve(backgroundOverride,null,theme.background,section)
+        c.drawColor(if(backgroundOverride==null && look!=null) look.sky else BackgroundAppearance.of(activeId).a)
         val since = if (bi >= 0) t - timeline.beats[bi] else 9.0
         val pulse = exp(-since * 7) * timeline.impactAt(bi)
         val compression = timeline.compressionAt(bi, since)

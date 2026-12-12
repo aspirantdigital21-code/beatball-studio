@@ -71,6 +71,7 @@ class MainActivity : AppCompatActivity() {
     private var sceneLength = 8
     private lateinit var gemini: GeminiSettings
     private var aiJob: Job? = null
+    private var aiBackgroundJob: Job? = null
     private var activePlan: RunPlan? = null
     private var planDuration = 30
     private var planInterval = 8
@@ -83,6 +84,7 @@ class MainActivity : AppCompatActivity() {
     private var currentDurationSec = 0.0
     private var exportJob: Job? = null
     private var exporting = false
+    private var mechanicalAudioExport = false
     private val notifPermission = registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
     private val exportListener: (ExportController.State) -> Unit = { st ->
         when (st) {
@@ -347,6 +349,35 @@ class MainActivity : AppCompatActivity() {
         beatView.setFilter(settings.filter)
         beatView.setTransition(settings.transition)
         beatView.setSmoothPlayback(settings.smoothPlayback)
+        beatView.planarCourse = settings.planarCourse
+        val physicsCheck = CheckBox(this).apply {
+            setText(R.string.realistic_motion_experimental)
+            setTextColor(0xffd1d5e7.toInt())
+            isChecked = false
+            isEnabled = beatView.supportsRealisticMode && !settings.planarCourse
+            setOnCheckedChangeListener { _, enabled ->
+                player.pause()
+                beatView.realisticMode = enabled
+            }
+        }
+        option(lookPage,R.string.course_geometry,listOf(false,true),
+            listOf(R.string.course_wall,R.string.course_planar),settings.planarCourse) { planar ->
+            if (settings.planarCourse != planar) {
+                player.pause()
+                if (planar) physicsCheck.isChecked=false
+                settings.planarCourse=planar
+                beatView.planarCourse=planar
+                physicsCheck.isEnabled=beatView.supportsRealisticMode && !planar
+            }
+        }
+        lookPage.addView(physicsCheck, LinearLayout.LayoutParams(-1, -2))
+        lookPage.addView(CheckBox(this).apply {
+            setText(R.string.mechanical_audio_export)
+            setTextColor(0xffd1d5e7.toInt())
+            isChecked = false
+            isEnabled = beatView.supportsRealisticMode
+            setOnCheckedChangeListener { _, enabled -> mechanicalAudioExport = enabled }
+        }, LinearLayout.LayoutParams(-1, -2))
         option(lookPage, R.string.render_quality, listOf(true, false),
             listOf(R.string.quality_smooth, R.string.quality_full), settings.smoothPlayback) {
             if (settings.smoothPlayback != it) {
@@ -390,11 +421,34 @@ class MainActivity : AppCompatActivity() {
             override fun onNothingSelected(parent:AdapterView<*>?){}
             override fun onItemSelected(parent:AdapterView<*>?,v:View?,position:Int,id:Long){
                 val selected=backgroundIds.getOrNull(position-1)
-                settings.backgroundId=selected?.name?:"AUTO";beatView.setBackground(selected)
+                val selectedName=selected?.name?:"AUTO"
+                if(settings.backgroundId!=selectedName) {
+                    aiBackgroundJob?.cancel()
+                    settings.backgroundId=selectedName
+                    beatView.setBackground(selected)
+                }
             }
         }
+        lookPage.addView(Button(this).apply {
+            text="Generate AI background"
+            isEnabled=beatView.supportsRealisticMode
+            setOnClickListener { showAiBackgroundDialog() }
+        })
+        lookPage.addView(Button(this).apply {
+            text="Use selected built-in background"
+            setOnClickListener { aiBackgroundJob?.cancel(); beatView.applyAiBackground(null) }
+        })
+        lookPage.addView(Button(this).apply {
+            text="AI prop director (wall)"
+            isEnabled=beatView.supportsRealisticMode
+            setOnClickListener { showPropDirectionDialog() }
+        })
+        lookPage.addView(Button(this).apply {
+            text="Reset prop direction"
+            setOnClickListener { aiBackgroundJob?.cancel();beatView.applyPropDirection(null) }
+        })
         val paths=PathStyle.values()
-        val pathLabels=intArrayOf(R.string.path_classic,R.string.path_auto,R.string.path_zigzag,R.string.path_circle,R.string.path_spiral,R.string.path_wave,R.string.path_free,R.string.path_switchback,R.string.path_braid,R.string.path_fall,R.string.path_cascade,R.string.path_orbit_drop,R.string.path_pendulum,R.string.path_double_step,R.string.path_pinball_bounce)
+        val pathLabels=intArrayOf(R.string.path_classic,R.string.path_auto,R.string.path_zigzag,R.string.path_circle,R.string.path_spiral,R.string.path_wave,R.string.path_free,R.string.path_switchback,R.string.path_braid,R.string.path_fall,R.string.path_cascade,R.string.path_orbit_drop,R.string.path_pendulum,R.string.path_double_step,R.string.path_pinball_bounce,R.string.path_square)
         val pathRow=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
         lookPage.addView(pathRow)
         val titleInput = EditText(this).apply {
@@ -424,10 +478,20 @@ class MainActivity : AppCompatActivity() {
         spinner.onItemSelectedListener=object:AdapterView.OnItemSelectedListener {
             override fun onNothingSelected(parent:AdapterView<*>?) {}
             override fun onItemSelected(parent:AdapterView<*>?,v:View?,position:Int,id:Long) {
-                if(settings.path != paths[position]) { settings.path=paths[position]; rebuildTimeline() }
+                val selected=paths.getOrNull(position) ?: return
+                if(settings.path != selected) {
+                    settings.path=selected
+                    rebuildTimeline()
+                }
             }
         }
-        pathRow.addView(Button(this).apply { setText(R.string.new_path); setOnClickListener { settings.seed=(settings.seed+1) and 0xffffffffL; rebuildTimeline() } })
+        pathRow.addView(Button(this).apply {
+            setText(R.string.new_path)
+            setOnClickListener {
+                settings.seed=(settings.seed+1) and 0xffffffffL
+                rebuildTimeline()
+            }
+        })
         fun slider(page: LinearLayout,label: Int,max: Int,initial: Int,changed:(Int)->Unit) { val r=LinearLayout(this); page.addView(r); r.gravity=Gravity.CENTER_VERTICAL; r.addView(TextView(this).apply { setText(label) },LinearLayout.LayoutParams(dp(105),-2)); r.addView(SeekBar(this).apply { sliders.add(this);this.max=max; progress=initial; setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener { override fun onProgressChanged(bar:SeekBar?,value:Int,fromUser:Boolean){if(fromUser)changed(value)}; override fun onStartTrackingTouch(bar:SeekBar?){}; override fun onStopTrackingTouch(bar:SeekBar?){} }) },LinearLayout.LayoutParams(0,-2,1f)) }
         slider(syncPage, R.string.sensitivity,60,settings.sensitivity){settings.sensitivity=it; sensitivity=it*.05; repick()}
         slider(syncPage, R.string.offset,80,settings.offset){settings.offset=it; beatView.offset=(it-40)*.005}
@@ -450,7 +514,11 @@ class MainActivity : AppCompatActivity() {
         analysis = null
         result = null
         ready = false
-        beatView.setTimeline(Timeline(doubleArrayOf()))
+        currentAudioUri = null
+        currentDurationSec = 0.0
+        currentTimeline = Timeline(doubleArrayOf())
+        beatView.totalDuration = currentDurationSec
+        beatView.setTimeline(currentTimeline)
         sync()
     }
 
@@ -460,16 +528,15 @@ class MainActivity : AppCompatActivity() {
         path: PathStyle = if (plan == null) settings.path else PathStyle.AUTO
     ) {
         clearSource()
+        settings.path = path
+        pathChoice.setSelection(path.ordinal)
+        val initialLayoutSeed = settings.seed
         if (plan != null) {
-            // Start an AI run in the plan's look, even after inspecting a manual look.
+            // Respect the user's background override (including an applied AI texture).
+            // AUTO still follows the generated scene plan.
             settings.shot = ShotMode.THEME
-            settings.backgroundId = "AUTO"
-            settings.path = path
             beatView.setShot(ShotMode.THEME)
-            beatView.setBackground(null as BackgroundId?)
             cameraChoice.setSelection(ShotMode.THEME.ordinal)
-            backgroundChoice.setSelection(0)
-            pathChoice.setSelection(path.ordinal)
         }
         info.setText(R.string.generating_run)
         job = lifecycleScope.launch {
@@ -483,10 +550,15 @@ class MainActivity : AppCompatActivity() {
                     ScoreAudio.write(generated, file) { context.ensureActive() }
                     generated to generated.timeline(path)
                 }
-                player.load(Uri.fromFile(file))
+                val fileUri = Uri.fromFile(file)
+                player.load(fileUri)
                 generatedAudio = file
+                currentAudioUri = fileUri
+                currentDurationSec = generated.seconds.toDouble()
+                currentTimeline = timeline
                 score = generated
                 savedRun = SavedRun(seconds, sectionSeconds, seed, path, plan)
+                beatView.totalDuration = currentDurationSec
                 beatView.setTimeline(timeline)
                 ready = true
                 val stats = getString(R.string.generated_stats, generated.seconds, generated.sections, generated.bpm)
@@ -497,7 +569,7 @@ class MainActivity : AppCompatActivity() {
                     planInterval = sectionSeconds
                     planSeed = seed
                 }
-                sync()
+                if (settings.path != path || settings.seed != initialLayoutSeed) rebuildTimeline() else sync()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -850,6 +922,9 @@ class MainActivity : AppCompatActivity() {
         val path = settings.path
         val seed = settings.seed
         layoutJob?.cancel()
+        player.pause()
+        ready = false
+        sync()
         layoutJob = lifecycleScope.launch {
             val timeline = withContext(Dispatchers.Default) {
                 if (generated != null) {
@@ -866,6 +941,8 @@ class MainActivity : AppCompatActivity() {
                 }
             }
             currentTimeline = timeline
+            savedRun = savedRun?.copy(path=path)
+            player.reset()
             beatView.setTimeline(timeline)
             ready = timeline.beats.size >= 2
             if (r != null) {
@@ -874,6 +951,115 @@ class MainActivity : AppCompatActivity() {
             sync()
         }
     }
+    private fun showPropDirectionDialog() {
+        if(aiBackgroundJob?.isActive==true || exporting || ExportController.isRunning) return
+        if(beatView.planarCourse) {
+            Toast.makeText(this,"Prop direction supports Vertical wall only",Toast.LENGTH_LONG).show()
+            return
+        }
+        if(!gemini.hasKey) {
+            Toast.makeText(this,R.string.ai_key_missing,Toast.LENGTH_LONG).show()
+            return
+        }
+        val brief=EditText(this).apply {
+            hint="Describe the shelf composition"
+            setText("Elegant sparse brass speakers on alternating sides")
+            filters=arrayOf(android.text.InputFilter.LengthFilter(1200))
+        }
+        MaterialAlertDialogBuilder(this).setTitle("AI prop director (optional)")
+            .setMessage("Uses the existing Gemini text model. One request may use quota. Existing speakers and figurines only; the engine chooses safe positions. No changes to music, camera or physics.")
+            .setView(brief).setNegativeButton(android.R.string.cancel,null)
+            .setPositiveButton("Plan") { _,_ ->
+                val text=brief.text.toString().trim()
+                if(text.isBlank()) return@setPositiveButton
+                aiBackgroundJob=lifecycleScope.launch {
+                    val progress=MaterialAlertDialogBuilder(this@MainActivity).setTitle("Planning props")
+                        .setMessage("Current scene stays unchanged.")
+                        .setNegativeButton(android.R.string.cancel){_,_->aiBackgroundJob?.cancel()}
+                        .setCancelable(false).show()
+                    try {
+                        val direction=withContext(Dispatchers.IO) {
+                            val key=gemini.readKey() ?: throw GeminiPlanner.RequestError(GeminiPlanner.Failure.MISSING)
+                            GeminiPlanner.directProps(key,gemini.model,text)
+                        }
+                        progress.dismiss()
+                        MaterialAlertDialogBuilder(this@MainActivity).setTitle("Review prop direction")
+                            .setMessage("Props: ${direction.kind.name}\nDensity: ${direction.density.name}\nArrangement: ${direction.arrangement.name}\nFinish: ${direction.finish.name}\n\nApplies to Vertical wall; reset anytime.")
+                            .setNegativeButton(android.R.string.cancel,null)
+                            .setPositiveButton("Apply"){_,_->
+                                if(!beatView.planarCourse && !ExportController.isRunning)
+                                    beatView.applyPropDirection(direction)
+                            }.show()
+                    } catch(e: CancellationException) { throw e }
+                    catch(e: Exception) {
+                        Toast.makeText(this@MainActivity,"${aiError(e)}. Previous props unchanged.",Toast.LENGTH_LONG).show()
+                    } finally { progress.dismiss() }
+                }
+            }.show()
+    }
+
+    private fun showAiBackgroundDialog() {
+        if(aiBackgroundJob?.isActive==true || exporting || ExportController.isRunning) return
+        if(!gemini.hasKey) {
+            Toast.makeText(this,R.string.ai_key_missing,Toast.LENGTH_LONG).show()
+            return
+        }
+        val panel=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL;setPadding(dp(20),dp(8),dp(20),dp(8)) }
+        val brief=EditText(this).apply {
+            hint="Describe the wall material"
+            setText("Elegant blue acoustic studio wall, subtle brushed brass details")
+            filters=arrayOf(android.text.InputFilter.LengthFilter(1200))
+        }
+        val model=EditText(this).apply {
+            hint="Image model";setSingleLine(true)
+            setText(com.pxr.beatball.ai.BackgroundPrompt.DEFAULT_MODEL)
+        }
+        panel.addView(brief);panel.addView(model)
+        MaterialAlertDialogBuilder(this).setTitle("AI background (optional)")
+            .setMessage("One image request may use paid Gemini quota. Only the text brief is sent. Preview before applying; music, physics and built-in themes stay unchanged.")
+            .setView(panel).setNegativeButton(android.R.string.cancel,null)
+            .setPositiveButton("Generate") { _,_ ->
+                val text=brief.text.toString().trim()
+                val imageModel=model.text.toString().trim()
+                if(text.isBlank() || !GeminiSettings.MODEL_PATTERN.matches(imageModel)) {
+                    Toast.makeText(this,"Enter a brief and valid image model",Toast.LENGTH_LONG).show()
+                    return@setPositiveButton
+                }
+                aiBackgroundJob=lifecycleScope.launch {
+                    val progress=MaterialAlertDialogBuilder(this@MainActivity)
+                        .setTitle("Generating wall texture")
+                        .setMessage("The current background will stay unchanged until you apply the result.")
+                        .setNegativeButton(android.R.string.cancel){_,_->aiBackgroundJob?.cancel()}
+                        .setCancelable(false).show()
+                    try {
+                        val file=withContext(Dispatchers.IO) {
+                            val key=gemini.readKey() ?: throw GeminiPlanner.RequestError(GeminiPlanner.Failure.MISSING)
+                            com.pxr.beatball.ai.GeminiBackground.generate(this@MainActivity,key,imageModel,text)
+                        }
+                        progress.dismiss()
+                        val bitmap=requireNotNull(android.graphics.BitmapFactory.decodeFile(file.absolutePath))
+                        val preview=android.widget.ImageView(this@MainActivity).apply {
+                            setImageBitmap(bitmap);adjustViewBounds=true;maxHeight=dp(360)
+                            scaleType=android.widget.ImageView.ScaleType.FIT_CENTER
+                        }
+                        val dialog=MaterialAlertDialogBuilder(this@MainActivity)
+                            .setTitle("Preview AI background").setView(preview)
+                            .setNegativeButton(android.R.string.cancel,null)
+                            .setPositiveButton("Apply"){_,_->
+                                if(!beatView.applyAiBackground(file.absolutePath))
+                                    Toast.makeText(this@MainActivity,"Could not load texture; previous background kept",Toast.LENGTH_LONG).show()
+                            }.create()
+                        dialog.setOnDismissListener { preview.setImageDrawable(null);bitmap.recycle() }
+                        dialog.show()
+                    } catch(e: CancellationException) { throw e }
+                    catch(e: Exception) {
+                        val detail=if(e is GeminiPlanner.RequestError) aiError(e) else "Unable to decode or store the image"
+                        Toast.makeText(this@MainActivity,"$detail. Previous background unchanged.",Toast.LENGTH_LONG).show()
+                    } finally { progress.dismiss() }
+                }
+            }.show()
+    }
+
     private fun startMp4Export(targetUri: Uri? = null) {
         if (!ready || ExportController.isRunning) return
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -898,7 +1084,12 @@ class MainActivity : AppCompatActivity() {
             offset = beatView.offset,
             overlayConfig = beatView.overlayConfig,
             audioUri = currentAudioUri,
-            durationSec = dur
+            durationSec = dur,
+            realisticMode = beatView.realisticMode,
+            mechanicalAudio = beatView.realisticMode && mechanicalAudioExport,
+            planarCourse = beatView.planarCourse,
+            aiBackgroundPath = beatView.aiBackgroundPath,
+            propDirection = beatView.propDirection
         )
         val label = beatView.overlayConfig.title.ifBlank { score?.plan?.title.orEmpty() }
         ExportController.startMp4Export(this, req, targetUri, label)
@@ -909,7 +1100,7 @@ class MainActivity : AppCompatActivity() {
     override fun onStop(){super.onStop(); if (!settings.backgroundAudio) player.pause()}
     override fun onDestroy(){
         ExportController.removeListener(exportListener)
-        aiJob?.cancel(); job?.cancel(); exportJob?.cancel(); layoutJob?.cancel(); player.release()
+        aiBackgroundJob?.cancel(); aiJob?.cancel(); job?.cancel(); exportJob?.cancel(); layoutJob?.cancel(); player.release()
         if (!ExportController.isRunning) generatedAudio?.delete()
         super.onDestroy()
     }

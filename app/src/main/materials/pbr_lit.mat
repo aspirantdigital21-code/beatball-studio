@@ -191,6 +191,74 @@ fragment {
             roughness = mix(0.30, 0.65, seam);
         }
 
+        // Experimental material finishes: subtle surface detail, not painted-on bright bands.
+        else if (mode >= 13.5 && mode < 14.5) {
+            float wave = sin(uv.y * 52.0 + sin(uv.x * 13.0) * 1.8);
+            float fine = sin(uv.y * 117.0 + uv.x * 4.0);
+            col *= 0.94 + 0.045 * wave + 0.015 * fine;
+            roughness += wave * 0.025;
+        }
+        else if (mode >= 14.5 && mode < 15.5) {
+            float grain = sin(uv.y * 140.0 + sin(uv.x * 8.0) * 0.3);
+            float aa = 1.0 - smoothstep(0.25, 1.0, fwidth(uv.y * 140.0));
+            col *= 0.98 + 0.025 * grain * aa;
+            roughness += 0.018 * grain * aa;
+        }
+        else if (mode >= 15.5 && mode < 16.5) {
+            float fine = sin(uv.x * 60.0) * sin(uv.y * 60.0);
+            float aa = 1.0 - smoothstep(0.25, 1.0, max(fwidth(uv.x * 60.0), fwidth(uv.y * 60.0)));
+            roughness += fine * aa * 0.012;
+        }
+
+        // Separate background modes instead of sharing one generic ring shader.
+        else if (mode >= 16.5 && mode < 17.5) {
+            vec2 g=uv*scale;
+            vec2 cell=floor(g);
+            float h=fract(sin(dot(cell,vec2(127.1,311.7)))*43758.5453);
+            vec2 offset=vec2(h,fract(h*17.31))*.55+.225;
+            float star=(1.0-smoothstep(.025,.09,length(fract(g)-offset)))*step(.67,h);
+            col=mix(materialParams.baseColor.rgb,materialParams.colorB.rgb,.3+.25*sin(g.x*.37+g.y*.29));
+            em+=materialParams.accentColor.rgb*star*.65;
+        }
+        else if (mode >= 17.5 && mode < 18.5) {
+            vec2 g=uv*scale;
+            float w=.5+.5*sin(g.y*2.2+1.5*sin(g.x*.75));
+            col=mix(materialParams.baseColor.rgb,materialParams.colorB.rgb,smoothstep(.08,.92,w));
+        }
+        else if (mode >= 18.5 && mode < 19.5) {
+            vec2 p=fract(uv*scale)-.5;
+            float r=length(p);
+            float a=atan(p.y,p.x);
+            float flower=1.0-smoothstep(.02,.065,abs(r-(.24+.10*cos(a*8.0))));
+            float center=1.0-smoothstep(.05,.085,r);
+            col=mix(materialParams.baseColor.rgb,materialParams.colorB.rgb,smoothstep(.15,.6,r));
+            col=mix(col,materialParams.accentColor.rgb,max(flower,center)*.82);
+        }
+        else if (mode >= 19.5 && mode < 20.5) {
+            vec2 p=fract(uv*scale)-.5;
+            float r=length(p);
+            float ring=1.0-smoothstep(.025,.055,abs(r-.34));
+            float shine=1.0-smoothstep(.025,.10,length(p-vec2(-.16,.18)));
+            col=mix(materialParams.baseColor.rgb,materialParams.colorB.rgb,.5+.5*sin(uv.y*scale));
+            col=mix(col,materialParams.accentColor.rgb,ring*.48+shine*.35);
+        }
+        else if (mode >= 20.5 && mode < 21.5) {
+            vec2 f=fract(uv*scale)-.5;
+            float r=length(f*vec2(1.0,1.15));
+            float grille=1.0-smoothstep(.07,.13,length(fract(f*16.0)-.5));
+            col=mix(materialParams.baseColor.rgb,materialParams.colorB.rgb,step(r,.38));
+            col*=1.0-.3*grille*step(r,.38);
+            em+=materialParams.accentColor.rgb*(1.0-smoothstep(.015,.035,abs(r-.38)))*.08;
+        }
+        else if (mode >= 21.5 && mode < 22.5) {
+            vec2 g=uv*scale;
+            vec2 f=fract(g)-.5;
+            float stripe=mod(floor(g.x)+floor(g.y),2.0);
+            float dotShape=1.0-smoothstep(.11,.18,length(f));
+            col=mix(materialParams.baseColor.rgb,materialParams.colorB.rgb,stripe*.55);
+            col=mix(col,materialParams.accentColor.rgb,dotShape*.50);
+        }
+
         // Full bright HDR light-up at exact landing moment, then cleanly turns OFF!
         if (flash > 0.005) {
             vec3 litCol = max(col, materialParams.accentColor.rgb);

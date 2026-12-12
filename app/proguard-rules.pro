@@ -1,0 +1,7 @@
+# Filament 1.52.0 uses JNI. Preserve its Java API and native method names.
+-keep class com.google.android.filament.** { *; }
+# Preserve app native entry points if introduced later.
+-keepclasseswithmembernames class * {
+    native <methods>;
+}
+# Android component and AndroidX consumer rules are supplied by AGP/dependencies.

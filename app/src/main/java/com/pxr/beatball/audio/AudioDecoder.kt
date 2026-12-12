@@ -9,7 +9,8 @@ import java.nio.ByteOrder
 
 object AudioDecoder {
     data class Pcm(val samples: FloatArray, val sampleRate: Int)
-    suspend fun decode(context: Context, uri: Uri): Pcm {
+    suspend fun decode(context: Context, uri: Uri, maxSeconds: Int = BeatDetector.MAX_ANALYSIS_SECONDS): Pcm {
+        require(maxSeconds in 1..185)
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         try {
@@ -24,7 +25,7 @@ object AudioDecoder {
             var rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
             var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
             var encoding = AudioFormat.ENCODING_PCM_16BIT
-            var samples = FloatArray(rate * BeatDetector.MAX_ANALYSIS_SECONDS)
+            var samples = FloatArray(rate * maxSeconds)
             var size = 0; var inputDone = false; var outputDone = false
             val info = MediaCodec.BufferInfo()
             while (!outputDone && size < samples.size) {
@@ -34,7 +35,7 @@ object AudioDecoder {
                     if (index >= 0) {
                         val buffer = requireNotNull(decoder.getInputBuffer(index)); buffer.clear()
                         val bytes = extractor.readSampleData(buffer, 0)
-                        if (bytes < 0 || extractor.sampleTime >= BeatDetector.MAX_ANALYSIS_SECONDS * 1_000_000L) {
+                        if (bytes < 0 || extractor.sampleTime >= maxSeconds * 1_000_000L) {
                             decoder.queueInputBuffer(index, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); inputDone = true
                         } else {
                             decoder.queueInputBuffer(index, 0, bytes, extractor.sampleTime, 0); extractor.advance()
@@ -45,7 +46,7 @@ object AudioDecoder {
                     MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                         val output = decoder.outputFormat
                         val newRate = output.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                        if (newRate != rate) { check(size == 0); rate = newRate; samples = FloatArray(rate * BeatDetector.MAX_ANALYSIS_SECONDS) }
+                        if (newRate != rate) { check(size == 0); rate = newRate; samples = FloatArray(rate * maxSeconds) }
                         channels = output.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
                         encoding = if (output.containsKey(MediaFormat.KEY_PCM_ENCODING)) output.getInteger(MediaFormat.KEY_PCM_ENCODING) else AudioFormat.ENCODING_PCM_16BIT
                         require(encoding == AudioFormat.ENCODING_PCM_16BIT || encoding == AudioFormat.ENCODING_PCM_FLOAT)

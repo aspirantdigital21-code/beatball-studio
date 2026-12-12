@@ -2,7 +2,7 @@ package com.pxr.beatball.engine
 
 import kotlin.math.*
 
-enum class PathStyle { CLASSIC, AUTO, ZIGZAG, CIRCULAR, SPIRAL, WAVE, FREE_FLOW, SWITCHBACK, BRAID, FALL_ZIGZAG, CASCADE, ORBIT_DROP, PENDULUM, DOUBLE_STEP, PINBALL_BOUNCE }
+enum class PathStyle { CLASSIC, AUTO, ZIGZAG, CIRCULAR, SPIRAL, WAVE, FREE_FLOW, SWITCHBACK, BRAID, FALL_ZIGZAG, CASCADE, ORBIT_DROP, PENDULUM, DOUBLE_STEP, PINBALL_BOUNCE, SQUARE }
 
 /** Work in world and projected ground coordinates; camera roll preserves projected distances. */
 internal object PathLayout {
@@ -13,6 +13,8 @@ internal object PathLayout {
     private const val TILT = .6
 
     fun build(beats: DoubleArray, mode: PathStyle, initialSeed: Long, score: GeneratedScore? = null): Array<Timeline.Pad> {
+        if (mode == PathStyle.CIRCULAR || mode == PathStyle.SPIRAL || mode == PathStyle.SQUARE)
+            return PlanarPatterns.build(beats.size,mode,initialSeed)
         var seed = initialSeed and 0xffffffffL
         fun random(): Double {
             seed = (seed * 1664525L + 1013904223L) and 0xffffffffL

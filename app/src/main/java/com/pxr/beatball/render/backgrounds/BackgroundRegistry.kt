@@ -16,9 +16,9 @@ object BackgroundRegistry {
         BackgroundId.SPEAKER_WALL -> SpeakerWallBackground(theme)
         BackgroundId.CONCRETE_GRID -> ConcreteGridBackground(theme)
         BackgroundId.TOY_WALL -> ToyShelfBackground(theme)
-        BackgroundId.WOOD_SLATS -> StudioWallBackground(theme)
-        BackgroundId.HEX_HONEYCOMB -> NeonGridBackground(theme)
-        BackgroundId.TERRAZZO -> StudioWallBackground(theme)
-        BackgroundId.CYBER_CHEVRON -> NeonGridBackground(theme)
+        BackgroundId.WOOD_SLATS -> PatternWallBackground(BackgroundId.WOOD_SLATS,theme)
+        BackgroundId.HEX_HONEYCOMB -> PatternWallBackground(BackgroundId.HEX_HONEYCOMB,theme)
+        BackgroundId.TERRAZZO -> PatternWallBackground(BackgroundId.TERRAZZO,theme)
+        BackgroundId.CYBER_CHEVRON -> PatternWallBackground(BackgroundId.CYBER_CHEVRON,theme)
     }
 }

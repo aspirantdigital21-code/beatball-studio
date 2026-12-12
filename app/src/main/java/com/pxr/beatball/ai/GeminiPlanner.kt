@@ -85,7 +85,49 @@ internal object GeminiPlanner {
         return models.sortedWith(compareBy<String> { !it.contains("flash") }.thenByDescending { it })
     }
 
-    private fun request(key: String, model: String?, method: String, body: JSONObject?, query: String = ""): JSONObject {
+    fun directProps(key: String,model: String,brief: String): PropDirection {
+        require(brief.trim().length in 1..1200)
+        fun choices(values: List<Enum<*>>) = JSONObject().put("type","STRING").put("enum",JSONArray(values.map{it.name}))
+        val fields=JSONObject()
+            .put("kind",choices(PropDirection.Kind.entries))
+            .put("density",choices(PropDirection.Density.entries))
+            .put("arrangement",choices(PropDirection.Arrangement.entries))
+            .put("finish",choices(PropDirection.Finish.entries))
+        val schema=JSONObject().put("type","OBJECT").put("properties",fields)
+            .put("required",JSONArray(listOf("kind","density","arrangement","finish")))
+        val prompt="You are a visual art director for BeatBall. Select a restrained decorative shelf composition " +
+            "using only existing 3D speakers and figurines. Choose NONE if a clean scene is better. " +
+            "Keep the marble corridor empty; the engine places all props. Do not invent new models, coordinates, " +
+            "physics, paths or camera settings. Return only the requested JSON fields. User brief: ${brief.trim()}"
+        val body=JSONObject().put("contents",JSONArray().put(JSONObject().put("parts",
+            JSONArray().put(JSONObject().put("text",prompt)))))
+            .put("generationConfig",JSONObject().put("responseMimeType","application/json")
+                .put("responseSchema",schema).put("maxOutputTokens",2048).put("temperature",.4))
+        val response=request(key,model,"POST",body)
+        try {
+            val candidate=response.getJSONArray("candidates").getJSONObject(0)
+            require(candidate.optString("finishReason") in listOf("STOP",""))
+            val parts=candidate.getJSONObject("content").getJSONArray("parts")
+            val raw=(0 until parts.length()).map{parts.getJSONObject(it)}.filterNot{it.optBoolean("thought")}
+                .joinToString(""){it.optString("text")}.trim()
+            val json=JSONObject(raw)
+            return PropDirection(PropDirection.Kind.valueOf(json.getString("kind")),
+                PropDirection.Density.valueOf(json.getString("density")),
+                PropDirection.Arrangement.valueOf(json.getString("arrangement")),
+                PropDirection.Finish.valueOf(json.getString("finish")))
+        } catch(e: Exception) { throw RequestError(Failure.RESPONSE) }
+    }
+
+    internal fun requestImage(key: String,model: String,prompt: String): JSONObject {
+        val body=JSONObject().put("contents",JSONArray().put(JSONObject().put("parts",
+            JSONArray().put(JSONObject().put("text",prompt)))))
+            .put("generationConfig",JSONObject().put("responseModalities",JSONArray().put("TEXT").put("IMAGE"))
+                .put("imageConfig",JSONObject().put("aspectRatio","1:1").put("imageSize","1K")))
+        return request(key,model,"POST",body,maxChars=16_000_000,readTimeoutMs=120_000)
+    }
+
+    private fun request(key: String, model: String?, method: String, body: JSONObject?, query: String = "",
+                        maxChars: Int = 200_000,readTimeoutMs: Int = 45_000): JSONObject {
         if (model != null && !GeminiSettings.MODEL_PATTERN.matches(model)) throw RequestError(Failure.MODEL)
         if (key.isEmpty()) throw RequestError(Failure.MISSING)
         if (!GeminiSettings.canSendKey(key)) throw RequestError(Failure.FORMAT)
@@ -97,7 +139,7 @@ internal object GeminiPlanner {
             connection.requestMethod = method
             connection.instanceFollowRedirects = false
             connection.connectTimeout = 12000
-            connection.readTimeout = 45000
+            connection.readTimeout = readTimeoutMs
             connection.setRequestProperty("x-goog-api-key", key)
             if (body != null) {
                 connection.doOutput = true
@@ -136,7 +178,7 @@ internal object GeminiPlanner {
                 val buffer = CharArray(4096)
                 val result = StringBuilder()
                 var count = reader.read(buffer)
-                while (count >= 0 && result.length + count <= 200_000) {
+                while (count >= 0 && result.length + count <= maxChars) {
                     result.append(buffer, 0, count)
                     count = reader.read(buffer)
                 }

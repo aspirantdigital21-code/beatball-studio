@@ -8,6 +8,8 @@ class PlayerController(private val context: Context, private val changed: () -> 
     private var player: MediaPlayer? = null
     private var prepared = false
     private var duration = 0.0
+    private val clock=PlaybackClock()
+    val durationSeconds: Double get()=duration
     var started = false; private set
     val isReady get() = prepared
     val playing get() = prepared && player?.isPlaying == true
@@ -15,11 +17,17 @@ class PlayerController(private val context: Context, private val changed: () -> 
         get() {
             val p = player?.takeIf { prepared } ?: return 0.0
             if (seeking) return 0.0
-            val stamp = if (p.isPlaying) p.timestamp else null
-            if (stamp == null || stamp.anchorMediaTimeUs < 0) return p.currentPosition / 1000.0
-            val elapsed = (System.nanoTime() - stamp.getAnchorSytemNanoTime()) / 1e9
-            val audioTime = stamp.anchorMediaTimeUs / 1e6 + elapsed * stamp.mediaClockRate
-            return audioTime.coerceIn(0.0, duration)
+            if(!p.isPlaying) {
+                clock.reset()
+                return (p.currentPosition/1000.0).coerceIn(0.0,duration)
+            }
+            val stamp=p.timestamp
+            val now=System.nanoTime()
+            val observed=if(stamp!=null && stamp.anchorMediaTimeUs>=0 && stamp.mediaClockRate>0f) {
+                val elapsed=(now-stamp.getAnchorSytemNanoTime())/1e9
+                stamp.anchorMediaTimeUs/1e6+elapsed*stamp.mediaClockRate
+            } else p.currentPosition/1000.0
+            return clock.sample(now,observed,duration)
         }
 
     private var seeking = false
@@ -30,6 +38,7 @@ class PlayerController(private val context: Context, private val changed: () -> 
         p.setDataSource(context, uri)
         p.setOnSeekCompleteListener {
             seeking = false
+            clock.reset()
             if (playAfterSeek) {
                 playAfterSeek = false
                 it.start()
@@ -47,13 +56,14 @@ class PlayerController(private val context: Context, private val changed: () -> 
         if (seeking) {
             playAfterSeek = !playAfterSeek
             started = playAfterSeek
-        } else if (p.isPlaying) p.pause() else { started = true; p.start() }
+        } else if (p.isPlaying) { p.pause();clock.reset() } else { clock.reset();started = true; p.start() }
         changed()
     }
     fun restart() {
         if (!prepared) return
         val p = player ?: return
         if (p.isPlaying) p.pause()
+        clock.reset()
         playAfterSeek = true
         started = true
         if (!seeking) {
@@ -62,8 +72,9 @@ class PlayerController(private val context: Context, private val changed: () -> 
         }
         changed()
     }
-    fun pause() { playAfterSeek = false; if (playing) player?.pause(); changed() }
+    fun pause() { playAfterSeek = false; if (playing) player?.pause(); clock.reset();changed() }
     fun reset() {
+        clock.reset()
         playAfterSeek = false
         if (prepared && !seeking) {
             if (playing) player?.pause()
@@ -73,5 +84,5 @@ class PlayerController(private val context: Context, private val changed: () -> 
         started = false
         changed()
     }
-    fun release() { player?.release(); player = null; prepared = false; started = false; seeking = false; playAfterSeek = false }
+    fun release() { player?.release(); player = null; prepared = false; started = false; seeking = false; playAfterSeek = false;duration=0.0;clock.reset() }
 }

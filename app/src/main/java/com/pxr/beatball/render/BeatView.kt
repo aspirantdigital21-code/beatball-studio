@@ -36,10 +36,49 @@ class BeatView(
     private val hudView = HudOverlayView(context)
 
     private var currentTheme: Theme = ThemeRegistry.default
+    private var currentBackground: BackgroundId? = null
+    var propDirection: com.pxr.beatball.engine.PropDirection?=null
+        private set
+    fun applyPropDirection(direction: com.pxr.beatball.engine.PropDirection?): Boolean {
+        val active=stage ?: return false
+        active.propDirection=direction
+        propDirection=direction
+        requestRender()
+        return true
+    }
+    var aiBackgroundPath: String? = null
+        private set
+    fun applyAiBackground(path: String?): Boolean {
+        val active=stage ?: return false
+        if(!active.setAiBackground(path)) return false
+        aiBackgroundPath=path
+        requestRender()
+        return true
+    }
+    private var currentShot = ShotMode.THEME
+    private var currentFilter = SceneFilter.ORIGINAL
+    private var currentTransition = TransitionStyle.CROSSFADE
+    private var currentSmooth = false
     private var currentTimeline: Timeline = Timeline(doubleArrayOf())
     private var intro = 0.0
     private var attached = false
     private var lastHudNs = 0L
+    private val previewStats=com.pxr.beatball.render3d.PreviewStats()
+    private var framePending=false
+    private var pausedRetries=0
+    private var lastSceneTime: Double?=null
+    private fun scheduleFrame() {
+        if(attached && stage!=null && !framePending) {
+            framePending=true
+            Choreographer.getInstance().postFrameCallback(frameCallback)
+        }
+    }
+
+    var planarCourse: Boolean = false
+        set(value) { field = value; if(value && realisticMode) realisticMode=false; stage?.setPlanarCourse(value); requestRender() }
+    var realisticMode: Boolean = false
+        set(value) { field = value; if(value && planarCourse) planarCourse=false; stage?.setRealisticMode(value); requestRender() }
+    val supportsRealisticMode: Boolean get() = stage != null
 
     var offset = 0.0; set(value) { field = value; fallback2d?.invalidate(); requestRender() }
     var zoom = 1f; set(value) { field = value; stage?.zoom = value; fallback2d?.renderer?.zoom = value; requestRender() }
@@ -49,29 +88,42 @@ class BeatView(
 
     private val frameCallback = object : Choreographer.FrameCallback {
         override fun doFrame(frameTimeNanos: Long) {
+            framePending=false
             if (!attached) return
-            val s = stage
-            val helper = uiHelper
-            if (s != null && helper != null && helper.isReadyToRender) {
-                val isPlaying = playing()
-                // Compensate 1 display VSync (~16ms) when playing so the rendered frame matches the speaker audio!
-                val lead = if (isPlaying) 0.016 else 0.0
-                val t = if (started()) time() + offset + lead else intro
-                s.renderFrame(t, started(), frameTimeNanos)
-                // Throttle 2D HUD redraw to ~20fps so CPU never stalls 60fps 3D rendering
-                if (!isPlaying || frameTimeNanos - lastHudNs >= 50_000_000L) {
-                    lastHudNs = frameTimeNanos
-                    hudView.invalidate()
+            val s=stage
+            val helper=uiHelper
+            val isPlaying=playing()
+            var retry=false
+            if(s!=null && helper!=null && helper.isReadyToRender) {
+                val began=System.nanoTime()
+                val hasStarted=started()
+                // The audio clock is the master. HUD and 3D use the same submitted timestamp.
+                // One display interval is a presentation estimate, separate from the user's sync offset.
+                val refresh=display?.refreshRate?.takeIf{it.isFinite() && it>=30f} ?: 60f
+                val lead=if(isPlaying) (1.0/refresh).coerceIn(.008,.025) else 0.0
+                val t=if(hasStarted) time()+offset+lead else intro
+                val accepted=s.renderFrame(t,hasStarted,frameTimeNanos)
+                if(isPlaying) previewStats.record(frameTimeNanos,System.nanoTime()-began,accepted)?.let {
+                    android.util.Log.i("BeatBallPerf",it)
+                } else previewStats.reset()
+                if(accepted) {
+                    lastSceneTime=t
+                    pausedRetries=0
+                    if(!isPlaying || frameTimeNanos-lastHudNs>=50_000_000L) {
+                        lastHudNs=frameTimeNanos;hudView.invalidate()
+                    }
+                } else if(!isPlaying && pausedRetries<5) {
+                    pausedRetries++;retry=true
                 }
             }
-            if (playing()) {
-                Choreographer.getInstance().postFrameCallback(this)
-            }
+            if(isPlaying || retry) scheduleFrame()
         }
     }
 
     init {
-        val createdStage = runCatching { FilamentStage(context) }.getOrNull()
+        val createdStage = runCatching { FilamentStage(context) }
+            .onFailure { android.util.Log.e("BeatBallRender","3D initialization failed; using 2D fallback",it) }
+            .getOrNull()
         if (createdStage != null) {
             stage = createdStage
             val sv = SurfaceView(context)
@@ -96,6 +148,7 @@ class BeatView(
             helper.attachTo(sv)
             uiHelper = helper
         } else {
+            android.widget.Toast.makeText(context,"3D renderer unavailable; using 2D preview",android.widget.Toast.LENGTH_LONG).show()
             val fb = FallbackCanvasView(context)
             fallback2d = fb
             addView(fb, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -105,30 +158,36 @@ class BeatView(
     }
 
     fun setSmoothPlayback(enabled: Boolean) {
+        currentSmooth = enabled
         stage?.smoothPlayback = enabled
         fallback2d?.renderer?.smoothPlayback = enabled
         requestRender()
     }
 
     fun setFilter(filter: SceneFilter) {
+        currentFilter = filter
         stage?.setFilter(filter)
         fallback2d?.renderer?.setFilter(filter)
         requestRender()
     }
 
     fun setShot(shot: ShotMode) {
+        currentShot = shot
         stage?.setShot(shot)
         fallback2d?.renderer?.setShot(shot)
         requestRender()
     }
 
     fun setTransition(transition: TransitionStyle) {
+        currentTransition = transition
         stage?.setTransition(transition)
         fallback2d?.renderer?.setTransition(transition)
         requestRender()
     }
 
     fun setBackground(id: BackgroundId?) {
+        currentBackground = id
+        aiBackgroundPath = null
         stage?.setBackground(id)
         fallback2d?.renderer?.setBackground(id)
         requestRender()
@@ -143,6 +202,7 @@ class BeatView(
 
     fun setTimeline(t: Timeline) {
         currentTimeline = t
+        lastSceneTime=null
         intro = (t.beats.firstOrNull() ?: 0.0) - .9
         stage?.setTimeline(t)
         fallback2d?.renderer?.setTimeline(t)
@@ -157,10 +217,8 @@ class BeatView(
     private fun requestRender() {
         fallback2d?.invalidate()
         hudView.invalidate()
-        if (attached && stage != null) {
-            Choreographer.getInstance().removeFrameCallback(frameCallback)
-            Choreographer.getInstance().postFrameCallback(frameCallback)
-        }
+        pausedRetries=0
+        scheduleFrame()
     }
 
     fun captureFrame(): Bitmap? {
@@ -174,6 +232,15 @@ class BeatView(
         val headless = runCatching {
             FilamentStage(context, width, height).apply {
                 setTheme(currentTheme)
+                setPlanarCourse(this@BeatView.planarCourse)
+                setRealisticMode(this@BeatView.realisticMode)
+                setBackground(currentBackground)
+                propDirection=this@BeatView.propDirection
+                if(!setAiBackground(this@BeatView.aiBackgroundPath)) { destroy(); error("AI background unavailable") }
+                setShot(currentShot)
+                setFilter(currentFilter)
+                setTransition(currentTransition)
+                smoothPlayback = currentSmooth
                 setTimeline(currentTimeline)
                 zoom = this@BeatView.zoom
                 trailLength = this@BeatView.trailLength
@@ -201,6 +268,8 @@ class BeatView(
     override fun onDetachedFromWindow() {
         attached = false
         Choreographer.getInstance().removeFrameCallback(frameCallback)
+        framePending=false
+        previewStats.reset()
         uiHelper?.detach()
         stage?.destroy()
         stage = null
@@ -213,7 +282,7 @@ class BeatView(
             if (fallback2d != null) return
             val timeline = currentTimeline
             if (timeline.beats.size < 2 || width <= 0 || height <= 0) return
-            val t = if (started()) time() + offset else intro
+            val t = lastSceneTime ?: if (started()) time()+offset else intro
             val score = timeline.score
             val bi = timeline.beatIndex(t)
             val section = if (score != null) score.hits[max(0, bi)].section else BackgroundSequence.section(bi)

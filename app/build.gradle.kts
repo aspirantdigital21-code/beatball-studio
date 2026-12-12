@@ -17,7 +17,17 @@ android {
             keyPassword = "android"
         }
     }
-    buildTypes { debug { signingConfig = signingConfigs.getByName("debug") } }
+    buildTypes {
+        debug { signingConfig = signingConfigs.getByName("debug") }
+        // Private performance comparison: keep the installed application's signer and ID.
+        release {
+            signingConfig = signingConfigs.getByName("debug")
+            isDebuggable = false
+            isMinifyEnabled = true
+            isShrinkResources = false
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+        }
+    }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
 }

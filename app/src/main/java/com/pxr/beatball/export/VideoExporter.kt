@@ -20,6 +20,7 @@ import android.os.ParcelFileDescriptor
 import android.provider.MediaStore
 import android.view.Surface
 import com.pxr.beatball.audio.AudioDecoder
+import com.pxr.beatball.audio.MechanicalAudio
 import com.pxr.beatball.engine.Timeline
 import com.pxr.beatball.render.OverlayConfig
 import com.pxr.beatball.render.Renderer
@@ -61,7 +62,12 @@ object VideoExporter {
         val width: Int = 1080,
         val height: Int = 1920,
         val fps: Int = 60,
-        val bitRate: Int = 12_000_000
+        val bitRate: Int = 12_000_000,
+        val realisticMode: Boolean = false,
+        val mechanicalAudio: Boolean = false,
+        val planarCourse: Boolean = false,
+        val aiBackgroundPath: String? = null,
+        val propDirection: com.pxr.beatball.engine.PropDirection? = null
     )
 
     private data class AudioPacket(val offset: Int, val size: Int, val ptsUs: Long, val flags: Int)
@@ -103,7 +109,7 @@ object VideoExporter {
         val totalFrames = ceil(safeDuration * req.fps).toInt().coerceAtLeast(1)
 
         onProgress(0.01f)
-        val preparedAudio: PreparedAudio? = if (req.audioUri != null) {
+        var preparedAudio: PreparedAudio? = if (req.audioUri != null && !req.mechanicalAudio) {
             runCatching { prepareAudio(context, req.audioUri, safeDuration) }.getOrNull()
         } else null
 
@@ -135,7 +141,11 @@ object VideoExporter {
         val stage3d = runCatching {
             FilamentStage(context, req.width, req.height).apply {
                 setTheme(req.theme)
+                setPlanarCourse(req.planarCourse)
+                setRealisticMode(req.realisticMode)
                 setBackground(req.backgroundOverride)
+                propDirection=req.propDirection
+                if(!setAiBackground(req.aiBackgroundPath)) { destroy(); error("AI background unavailable") }
                 setShot(req.shot)
                 setFilter(req.filter)
                 setTransition(req.transition)
@@ -180,9 +190,7 @@ object VideoExporter {
                     idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                         if (!muxerStarted) {
                             videoTrack = muxer.addTrack(encoder.outputFormat)
-                            if (preparedAudio != null) {
-                                audioTrack = muxer.addTrack(preparedAudio.format)
-                            }
+                            preparedAudio?.let { audioTrack = muxer.addTrack(it.format) }
                             muxer.start()
                             muxerStarted = true
                         }
@@ -213,11 +221,29 @@ object VideoExporter {
         }
 
         try {
-            val frameNs = 1_000_000_000L / req.fps
+            check(!(req.realisticMode || req.planarCourse || req.aiBackgroundPath!=null || req.propDirection!=null) || stage3d != null) {
+                "Selected 3D course could not be initialized; refusing a mismatched 2D export"
+            }
+            if(req.audioUri!=null && !req.mechanicalAudio)
+                checkNotNull(preparedAudio) { "Source audio could not be prepared; refusing silent export" }
+            if (req.mechanicalAudio) {
+                val events = stage3d?.mechanicalEvents(req.offset).orEmpty()
+                val uri = req.audioUri
+                if (events.isEmpty()) {
+                    if (uri != null) preparedAudio = requireNotNull(prepareAudio(context,uri,safeDuration)) { "Unable to prepare source audio" }
+                } else {
+                    require(safeDuration <= 185.0) { "Mechanical audio supports exports up to 185 seconds" }
+                    val source = if (uri != null) requireNotNull(decodeAudioForExport(context,uri,safeDuration)) { "Unable to decode source audio" }
+                        else AudioDecoder.Pcm(FloatArray(0),48_000)
+                    val coroutine = currentCoroutineContext()
+                    val mixed = MechanicalAudio.mix(source.samples,source.sampleRate,safeDuration,events) { coroutine.ensureActive() }
+                    preparedAudio = requireNotNull(encodePcm(AudioDecoder.Pcm(mixed,source.sampleRate),safeDuration)) { "Unable to encode mechanical audio" }
+                }
+            }
             for (frame in 0 until totalFrames) {
                 currentCoroutineContext().ensureActive()
                 val t = frame.toDouble() / req.fps + req.offset
-                val ptsNs = frame.toLong() * frameNs
+                val ptsNs = frame.toLong()*1_000_000_000L/req.fps
                 if (stage3d != null) {
                     stage3d.renderToBitmap(t, started = true, bitmap, ptsNs)
                     val score = req.timeline.score
@@ -253,11 +279,12 @@ object VideoExporter {
             }
             drainVideo(eos = true)
 
-            if (muxerStarted && preparedAudio != null && audioTrack >= 0) {
-                val buf = ByteBuffer.wrap(preparedAudio.bytes)
+            val finalAudio = preparedAudio
+            if (muxerStarted && finalAudio != null && audioTrack >= 0) {
+                val buf = ByteBuffer.wrap(finalAudio.bytes)
                 val info = MediaCodec.BufferInfo()
                 var lastAudioPts = -1L
-                for (pkt in preparedAudio.packets) {
+                for (pkt in finalAudio.packets) {
                     currentCoroutineContext().ensureActive()
                     val pts = if (pkt.ptsUs > lastAudioPts) pkt.ptsUs else lastAudioPts + 1L
                     lastAudioPts = pts
@@ -320,6 +347,10 @@ object VideoExporter {
         }
 
         val pcm = decodeAudioForExport(context, uri, durationSec) ?: return null
+        return encodePcm(pcm,durationSec)
+    }
+
+    private suspend fun encodePcm(pcm: AudioDecoder.Pcm,durationSec: Double): PreparedAudio? {
         val maxSamples = min(pcm.samples.size, (durationSec * pcm.sampleRate).toInt())
         if (maxSamples <= 0) return null
 
@@ -414,7 +445,10 @@ object VideoExporter {
                 }
             }
         }
-        return AudioDecoder.decode(context, uri)
+        // Audio analysis is capped at 90 seconds, export decoding is not.
+        // The supported decoder bound is explicit rather than silently truncating audio.
+        require(durationSec<=185.0) { "PCM export supports up to 185 seconds" }
+        return AudioDecoder.decode(context,uri,ceil(durationSec).toInt().coerceIn(1,185))
     }
 
     private fun createMediaStoreMuxer(context: Context, fileName: String): MuxerHandle {
