@@ -10,11 +10,11 @@ internal enum class TransferKind { GATE, ELEVATOR, CONVEYOR }
 internal class LinearCarrier private constructor(
     override val start:Double,override val end:Double,val entry:BallState,
     val kind:TransferKind,val ballRadius:Double,private val displacement:V2,
-    private val outgoing:V2
+    private val outgoing:V2,private val longHold:Boolean=false
 ):Travel {
     private val duration=end-start
-    val brake=duration*.24
-    val launch=duration*.23
+    val brake=if(longHold) min(.18,duration*.24) else duration*.24
+    val launch=if(longHold) min(.17,duration*.23) else duration*.23
     val hold=duration-brake-launch
     val stopped=entry.p+entry.v*(brake*.5)
     val dock=stopped+displacement
@@ -85,16 +85,16 @@ internal class LinearCarrier private constructor(
         return min(result,hypot((p-pivot).length,.105)-ballRadius-.024)
     }
     companion object {
-        fun create(start:Double,end:Double,entry:BallState,radius:Double,kind:TransferKind):LinearCarrier? {
+        fun create(start:Double,end:Double,entry:BallState,radius:Double,kind:TransferKind,longHold:Boolean=false):LinearCarrier? {
             val dt=end-start
-            if(dt !in .48..1.40 || entry.v.length !in 2.5..12.0 || entry.v.y>-.8 || radius !in .10.. .30) return null
+            if(dt !in (if(longHold && kind==TransferKind.GATE) .48..8.0 else .48..1.40) || entry.v.length !in 2.5..12.0 || entry.v.y>-.8 || radius !in .10.. .30) return null
             val dir=if(entry.v.x>=0) -1.0 else 1.0
             val d=when(kind) {
                 TransferKind.GATE -> V2(0.0,0.0)
                 TransferKind.ELEVATOR -> V2(0.0,.36)
                 TransferKind.CONVEYOR -> V2(dir*.75,0.0)
             }
-            return LinearCarrier(start,end,entry,kind,radius,d,V2(dir*1.8,-2.8))
+            return LinearCarrier(start,end,entry,kind,radius,d,V2(dir*1.8,-2.8),longHold)
         }
     }
 }
