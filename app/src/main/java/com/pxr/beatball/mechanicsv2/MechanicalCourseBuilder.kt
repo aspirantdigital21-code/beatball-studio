@@ -107,6 +107,7 @@ internal object MechanicalCourseBuilder {
         return false
     }
     fun build(beats:DoubleArray,radius:Double,seed:Long,options:PhysicsOptions,weights:DoubleArray=DoubleArray(beats.size){1.0},music:MusicMap?=null):PhysicsCourse? {
+        if(options.musicFirst && options.enabled && music==null) return null
         if(options.musicFirst && options.enabled && music!=null) {
             val selected=music.select(options.musicMode,options.noteSensitivity)
             if(selected.size<2) return null
@@ -158,7 +159,7 @@ internal object MechanicalCourseBuilder {
             val nearby=pads.takeLast(10)
             val note=music?.notes?.minByOrNull{abs(it.time-e.t)}?.takeIf{abs(it.time-e.t)<.035}
             val musicalFrame=music?.frameAt(e.t)
-            val pause=music?.silence?.firstOrNull{it.start>=e.t-.08 && it.start<=end+.06 && it.end>e.t+.24 && it.end<music.duration-.04}
+            val pause=music?.silence?.firstOrNull{it.start>=e.t-.08 && it.start<=end+.06 && it.end>e.t+.24 && it.end<(music?.duration ?: 0.0)-.04}
             if(pause!=null && e.beat>=0 && options.machines) {
                 var held=false
                 for(j in (i+1..min(i+8,events.lastIndex)).filter{events[it].beat>=0 && events[it].t>pause.end+.20}) {
@@ -326,7 +327,7 @@ internal object MechanicalCourseBuilder {
             val kinds=if(wantPower) listOf(if(options.musicSync) listOf(ElementKind.SPRING,ElementKind.FLIPPER,ElementKind.SEESAW)[poweredCount%3] else if(poweredCount%2==0) ElementKind.SPRING else ElementKind.FLIPPER,ElementKind.ANGLED_PAD)
                 else listOf(ElementKind.ANGLED_PAD)
             val targetVx=if(music!=null) (if(note?.kind==MusicKind.MELODY) 1.6 else 1.7+.8*(musicalFrame?.rhythm ?: 0.0)) else if(options.compact) 1.7 else if(options.advanced) doubleArrayOf(1.65,2.4,3.1,2.0,2.8)[i%5] else 2.4
-            val targetVy=if(music!=null && note?.kind==MusicKind.MELODY) .65+(.65*(note.strength)) else if(options.musicSync && e.beat>=0) .65+1.45*weights.getOrElse(e.beat){1.0}.coerceIn(.25,1.0) else if(options.advanced) doubleArrayOf(.60,1.55,2.4,.85,1.8)[i%5] else 1.15
+            val targetVy=if(music!=null && note?.kind==MusicKind.MELODY) .65+(.65*(note?.strength ?: .5)) else if(options.musicSync && e.beat>=0) .65+1.45*weights.getOrElse(e.beat){1.0}.coerceIn(.25,1.0) else if(options.advanced) doubleArrayOf(.60,1.55,2.4,.85,1.8)[i%5] else 1.15
             for(power in kinds) for(side in doubleArrayOf(aim,-aim)) for(vx in doubleArrayOf(2.4,2.0,2.8,1.6,3.2,3.7,1.25)) {
                 for(vy in doubleArrayOf(.75,1.15,.4,1.5,1.9,2.25,2.6,3.0)) {
                     if(vy>PhysicsIntegrator.G*dt*(if(options.advanced) .36 else .29)) continue
