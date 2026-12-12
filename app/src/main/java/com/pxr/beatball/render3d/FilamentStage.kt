@@ -1057,7 +1057,7 @@ class FilamentStage(
             val d=11.4/zoom.coerceIn(.75f,1.25f)
             val pose=CinematicFraming.Pose(0.0,0.0,StableWallCamera.TARGET_Z,d)
             camera.lookAt(pose.eyeX,pose.eyeY,pose.eyeZ,pose.x,pose.y,pose.z,0.0,1.0,0.0)
-            if(studioOptions.camera.active) applyStudioCamera(0.0,0.0,d,1.25,1.8,.65)
+            if(studioOptions.camera.active) applyStudioCamera(0.0,0.0,11.4,1.25,1.8,.65)
             updateBackgroundSurface(0f,0f,backgroundStyle,tileA,tileB,wallAccent,0f)
             updateBranding(0f,0f,0f)
             if(studioOptions.props.mode!=PropMode.AUTO) updateStudioProps(0f,0f,0.0)
@@ -1160,7 +1160,7 @@ class FilamentStage(
                     ez=max(ez,abs(Z_PAD_FRONT+samplePos.z-StableWallCamera.TARGET_Z))
                 }
             }
-            applyStudioCamera(tx,ty,dist.toDouble(),ex.coerceAtLeast(.7),ey.coerceAtLeast(1.1),ez.coerceAtLeast(.45))
+            applyStudioCamera(tx,ty,(11.6/framing.coerceAtLeast(.15f)).coerceIn(6.4,22.0),ex.coerceAtLeast(.7),ey.coerceAtLeast(1.1),ez.coerceAtLeast(.45))
         } else if (wallBounce) {
             val d=stableCamera.distance(cameraEnvelope,zoom,framing,viewportW.toDouble()/viewportH.coerceAtLeast(1),stableGuideRadius())
             val pose=CinematicFraming.Pose(cx.toDouble(),cy.toDouble(),StableWallCamera.TARGET_Z,d)
@@ -1726,7 +1726,7 @@ class FilamentStage(
     }
     private fun applyStudioCamera(x:Double,y:Double,d:Double,ex:Double,ey:Double,ez:Double) {
         val p=StudioCamera.pose(studioOptions.camera,x,y,StableWallCamera.TARGET_Z,d,
-            viewportW.toDouble()/viewportH.coerceAtLeast(1),ex,ey,ez)
+            viewportW.toDouble()/viewportH.coerceAtLeast(1),ex,ey,ez,zoom.toDouble())
         camera.lookAt(p.eye.x,p.eye.y,p.eye.z,p.target.x,p.target.y,p.target.z,p.up.x,p.up.y,p.up.z)
     }
 
