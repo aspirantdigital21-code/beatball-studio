@@ -954,12 +954,19 @@ class FilamentStage(
                 List(n){padShapeAt(it,true)},wallGuides,stableGuideRadius(),timeline.seed,
                 studioOptions.mechanical,::legacySegmentAt)
             if(candidate!=null && candidate.accepted>0) mechanicalCourse=candidate
-            android.util.Log.i("BeatBallMotionLab","accepted=${candidate?.accepted ?: 0} attempted=${candidate?.attempted ?: 0}")
+            android.util.Log.i("BeatBallMotionLab","accepted=${candidate?.accepted ?: 0} attempted=${candidate?.attempted ?: 0} ${candidate?.summary().orEmpty()}")
         }
         cameraEnvelope=if(mechanicalCourse!=null)
             stableCamera.envelope(timeline.beats,::mechanicalCameraPath,::wallBallAt,true)
         else stableCamera.envelope(timeline.beats,::evalWallPathAt,::wallBallAt,geometricWall)
         decorDirty=true
+    }
+    fun motionLabStatus():String=when {
+        !studioOptions.mechanical.active -> "Original motion mode"
+        planarCourse -> "Motion lab requires Wall course geometry"
+        timeline.beats.size<2 -> "Motion lab enabled • load a song to generate mechanisms"
+        mechanicalCourse==null -> "No safe mechanism fitted • using original motion"
+        else -> "Motion lab: ${mechanicalCourse?.accepted ?: 0} safe mechanisms"
     }
     private fun mechanicalCameraPath(t:Double,out:FloatArray) {
         wallBallAt(t,mechanicalCameraSample)
