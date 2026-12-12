@@ -911,7 +911,16 @@ class FilamentStage(
     /** Foley events from the retained wall guides, not the requested guides that may have been rejected. */
     internal fun mechanicalEvents(offset: Double): List<MechanicalAudio.Event> {
         if (physicsRequested) return physicsCourse?.let { course ->
-            if(course.musicCues.isNotEmpty()) return course.musicCues.map { MechanicalAudio.Event(it.t-offset,MechanicalAudio.Kind.METAL,(it.strength*.68).toFloat()) }
+            if(course.musicCues.isNotEmpty()) return course.musicCues.map {
+                val kind=when(it.kind) {
+                    "rail entry" -> MechanicalAudio.Kind.TUBE
+                    "rail exit" -> MechanicalAudio.Kind.ROLL
+                    "capture" -> MechanicalAudio.Kind.RUNG
+                    "release" -> MechanicalAudio.Kind.METAL
+                    else -> MechanicalAudio.Kind.METAL
+                }
+                MechanicalAudio.Event(it.t-offset,kind,(it.strength*.68).toFloat())
+            }
             (course.pads.map { MechanicalAudio.Event(it.time-offset,MechanicalAudio.Kind.METAL,.65f) } +
                 course.carriers.map { MechanicalAudio.Event(it.start-offset,MechanicalAudio.Kind.METAL,.58f) } +
                 course.linear.map { MechanicalAudio.Event(it.start-offset,MechanicalAudio.Kind.METAL,.58f) }).sortedBy { it.time }
