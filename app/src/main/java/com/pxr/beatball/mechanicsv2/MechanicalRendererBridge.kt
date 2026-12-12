@@ -6,7 +6,7 @@ import kotlin.math.*
  * The Filament host supplies shared meshes/materials, never legacy pad positions.
  */
 internal object MechanicalRendererBridge {
-    data class Wire(val a:V2,val b:V2,val z:Float)
+    data class Wire(val a:V2,val b:V2,val z:Float,val radius:Float=.020f)
     data class Frame(val pads:List<ContactPad>,val wires:List<Wire>,val pins:List<V2>)
     fun frame(course:PhysicsCourse,t:Double,cx:Double,cy:Double):Frame {
         val pads=course.pads.asSequence()
@@ -26,6 +26,22 @@ internal object MechanicalRendererBridge {
                 if(i%4==0) {
                     pins.add(a)
                     // Transverse bar is behind the rolling sphere and joins the two wires.
+                }
+            }
+        }
+        if(course.advanced) for(pad in pads.filter{it.kind==ElementKind.SPRING}.sortedBy{abs(it.time-t)}) {
+            if(wires.size+1>64 || pins.size>=36) break
+            val base=pad.pivot;val moving=pad.centerAt(t)
+            val tangent=V2(pad.normal.y,-pad.normal.x)
+            val axis=moving-base
+            pins.add(base)
+            // Fixed cylinder plus moving plunger. A small coil is drawn only with spare rail capacity.
+            wires.add(Wire(base,moving,-.08f,.045f))
+            if(wires.size+6<=64) {
+                var prev=base+axis*.10
+                for(k in 1..6) {
+                    val next=base+axis*(.10+.72*k/6)+tangent*(if(k==6) 0.0 else if(k%2==0) -.066 else .066)
+                    wires.add(Wire(prev,next,-.08f,.023f));prev=next
                 }
             }
         }
