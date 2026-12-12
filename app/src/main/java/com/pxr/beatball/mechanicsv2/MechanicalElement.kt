@@ -4,10 +4,10 @@ import kotlin.math.*
 
 internal enum class ElementKind { ANGLED_PAD, HINGE_PAD, CURVED_RAIL, SPRING, FLIPPER, SEESAW }
 internal data class ContactPad(val time:Double,val anchor:V2,val normal:V2,val radius:Double,
-    val kind:ElementKind,val beat:Int,val hingeAmplitude:Double=0.0,val motorSpeed:Double=0.0) {
+    val kind:ElementKind,val beat:Int,val hingeAmplitude:Double=0.0,val motorSpeed:Double=0.0,val sizeScale:Double=1.0) {
     companion object {const val HALF_WIDTH=.348;const val HALF_HEIGHT=.0902}
     private val tangent get()=V2(normal.y,-normal.x)
-    val center get()=anchor-normal*(radius+HALF_HEIGHT)
+    val center get()=anchor-normal*(radius+HALF_HEIGHT*sizeScale)
     val pivot get()=when(kind) {
         ElementKind.FLIPPER -> center-tangent*PoweredContact.ARM
         ElementKind.SEESAW -> center+tangent*PoweredContact.ARM
@@ -33,8 +33,8 @@ internal data class ContactPad(val time:Double,val anchor:V2,val normal:V2,val r
     }
     fun clearance(p:V2,t:Double):Double {
         val a=angleAt(t);val d=p-centerAt(t)
-        val ex=max(0.0,abs(d.dot(V2(cos(a),sin(a))))-HALF_WIDTH)
-        val ey=max(0.0,abs(d.dot(V2(-sin(a),cos(a))))-HALF_HEIGHT)
+        val ex=max(0.0,abs(d.dot(V2(cos(a),sin(a))))-HALF_WIDTH*sizeScale)
+        val ey=max(0.0,abs(d.dot(V2(-sin(a),cos(a))))-HALF_HEIGHT*sizeScale)
         return hypot(ex,ey)-radius
     }
 }
