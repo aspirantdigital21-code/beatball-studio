@@ -103,6 +103,21 @@ class BeatView(
     val supportsRealisticMode: Boolean get() = stage != null
 
     var offset = 0.0; set(value) { field = value; fallback2d?.invalidate(); requestRender() }
+    var onZoomGesture:((Float)->Unit)?=null
+    private val zoomDetector=android.view.ScaleGestureDetector(context,object:android.view.ScaleGestureDetector.SimpleOnScaleGestureListener(){
+        override fun onScale(detector:android.view.ScaleGestureDetector):Boolean {
+            if(!currentStudio.physicsV2.enabled) return false
+            onZoomGesture?.invoke((zoom*detector.scaleFactor).coerceIn(.5f,3f))
+            return true
+        }
+    })
+    override fun dispatchTouchEvent(event:android.view.MotionEvent):Boolean {
+        if(currentStudio.physicsV2.enabled) {
+            zoomDetector.onTouchEvent(event)
+            if(event.pointerCount>1 || zoomDetector.isInProgress) return true
+        }
+        return super.dispatchTouchEvent(event)
+    }
     var zoom = 1f; set(value) { field = value; stage?.zoom = value; fallback2d?.renderer?.zoom = value; requestRender() }
     var trailLength = 46; set(value) { field = value; stage?.trailLength = value; fallback2d?.renderer?.trailLength = value; requestRender() }
     var overlayConfig = OverlayConfig(); set(value) { field = value; fallback2d?.renderer?.overlayConfig = value; hudView.invalidate(); requestRender() }
