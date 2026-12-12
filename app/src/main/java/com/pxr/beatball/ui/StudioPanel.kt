@@ -109,7 +109,7 @@ object StudioPanel {
         fun check(label:String,checked:Boolean)=CheckBox(context).apply { text=label;isChecked=checked;root.addView(this) }
         fun choice(label:String,labels:List<String>,selected:Int):Spinner {
             note(label)
-            return SelectedSpinner(context).apply { adapter=ArrayAdapter(context,android.R.layout.simple_spinner_dropdown_item,labels);setSelection(selected.coerceIn(0,labels.lastIndex));root.addView(this) }
+            return SelectedSpinner(context).apply { pickerTitle=label;fontPreview=label=="Font style";adapter=ArrayAdapter(context,android.R.layout.simple_spinner_dropdown_item,labels);setSelection(selected.coerceIn(0,labels.lastIndex));root.addView(this) }
         }
         fun slider(label:String,min:Int,max:Int,initial:Int):()->Int {
             val title=TextView(context);root.addView(title)
