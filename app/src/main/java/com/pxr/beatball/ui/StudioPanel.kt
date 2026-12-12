@@ -49,7 +49,7 @@ object StudioPanel {
                     .setMultiChoiceItems(list.map { "${it.category} • ${it.name}" }.toTypedArray(),checked) { _,i,yes->checked[i]=yes }
                     .setPositiveButton("Apply"){_,_->picked.clear();list.forEachIndexed { i,p->if(checked[i])picked.add(p.id) };select.text="Select props (${picked.size})";mode.setSelection(PropMode.MANUAL.ordinal)}
                     .setNegativeButton("Cancel",null).show().also { dialog ->
-                        val first=checked.indexOfFirst { it };if(first>=0) dialog.listView.post { dialog.listView.setSelectionFromTop(first,100) }
+                        val first=checked.indexOfFirst { it };if(first>=0) dialog.listView?.let { list -> list.post { list.setSelectionFromTop(first,100) } }
                     }
             }
             f.root.addView(select)
