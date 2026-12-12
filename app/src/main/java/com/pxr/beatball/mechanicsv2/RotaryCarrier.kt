@@ -9,27 +9,28 @@ internal class RotaryCarrier private constructor(
     override val start:Double,override val end:Double,val entry:BallState,
     val armRadius:Double,val pivot:V2,private val direction:Double,
     private val theta0:Double,private val sweep:Double,private val exitSpeed:Double,
-    val ballRadius:Double
+    val ballRadius:Double,val fullTurn:Boolean=false
 ):Travel {
     companion object {
         const val JAW_RADIUS=.035
         const val OPEN_GAP=.20
         const val APPROACH=.18
-        fun create(start:Double,end:Double,entry:BallState,ballRadius:Double,exitSpeed:Double=3.2):RotaryCarrier? {
+        fun create(start:Double,end:Double,entry:BallState,ballRadius:Double,exitSpeed:Double=3.2,fullTurn:Boolean=false):RotaryCarrier? {
             val duration=end-start
             val speed=entry.v.length
-            if(duration !in .30..1.25 || speed !in 2.5..13.0 ||
+            if(duration !in .30..1.65 || speed !in 2.5..13.0 ||
                 abs(entry.v.x)<.7 || entry.v.y>=-.8 || ballRadius !in .10.. .30) return null
             val dir=if(entry.v.x>0) 1.0 else -1.0
             val theta=atan2(entry.v.y,abs(entry.v.x))
             // Swing past the vertical tangent so that exit points to the other side.
             val target=-2.12
-            val turn=theta-target
-            if(turn !in .55..1.8) return null
+            val basic=theta-target
+            if(basic !in .55..1.8) return null
+            val turn=basic+if(fullTurn) 2*PI else 0.0
             val radius=duration*(speed+exitSpeed)*.5/turn
-            if(radius !in .65..2.9) return null
+            if(radius !in (if(fullTurn) .48..1.10 else .65..2.9)) return null
             val pivot=entry.p+V2(dir*radius*sin(theta),-radius*cos(theta))
-            return RotaryCarrier(start,end,entry,radius,pivot,dir,theta,turn,exitSpeed,ballRadius)
+            return RotaryCarrier(start,end,entry,radius,pivot,dir,theta,turn,exitSpeed,ballRadius,fullTurn)
         }
     }
     private val duration=end-start
@@ -66,7 +67,15 @@ internal class RotaryCarrier private constructor(
         val out=ArrayList<Bar>(7)
         // The fixed pivot and arm sit behind the ball plane. The two opposing
         // depth jaws grip the marble at its equator rather than intersecting it.
-        out.add(Bar(pivot,p,-.42,.065))
+        out.add(Bar(pivot,p,-.42,if(fullTurn) .075 else .065))
+        if(fullTurn) {
+            // Behind-plane wheel rim, visibly rotates with the carrying arm.
+            val a=atan2(p.y-pivot.y,p.x-pivot.x)
+            for(k in 0..11) {
+                fun rim(j:Int):V2 {val theta=a+j*PI/6;return pivot+V2(cos(theta),sin(theta))*(armRadius*.72)}
+                out.add(Bar(rim(k),rim(k+1),-.42,.035))
+            }
+        }
         out.add(Bar(pivot+V2(-.12,0.0),pivot+V2(.12,0.0),-.42,.10))
         val half=ballRadius+.075
         for(z in doubleArrayOf(-jawZ,jawZ)) {
