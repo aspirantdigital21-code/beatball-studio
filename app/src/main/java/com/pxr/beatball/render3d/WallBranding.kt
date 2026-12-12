@@ -16,19 +16,10 @@ internal object WallBranding {
         }
         val lines=o.text.take(120).split('\n').take(3).filter { it.isNotBlank() }
         if(lines.isEmpty()) return b
-        val points=when(o.placement) {
-            WallPlacement.SINGLE,WallPlacement.CENTER_BAND -> listOf(.5f to .5f)
-            WallPlacement.TRIPLE -> listOf(.25f to .24f,.75f to .5f,.25f to .76f)
-            WallPlacement.GRID -> listOf(.25f to .25f,.75f to .25f,.25f to .75f,.75f to .75f)
-            WallPlacement.STAGGERED -> listOf(.25f to .22f,.75f to .48f,.25f to .76f)
-            WallPlacement.DIAGONAL -> listOf(.25f to .25f,.5f to .5f,.75f to .75f)
-            WallPlacement.SCATTER -> listOf(.23f to .22f,.73f to .34f,.36f to .72f,.79f to .78f)
-            WallPlacement.CORNERS -> listOf(.22f to .18f,.78f to .18f,.22f to .82f,.78f to .82f)
-            WallPlacement.SIDES -> listOf(.23f to .5f,.77f to .5f)
-            WallPlacement.TOP_BAND -> listOf(.25f to .23f,.75f to .23f)
-        }
-        val maxWidth=if(points.size==1) 800f else 400f
-        p.textSize=86f*o.size.coerceIn(40,160)/100f
+        // Each bitmap is one sign. Layout and repetition now happen in 3D world space.
+        val points=listOf(.5f to .5f)
+        val maxWidth=910f
+        p.textSize=166f*o.size.coerceIn(40,160)/100f
         val tracking=o.tracking.coerceIn(0,20)*.65f
         fun width(s:String)=p.measureText(s)+if(s.all { it.code in 32..126 }) max(0,s.length-1)*tracking else 0f
         val widest=lines.maxOf { width(it) }.coerceAtLeast(1f)
@@ -42,6 +33,7 @@ internal object WallBranding {
                 p.textAlign=Paint.Align.CENTER
             }
         }
+        if(p.textSize*lines.size*1.15f>650f) p.textSize=650f/(lines.size*1.15f)
         val lineHeight=p.textSize*1.15f
         val opacity=(255*o.opacity.coerceIn(0,100)/100)
         val glow=o.glow.coerceIn(0,100)/100f
@@ -50,6 +42,11 @@ internal object WallBranding {
             for((i,s) in lines.withIndex()) {
                 val baseline=(i-(lines.size-1)*.5f)*lineHeight-(p.ascent()+p.descent())*.5f
                 p.shader=null;p.clearShadowLayer();p.style=Paint.Style.FILL;p.color=o.color;p.alpha=opacity
+                // A subtle dark keyline keeps gold/white names readable on light walls.
+                p.style=Paint.Style.STROKE;p.strokeWidth=(p.textSize*.035f).coerceAtLeast(2f)
+                p.color=if(Color.red(o.color)+Color.green(o.color)+Color.blue(o.color)<160) 0xffdddddd.toInt() else 0xff302820.toInt()
+                p.alpha=opacity;drawLine(s,baseline)
+                p.style=Paint.Style.FILL;p.color=o.color;p.alpha=opacity
                 when(o.finish) {
                     WallFinish.GOLD,WallFinish.CHROME,WallFinish.GLASS_EFFECT -> {
                         val light=if(o.finish==WallFinish.GOLD) 0xffffefad.toInt() else 0xfff3faff.toInt()
