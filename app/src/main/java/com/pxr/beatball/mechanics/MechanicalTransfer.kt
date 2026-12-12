@@ -26,7 +26,8 @@ internal class MechanicalTransfer(
         when(kind) {
             Mechanism.HINGE -> angle=-direction*34f*amount*q
             Mechanism.ROTOR -> angle=-direction*58f*amount*q
-            Mechanism.SPRING -> dy=.26f*amount*q
+            // Accelerating spring stroke supplies enough upward release velocity to clear the moving pad.
+            Mechanism.SPRING -> dy=.26f*amount*q*q*q
             Mechanism.SHUTTLE -> {dx=direction*.32f*amount*q;dy=.07f*amount*q}
             Mechanism.ELEVATOR -> dy=.40f*amount*q
             Mechanism.PENDULUM -> {angle=-direction*43f*amount*q;dx=direction*.10f*amount*q;dy=.06f*amount*q}
