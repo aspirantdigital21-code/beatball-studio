@@ -121,12 +121,29 @@ internal object PremiumChoices {
                     c.drawCircle(w*.5f,h*.5f,h*.4f,p);p.shader=null
                 }
                 "pad" -> {p.color=b;c.drawRoundRect(w*.13f,h*.30f,w*.87f,h*.58f,4f,4f,p);p.color=accent;c.drawRect(w*.43f,h*.58f,w*.56f,h*.87f,p)}
-                "prop" -> {p.color=b;c.drawRoundRect(w*.26f,h*.22f,w*.74f,h*.78f,6f,6f,p);p.color=accent;c.drawCircle(w*.5f,h*.4f,h*.13f,p)}
+                "prop" -> {
+                    val preset=com.pxr.beatball.theme.styles.PropCatalog.find(item.id)
+                    if(preset!=null) {
+                        val k=min(w,h)*.73f
+                        for(part in preset.parts.sortedBy {it.z}) {
+                            val x=w*.5f+part.x*k;val y=h*.5f-part.y*k
+                            val rx=part.sx*k*.58f;val ry=part.sy*k*.58f
+                            c.save();c.rotate(-part.rotation,x,y);p.color=part.color
+                            when(part.mesh.name) {
+                                "S","C"->c.drawOval(x-rx,y-ry,x+rx,y+ry,p)
+                                "R"->{p.style=Paint.Style.STROKE;p.strokeWidth=max(1f,k*.065f);c.drawOval(x-rx,y-ry,x+rx,y+ry,p);p.style=Paint.Style.FILL}
+                                "G"->{val q=Path().apply{moveTo(x,y-ry);lineTo(x+rx,y);lineTo(x,y+ry);lineTo(x-rx,y);close()};c.drawPath(q,p)}
+                                else->c.drawRoundRect(x-rx,y-ry,x+rx,y+ry,2f,2f,p)
+                            }
+                            c.restore()
+                        }
+                    }
+                }
                 "background" -> {
                     p.strokeWidth=max(1f,h*.035f);p.color=b
                     for(i in -1..3) for(j in -1..3) {
                         val x=i*w/3f;val y=j*h/2f
-                        when(Math.floorMod(item.mode,6)) {
+                        when(if(item.mode==33 || item.mode==89 || item.mode==104) 3 else Math.floorMod(item.mode,6)) {
                             0->{p.style=Paint.Style.STROKE;c.drawRect(x,y,x+w/3f,y+h/2f,p)}
                             1->{p.style=Paint.Style.STROKE;c.drawOval(x,y,x+w/3f,y+h/2f,p)}
                             2->{p.style=Paint.Style.FILL;c.drawRect(x,y,x+w/6f,y+h/2f,p)}
@@ -136,7 +153,7 @@ internal object PremiumChoices {
                         }
                     }
                 }
-                "font" -> {p.color=accent;p.textSize=h*.55f;p.typeface=Typeface.create("serif",Typeface.BOLD);p.textAlign=Paint.Align.CENTER;c.drawText("Aa",w*.5f,h*.69f,p)}
+                "font" -> {p.color=accent;p.textSize=h*.55f;val font=com.pxr.beatball.theme.styles.WallFonts.all.getOrNull(item.mode);p.typeface=if(font==null) Typeface.DEFAULT_BOLD else Typeface.create(font.family,font.style);p.textAlign=Paint.Align.CENTER;c.drawText("Aa",w*.5f,h*.69f,p)}
                 else -> {p.color=accent;p.textSize=h*.45f;p.textAlign=Paint.Align.CENTER;c.drawText(item.title.take(2).uppercase(),w*.5f,h*.65f,p)}
             }
             p.style=Paint.Style.FILL;p.shader=null;c.restore()
