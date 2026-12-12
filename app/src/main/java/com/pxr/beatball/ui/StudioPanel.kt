@@ -9,12 +9,12 @@ import com.pxr.beatball.theme.styles.*
 
 /** Settings dialogs are opt-in. Applying a dialog snapshots all values for preview and export. */
 object StudioPanel {
-    fun attach(context:Context, parent:LinearLayout, store:SettingsStore, onChange:(StudioOptions)->Unit) {
-        fun button(title:String,action:()->Unit) {
+    fun attach(context:Context, cameraPage:LinearLayout, propsPage:LinearLayout, brandingPage:LinearLayout, store:SettingsStore, onChange:(StudioOptions)->Unit) {
+        fun button(parent:LinearLayout,title:String,action:()->Unit) {
             parent.addView(Button(context).apply { text=title;setOnClickListener { action() } },LinearLayout.LayoutParams(-1,-2))
         }
         fun save(value:StudioOptions) { store.studioOptions=value;onChange(value) }
-        button("Camera viewing angle") {
+        button(cameraPage,"Camera angle, zoom & framing") {
             val current=store.studioOptions
             val old=current.camera;val f=Fields(context)
             val mode=f.choice("Viewing angle",CameraAngle.entries.map { it.name },old.angle.ordinal)
@@ -22,12 +22,22 @@ object StudioPanel {
             val pitch=f.slider("Pitch",-45,65,old.pitch)
             val roll=f.slider("Roll",-35,35,old.roll)
             val frame=f.check("Auto framing",old.autoFrame)
-            f.note("Select CUSTOM to use the angle sliders. Existing Zoom slider remains available.")
+            val zoom=f.slider("Optical/dolly zoom %",75,180,old.zoom)
+            val distance=f.slider("Camera distance %",65,160,old.distance)
+            val fov=f.slider("Vertical FOV °",24,65,old.fov)
+            val follow=f.slider("Follow tightness %",0,100,old.follow)
+            val ahead=f.slider("Look ahead %",0,100,old.lookAhead)
+            f.note("CUSTOM enables manual angles. Zoom and FOV also work with AUTO angle. Tight zoom can intentionally crop distant pads.")
+            val framing=f.choice("Quick framing (optional)",listOf("Use sliders","Close-up","Medium","Wide"),0)
             f.dialog("Camera viewing angle",{save(current.copy(camera=CameraOptions()))}) {
-                save(current.copy(camera=CameraOptions(CameraAngle.entries[mode.selectedItemPosition],yaw(),pitch(),roll(),frame.isChecked)))
+                val quick=framing.selectedItemPosition
+                val z=if(quick==0) zoom() else intArrayOf(100,145,100,80)[quick]
+                val v=if(quick==0) fov() else intArrayOf(38,34,38,48)[quick]
+                save(current.copy(camera=CameraOptions(CameraAngle.entries[mode.selectedItemPosition],yaw(),pitch(),roll(),
+                    frame.isChecked,z,if(quick==0) distance() else 100,v,follow(),ahead())))
             }
         }
-        button("3D props • 50 variants") {
+        button(propsPage,"3D props • 50 variants") {
             val current=store.studioOptions;val old=current.props;val f=Fields(context)
             val mode=f.choice("Mode",PropMode.entries.map { it.name },old.mode.ordinal)
             val picked=old.ids.toMutableSet()
@@ -38,7 +48,9 @@ object StudioPanel {
                 AlertDialog.Builder(context).setTitle("Choose props for MANUAL")
                     .setMultiChoiceItems(list.map { "${it.category} • ${it.name}" }.toTypedArray(),checked) { _,i,yes->checked[i]=yes }
                     .setPositiveButton("Apply"){_,_->picked.clear();list.forEachIndexed { i,p->if(checked[i])picked.add(p.id) };select.text="Select props (${picked.size})";mode.setSelection(PropMode.MANUAL.ordinal)}
-                    .setNegativeButton("Cancel",null).show()
+                    .setNegativeButton("Cancel",null).show().also { dialog ->
+                        val first=checked.indexOfFirst { it };if(first>=0) dialog.listView.post { dialog.listView.setSelectionFromTop(first,100) }
+                    }
             }
             f.root.addView(select)
             val placement=f.choice("Placement",PropPlacement.entries.map { it.name },old.placement.ordinal)
@@ -52,7 +64,7 @@ object StudioPanel {
                     PropPlacement.entries[placement.selectedItemPosition],size(),density(),spacing(),glow(),reactive.isChecked)))
             }
         }
-        button("Wall name / branding") {
+        button(brandingPage,"Wall name / branding") {
             val current=store.studioOptions;val old=current.wall;val f=Fields(context)
             val enabled=f.check("Enable wall branding",old.enabled)
             val text=EditText(context).apply { hint="Your name or brand";setText(old.text);maxLines=3;filters=arrayOf(InputFilter.LengthFilter(120)) }
@@ -84,7 +96,7 @@ object StudioPanel {
         fun check(label:String,checked:Boolean)=CheckBox(context).apply { text=label;isChecked=checked;root.addView(this) }
         fun choice(label:String,labels:List<String>,selected:Int):Spinner {
             note(label)
-            return Spinner(context).apply { adapter=ArrayAdapter(context,android.R.layout.simple_spinner_dropdown_item,labels);setSelection(selected.coerceIn(0,labels.lastIndex));root.addView(this) }
+            return SelectedSpinner(context).apply { adapter=ArrayAdapter(context,android.R.layout.simple_spinner_dropdown_item,labels);setSelection(selected.coerceIn(0,labels.lastIndex));root.addView(this) }
         }
         fun slider(label:String,min:Int,max:Int,initial:Int):()->Int {
             val title=TextView(context);root.addView(title)
