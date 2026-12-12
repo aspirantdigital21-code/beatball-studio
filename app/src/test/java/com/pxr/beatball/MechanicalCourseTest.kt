@@ -36,15 +36,23 @@ class MechanicalCourseTest {
             val s=a.segment(i) ?: continue
             assertEquals(points[i],s.at(0f));assertEquals(points[i+1],s.at(1f))
             assertEquals(s.at(.5f),b.segment(i)?.at(.5f))
-            assertTrue(s.at(.5f).y>legacy(i,.5f).y)
+            assertNotEquals(legacy(i,.5f),s.at(.5f))
+            val transfer=requireNotNull(s.transfer)
+            val u=transfer.fraction*.5f
+            assertEquals(transfer.marble(u),s.at(u))
+            val release=transfer.fraction
+            val eps=.0005f
+            val p0=s.at(release-eps);val p1=s.at(release);val p2=s.at(release+eps)
+            assertEquals((p1.x-p0.x)/eps,(p2.x-p1.x)/eps,.08f)
+            assertEquals((p1.y-p0.y)/eps,(p2.y-p1.y)/eps,.08f)
             val pose=requireNotNull(a.pose(i,beats[i]))
             assertEquals(pads[i]!!.centerX,pose.x,1e-5f)
             assertEquals(pads[i]!!.centerY,pose.y,1e-5f)
-            assertTrue(requireNotNull(a.pose(i,beats[i]+.25)).y<pose.y)
+            assertTrue(requireNotNull(a.pose(i,beats[i]+(beats[i+1]-beats[i])*u)).y>pose.y)
             for(k in 0..128) {
                 val p=s.at(k/128f)
                 assertTrue(p.x.isFinite()&&p.y.isFinite()&&p.z.isFinite())
-                assertTrue(pads.all{it==null || it.clearance(p)>=-.0021f})
+                assertTrue(pads.withIndex().all{(j,pad)->j==i || pad==null || pad.clearance(p)>=-.0021f})
             }
         }
         for(i in 0 until beats.lastIndex-1) assertEquals(a.spin(i,1f),a.spin(i+1,0f),.001f)
@@ -59,6 +67,18 @@ class MechanicalCourseTest {
             assertTrue(tubes.all{!it.pipe && it.radius>0 && it.from!=it.to})
             assertEquals(points[i],s.at(0f))
             assertEquals(points[i+1],s.at(1f))
+        }
+    }
+    @Test fun fullLoopAndSpiralActuallyCompleteATurn() {
+        for(kind in listOf(Mechanism.LOOP,Mechanism.SPIRAL)) {
+            val curve=MechanicalTrackCurves.turn(kind,pads[0]!!,pads[1]!!,.7f)
+            assertEquals(points[0],curve(0f))
+            assertEquals(points[1],curve(1f))
+            val entry=curve(.23f);val quarter=curve(.365f);val top=curve(.50f);val threeQuarter=curve(.635f);val exit=curve(.77f)
+            assertTrue(top.y>entry.y+.55f)
+            assertTrue(quarter.x>entry.x)
+            assertTrue(threeQuarter.x<entry.x)
+            assertTrue(exit.z-entry.z>.6f)
         }
     }
     @Test fun allSelectedMechanismsRemainFiniteAndDeterministic() {
