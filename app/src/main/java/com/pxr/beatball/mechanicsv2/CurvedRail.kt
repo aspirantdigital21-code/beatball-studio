@@ -30,7 +30,7 @@ internal class CurvedRail private constructor(override val start:Double,override
     companion object {
         fun create(start:Double,end:Double,entry:BallState):CurvedRail? {
             val dt=end-start;val speed=entry.v.length
-            if(dt !in .40.. .90 || speed !in 2.0..14.0 || abs(entry.v.x)<.7 || entry.v.y>=-.7) return null
+            if(dt !in .25.. .90 || speed !in 2.0..14.0 || abs(entry.v.x)<.7 || entry.v.y>=-.7) return null
             val dir=if(entry.v.x>=0) 1.0 else -1.0
             val a=atan2(entry.v.y,abs(entry.v.x))
             val turn=(-.25-a).coerceAtMost(.95)
