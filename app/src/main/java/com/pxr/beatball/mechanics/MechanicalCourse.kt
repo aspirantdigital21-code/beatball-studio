@@ -73,6 +73,7 @@ internal class MechanicalCourse private constructor(
         }
     }
     fun segment(index:Int)=segments.getOrNull(index)
+    fun summary()=segments.filterNotNull().groupingBy { it.kind }.eachCount().entries.joinToString { "${it.key.name}=${it.value}" }
     fun pose(index:Int,t:Double)=pads.getOrNull(index)?.pose(t)
     fun spin(index:Int,u:Float):Float {
         if(index<0) return 0f
