@@ -11,7 +11,7 @@ internal object StudioCamera {
     }
     data class Pose(val eye:V,val target:V,val up:V,val distance:Double)
     fun pose(options:CameraOptions,x:Double,y:Double,z:Double,distance:Double,aspect:Double,
-             extentX:Double,extentY:Double,extentZ:Double):Pose {
+             extentX:Double,extentY:Double,extentZ:Double,baseZoom:Double=1.0):Pose {
         val yaw=(if(options.angle==com.pxr.beatball.theme.styles.CameraAngle.AUTO) -8.84 else options.effectiveYaw.toDouble())*PI/180
         val pitch=(if(options.angle==com.pxr.beatball.theme.styles.CameraAngle.AUTO) 12.67 else options.effectivePitch.toDouble())*PI/180
         val roll=options.effectiveRoll*PI/180
@@ -30,7 +30,7 @@ internal object StudioCamera {
             }
         val target=V(x,y,z)
         // Apply manual dolly/zoom AFTER automatic fitting; never swallow user zoom.
-        val d=(needed*options.distance.coerceIn(65,160)/options.zoom.coerceIn(75,180)).coerceIn(3.0,60.0)
+        val d=(needed*options.distance.coerceIn(65,160)/options.zoom.coerceIn(75,180)/baseZoom.coerceIn(.75,1.25)).coerceIn(3.0,60.0)
         return Pose(target+direction*d,target,rolledUp,d)
     }
     private operator fun V.minus(b:V)=V(x-b.x,y-b.y,z-b.z)
