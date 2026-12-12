@@ -212,31 +212,31 @@ class MainActivity : AppCompatActivity() {
         player=PlayerController(this){sync()}
         val root=FrameLayout(this); beatView=BeatView(this,{player.time},{player.playing},{player.started}); root.addView(beatView,FrameLayout.LayoutParams(-1,-1))
         beatView.offset=(settings.offset-40)*.005; beatView.zoom=.75f+settings.zoom*.01f; beatView.trailLength=settings.trail
-        beatView.overlayConfig = OverlayConfig(title = settings.overlayTitle, showCounter = settings.overlayTitle.isNotBlank())
+        beatView.overlayConfig = OverlayConfig(title = settings.overlayTitle, showProgress=false, showCounter=false)
         beatView.setTheme(ThemeRegistry.find(settings.themeId))
         beatView.setPresetSelection(settings.presetSelection())
         beatView.setStudioOptions(settings.studioOptions)
         val controls=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(16),dp(12),dp(16),dp(14)); background=GradientDrawable().apply { setColor(0xf7191b25.toInt()); cornerRadius=dp(28).toFloat(); setStroke(dp(1),0xff383b4d.toInt()) } }
-        val params=FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM).apply { setMargins(dp(8),0,dp(8),dp(20)) }
-        val scroll = ScrollView(this).apply {
-            isFillViewport = false
-            addView(controls)
+        val params=FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM).apply { setMargins(dp(6),0,dp(6),dp(10)) }
+        root.addView(controls,params)
+        val header=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
+        controls.addView(header,LinearLayout.LayoutParams(-1,dp(42)))
+        val handle=TextView(this).apply {
+            text="↕  Studio settings"
+            setTextColor(Color.WHITE);textSize=19f
+            gravity=Gravity.CENTER_VERTICAL
+            typeface=android.graphics.Typeface.create("sans-serif-medium",android.graphics.Typeface.NORMAL)
+            contentDescription="Drag to resize settings panel, or tap to change height"
         }
-        // Keep a visible stage even when all the editing controls are expanded.
-        controls.addOnLayoutChangeListener { _, _, top, _, bottom, _, _, _, _ ->
-            val cap = (root.height * .48f).toInt()
-            val height = (bottom - top).coerceAtMost(cap)
-            if (height > 0 && scroll.layoutParams.height != height) {
-                scroll.layoutParams = scroll.layoutParams.apply { this.height = height }
-            }
+        header.addView(handle,LinearLayout.LayoutParams(0,-1,1f))
+        val collapse=Button(this).apply { text="Preview";isAllCaps=false;setOnClickListener { controls.visibility=View.GONE } }
+        header.addView(collapse,LinearLayout.LayoutParams(-2,-1))
+        val pageContainer=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL}
+        val scroll=ScrollView(this).apply {
+            isFillViewport=false;isVerticalScrollBarEnabled=true
+            descendantFocusability=android.view.ViewGroup.FOCUS_BEFORE_DESCENDANTS
+            addView(pageContainer)
         }
-        root.addView(scroll,params)
-        controls.addView(TextView(this).apply {
-            setText(R.string.app_name)
-            setTextColor(Color.WHITE)
-            textSize = 21f
-            typeface = android.graphics.Typeface.create("sans-serif-medium", android.graphics.Typeface.NORMAL)
-        })
         val row = LinearLayout(this)
         controls.addView(row)
         val tinted=mutableListOf<Button>()
@@ -248,29 +248,55 @@ class MainActivity : AppCompatActivity() {
         }
         fun button(label: Int,action: ()->Unit): Button = MaterialButton(this).apply { cornerRadius=dp(14);tinted.add(this);setText(label); setOnClickListener{action()}; row.addView(this,LinearLayout.LayoutParams(0,-2,1f).apply { if (row.childCount > 0) marginStart=dp(6) }) }
         button(R.string.pick_song){picker.launch(arrayOf("audio/*", "audio/midi", "audio/x-midi", "application/octet-stream"))}; play=button(R.string.play){if(ready)player.toggle()}; restart=button(R.string.restart){if(ready)player.restart()}
-        val tabs = TabLayout(this)
-        controls.addView(tabs, LinearLayout.LayoutParams(-1, dp(46)))
-        val pages = Array(3) {
+        val tabs=TabLayout(this).apply {
+            tabMode=TabLayout.MODE_SCROLLABLE
+            tabGravity=TabLayout.GRAVITY_START
+            isInlineLabel=true
+        }
+        controls.addView(tabs,LinearLayout.LayoutParams(-1,dp(46)))
+        controls.addView(scroll,LinearLayout.LayoutParams(-1,0,1f))
+        val pages=Array(8) {
             LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(0, dp(8), 0, 0)
                 visibility = if (it == 0) View.VISIBLE else View.GONE
-                controls.addView(this, LinearLayout.LayoutParams(-1, -2))
+                pageContainer.addView(this, LinearLayout.LayoutParams(-1, -2))
             }
         }
-        val (createPage, lookPage, syncPage) = pages
-        for (label in listOf(R.string.studio_create, R.string.studio_look, R.string.studio_sync)) {
+        val createPage=pages[0];val lookPage=pages[1];val pathPage=pages[2];val cameraPage=pages[3]
+        val propsPage=pages[4];val brandingPage=pages[5];val effectsPage=pages[6];val syncPage=pages[7]
+        for(label in listOf("Create","Look","Path","Camera","Props","Branding","Effects","Audio")) {
             tabs.addTab(tabs.newTab().setText(label))
         }
-        tabs.addOnTabSelectedListener(object : TabLayout.OnTabSelectedListener {
-            override fun onTabSelected(tab: TabLayout.Tab) {
-                pages.forEachIndexed { index, page ->
-                    page.visibility = if (index == tab.position) View.VISIBLE else View.GONE
-                }
-                scroll.scrollTo(0, 0)
+        var pageIndex=0
+        var restoringScroll=false
+        var scrollSave:Runnable?=null
+        fun restorePage(index:Int) {
+            restoringScroll=true
+            pages.forEachIndexed { i,page->page.visibility=if(i==index) View.VISIBLE else View.GONE }
+            pageIndex=index
+            scroll.post {
+                scroll.scrollTo(0,settings.studioScroll(index))
+                scroll.post { restoringScroll=false }
             }
-            override fun onTabUnselected(tab: TabLayout.Tab) = Unit
-            override fun onTabReselected(tab: TabLayout.Tab) = Unit
+        }
+        scroll.setOnScrollChangeListener { _,_,y,_,_ ->
+            if(!restoringScroll) {
+                scrollSave?.let { scroll.removeCallbacks(it) }
+                val index=pageIndex
+                val save=Runnable { settings.saveStudioScroll(index,y) }
+                scrollSave=save;scroll.postDelayed(save,180)
+            }
+        }
+        tabs.addOnTabSelectedListener(object:TabLayout.OnTabSelectedListener {
+            override fun onTabSelected(tab:TabLayout.Tab) {
+                scrollSave?.let { scroll.removeCallbacks(it) };scrollSave=null
+                if(!restoringScroll) settings.saveStudioScroll(pageIndex,scroll.scrollY)
+                settings.studioTab=tab.position
+                restorePage(tab.position)
+            }
+            override fun onTabUnselected(tab:TabLayout.Tab)=Unit
+            override fun onTabReselected(tab:TabLayout.Tab)=Unit
         })
         val generate = MaterialButton(this).apply {
             setText(R.string.generate_run)
@@ -325,12 +351,14 @@ class MainActivity : AppCompatActivity() {
             accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
         }
         controls.addView(info, 2)
+        info.maxLines=3
+        info.ellipsize=android.text.TextUtils.TruncateAt.END
         lookPage.addView(ThemeChipsAdapter(this,settings.themeId){theme -> settings.themeId=theme.id;beatView.setTheme(theme);accent(theme.accent)})
         fun <T> option(page: LinearLayout, label: Int, values: List<T>, labels: List<Int>, selected: T, change: (T) -> Unit): Spinner {
             val optionRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
             page.addView(optionRow)
             optionRow.addView(TextView(this).apply { setText(label); setTextColor(0xffd1d5e7.toInt()) }, LinearLayout.LayoutParams(dp(116), -2))
-            val spin = Spinner(this).apply {
+            val spin = com.pxr.beatball.ui.SelectedSpinner(this).apply {
                 adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
                     labels.map { getString(it) })
                 setSelection(values.indexOf(selected))
@@ -367,7 +395,7 @@ class MainActivity : AppCompatActivity() {
                 beatView.realisticMode = enabled
             }
         }
-        option(lookPage,R.string.course_geometry,listOf(false,true),
+        option(pathPage,R.string.course_geometry,listOf(false,true),
             listOf(R.string.course_wall,R.string.course_planar),settings.planarCourse) { planar ->
             if (settings.planarCourse != planar) {
                 player.pause()
@@ -377,28 +405,28 @@ class MainActivity : AppCompatActivity() {
                 physicsCheck.isEnabled=beatView.supportsRealisticMode && !planar
             }
         }
-        lookPage.addView(physicsCheck, LinearLayout.LayoutParams(-1, -2))
-        lookPage.addView(CheckBox(this).apply {
+        pathPage.addView(physicsCheck, LinearLayout.LayoutParams(-1, -2))
+        syncPage.addView(CheckBox(this).apply {
             setText(R.string.mechanical_audio_export)
             setTextColor(0xffd1d5e7.toInt())
             isChecked = false
             isEnabled = beatView.supportsRealisticMode
             setOnCheckedChangeListener { _, enabled -> mechanicalAudioExport = enabled }
         }, LinearLayout.LayoutParams(-1, -2))
-        option(lookPage, R.string.render_quality, listOf(true, false),
+        option(effectsPage, R.string.render_quality, listOf(true, false),
             listOf(R.string.quality_smooth, R.string.quality_full), settings.smoothPlayback) {
             if (settings.smoothPlayback != it) {
                 settings.smoothPlayback = it
                 beatView.setSmoothPlayback(it)
             }
         }
-        cameraChoice = option(lookPage, R.string.shot, ShotMode.entries, ShotMode.entries.map { it.label }, settings.shot) {
+        cameraChoice = option(cameraPage, R.string.shot, ShotMode.entries, ShotMode.entries.map { it.label }, settings.shot) {
             if (settings.shot != it) { settings.shot = it; beatView.setShot(it) }
         }
-        option(lookPage, R.string.filter, SceneFilter.entries, SceneFilter.entries.map { it.label }, settings.filter) {
+        option(effectsPage, R.string.filter, SceneFilter.entries, SceneFilter.entries.map { it.label }, settings.filter) {
             if (settings.filter != it) { settings.filter = it; beatView.setFilter(it) }
         }
-        option(lookPage, R.string.transition, TransitionStyle.entries, TransitionStyle.entries.map { it.label }, settings.transition) {
+        option(effectsPage, R.string.transition, TransitionStyle.entries, TransitionStyle.entries.map { it.label }, settings.transition) {
             if (settings.transition != it) { settings.transition = it; beatView.setTransition(it) }
         }
         option(syncPage, R.string.hits, BeatDetector.HitMode.entries,
@@ -435,13 +463,13 @@ class MainActivity : AppCompatActivity() {
                 if(id!="AUTO") beatView.applyAiBackground(null)
                 settings.backgroundPresetId=id
             }
-        if(beatView.supportsRealisticMode) com.pxr.beatball.ui.StudioPanel.attach(this,lookPage,settings) { beatView.setStudioOptions(it) }
+        if(beatView.supportsRealisticMode) com.pxr.beatball.ui.StudioPanel.attach(this,cameraPage,propsPage,brandingPage,settings) { beatView.setStudioOptions(it) }
         val backgroundIds=BackgroundId.values()
         val backgroundNames=intArrayOf(R.string.bg_auto,R.string.bg_tiles,R.string.bg_marble,R.string.bg_grid,R.string.bg_stars,R.string.bg_waves,R.string.bg_rangoli,R.string.bg_bubbles,R.string.bg_studio_wall,R.string.bg_purple_tiles,R.string.bg_speaker_wall,R.string.bg_concrete_grid,R.string.bg_toy_wall,R.string.bg_wood_slats,R.string.bg_hex_honeycomb,R.string.bg_terrazzo,R.string.bg_cyber_chevron)
         val backgroundRow=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
         lookPage.addView(backgroundRow)
         backgroundRow.addView(TextView(this).apply{setText(R.string.background)},LinearLayout.LayoutParams(dp(105),-2))
-        val backgroundSpinner=Spinner(this).apply{
+        val backgroundSpinner=com.pxr.beatball.ui.SelectedSpinner(this).apply{
             adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,backgroundNames.map{getString(it)})
             setSelection(backgroundIds.indexOfFirst{it.name==settings.backgroundId}+1)
         }
@@ -472,19 +500,19 @@ class MainActivity : AppCompatActivity() {
             text="Use selected built-in background"
             setOnClickListener { aiBackgroundJob?.cancel(); beatView.applyAiBackground(null) }
         })
-        lookPage.addView(Button(this).apply {
+        propsPage.addView(Button(this).apply {
             text="AI prop director (wall)"
             isEnabled=beatView.supportsRealisticMode
             setOnClickListener { showPropDirectionDialog() }
         })
-        lookPage.addView(Button(this).apply {
+        propsPage.addView(Button(this).apply {
             text="Reset prop direction"
             setOnClickListener { aiBackgroundJob?.cancel();beatView.applyPropDirection(null) }
         })
         val paths=PathStyle.values()
         val pathLabels=intArrayOf(R.string.path_classic,R.string.path_auto,R.string.path_zigzag,R.string.path_circle,R.string.path_spiral,R.string.path_wave,R.string.path_free,R.string.path_switchback,R.string.path_braid,R.string.path_fall,R.string.path_cascade,R.string.path_orbit_drop,R.string.path_pendulum,R.string.path_double_step,R.string.path_pinball_bounce,R.string.path_square)
         val pathRow=LinearLayout(this).apply { gravity=Gravity.CENTER_VERTICAL }
-        lookPage.addView(pathRow)
+        pathPage.addView(pathRow)
         val titleInput = EditText(this).apply {
             setHint(R.string.overlay_hint)
             setText(settings.overlayTitle)
@@ -497,13 +525,14 @@ class MainActivity : AppCompatActivity() {
                 override fun afterTextChanged(s: Editable?) {
                     val txt = s?.toString().orEmpty()
                     settings.overlayTitle = txt
-                    beatView.overlayConfig = OverlayConfig(title = txt, showCounter = txt.isNotBlank())
+                    beatView.overlayConfig = OverlayConfig(title = txt, showProgress=false, showCounter=false)
                 }
             })
         }
-        lookPage.addView(titleInput, LinearLayout.LayoutParams(-1, -2))
+        brandingPage.addView(TextView(this).apply { text="Video header name (blank hides header)" })
+        brandingPage.addView(titleInput, LinearLayout.LayoutParams(-1, -2))
         pathRow.addView(TextView(this).apply { setText(R.string.path_style) },LinearLayout.LayoutParams(dp(105),-2))
-        val spinner=Spinner(this).apply {
+        val spinner=com.pxr.beatball.ui.SelectedSpinner(this).apply {
             adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,pathLabels.map { getString(it) } + DirectionalPaths.styles.map { DirectionalPaths.label(it) })
             setSelection(paths.indexOf(settings.path))
         }
@@ -519,7 +548,7 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-        pathRow.addView(Button(this).apply {
+        pathPage.addView(Button(this).apply {
             setText(R.string.new_path)
             setOnClickListener {
                 settings.seed=(settings.seed+1) and 0xffffffffL
@@ -529,12 +558,54 @@ class MainActivity : AppCompatActivity() {
         fun slider(page: LinearLayout,label: Int,max: Int,initial: Int,changed:(Int)->Unit) { val r=LinearLayout(this); page.addView(r); r.gravity=Gravity.CENTER_VERTICAL; r.addView(TextView(this).apply { setText(label) },LinearLayout.LayoutParams(dp(105),-2)); r.addView(SeekBar(this).apply { sliders.add(this);this.max=max; progress=initial; setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener { override fun onProgressChanged(bar:SeekBar?,value:Int,fromUser:Boolean){if(fromUser)changed(value)}; override fun onStartTrackingTouch(bar:SeekBar?){}; override fun onStopTrackingTouch(bar:SeekBar?){} }) },LinearLayout.LayoutParams(0,-2,1f)) }
         slider(syncPage, R.string.sensitivity,60,settings.sensitivity){settings.sensitivity=it; sensitivity=it*.05; repick()}
         slider(syncPage, R.string.offset,80,settings.offset){settings.offset=it; beatView.offset=(it-40)*.005}
-        slider(lookPage, R.string.zoom,50,settings.zoom){settings.zoom=it; beatView.zoom=.75f+it*.01f}
-        slider(lookPage, R.string.trail_length,46,settings.trail){settings.trail=it; beatView.trailLength=it}
+        slider(cameraPage, R.string.zoom,50,settings.zoom){settings.zoom=it; beatView.zoom=.75f+it*.01f}
+        slider(effectsPage, R.string.trail_length,46,settings.trail){settings.trail=it; beatView.trailLength=it}
         accent(ThemeRegistry.find(settings.themeId).accent)
-        beatView.setOnClickListener { scroll.visibility=if(scroll.visibility==View.VISIBLE) View.GONE else View.VISIBLE }
+        var fraction=settings.studioPanelHeight/100f
+        fun resizePanel() {
+            if(root.height<=0) return
+            val collapsed=fraction<.28f
+            row.visibility=if(collapsed) View.GONE else View.VISIBLE
+            info.visibility=if(collapsed) View.GONE else View.VISIBLE
+            tabs.visibility=if(collapsed) View.GONE else View.VISIBLE
+            scroll.visibility=if(collapsed) View.GONE else View.VISIBLE
+            val h=(root.height*fraction).toInt().coerceAtLeast(dp(62))
+            if(controls.layoutParams.height!=h) controls.layoutParams=controls.layoutParams.apply { height=h }
+        }
+        root.addOnLayoutChangeListener { _,_,_,_,_,_,_,_,_->resizePanel() }
+        var downY=0f;var downFraction=fraction;var moved=false
+        handle.setOnTouchListener { v,event->
+            when(event.actionMasked) {
+                android.view.MotionEvent.ACTION_DOWN -> {
+                    downY=event.rawY;downFraction=fraction;moved=false;v.parent.requestDisallowInterceptTouchEvent(true);true
+                }
+                android.view.MotionEvent.ACTION_MOVE -> {
+                    val dy=downY-event.rawY
+                    if(kotlin.math.abs(dy)>dp(8)) moved=true
+                    if(moved && root.height>0) {fraction=(downFraction+dy/root.height).coerceIn(.15f,.90f);resizePanel()}
+                    true
+                }
+                android.view.MotionEvent.ACTION_UP,android.view.MotionEvent.ACTION_CANCEL -> {
+                    if(!moved && event.actionMasked==android.view.MotionEvent.ACTION_UP) {
+                        fraction=when {fraction<.28f->.50f;fraction<.75f->.88f;else->.15f}
+                        v.performClick()
+                    }
+                    settings.studioPanelHeight=(fraction*100).toInt();resizePanel()
+                    v.parent.requestDisallowInterceptTouchEvent(false);true
+                }
+                else->false
+            }
+        }
+        beatView.setOnClickListener {
+            controls.visibility=if(controls.visibility==View.VISIBLE) View.GONE else View.VISIBLE
+            if(controls.visibility==View.VISIBLE) resizePanel()
+        }
         ExportController.addListener(exportListener)
-        setContentView(root); sync()
+        setContentView(root)
+        val restore=settings.studioTab.coerceIn(0,pages.lastIndex)
+        if(restore!=0) tabs.selectTab(tabs.getTabAt(restore)) else restorePage(0)
+        root.post { resizePanel() }
+        sync()
     }
     private fun clearSource() {
         aiJob?.cancel()
