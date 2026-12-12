@@ -50,7 +50,8 @@ internal object MusicContactClock {
         val cues=ArrayList<Cue>()
         for(p in course.pads) cues.add(Cue(p.time,weight(p.time),"impact"))
         for(r in course.rails) {cues.add(Cue(r.start,weight(r.start),"rail entry"));cues.add(Cue(r.end,weight(r.end),"rail exit"))}
-        for(m in course.carriers+course.linear) {
+        val machines:List<Travel> = course.carriers+course.linear
+        for(m in machines) {
             cues.add(Cue(m.start,weight(m.start),"capture"))
             cues.add(Cue(m.end,weight(m.end),"release"))
         }
