@@ -15,8 +15,8 @@ import kotlin.math.*
 /** Reusable compact cards. Thumbnails are lightweight vector illustrations, not GPU screenshots. */
 internal object PremiumChoices {
     data class Item(val id:String,val title:String,val category:String="",val colors:List<Int> = emptyList(),val kind:String="option",val mode:Int=0)
-    private const val selectedColor=0xff493b68.toInt()
-    private const val normalColor=0xff242837.toInt()
+    private val selectedColor=0xff493b68.toInt()
+    private val normalColor=0xff242837.toInt()
     private fun dp(c:Context,n:Int)=(n*c.resources.displayMetrics.density).roundToInt()
     private fun shape(c:Context,color:Int,stroke:Int):GradientDrawable=GradientDrawable().apply {
         setColor(color);cornerRadius=dp(c,14).toFloat();setStroke(dp(c,1),stroke)
@@ -103,7 +103,7 @@ internal object PremiumChoices {
         root.requestFocus()
     }
     private class FrameLayoutWrapper(context:Context,row:View):android.widget.FrameLayout(context) {
-        init {addView(row,LayoutParams(-1,-2).apply {topMargin=dp(context,3);bottomMargin=dp(context,3)})}
+        init {addView(row,android.widget.FrameLayout.LayoutParams(-1,-2).apply {topMargin=dp(context,3);bottomMargin=dp(context,3)})}
     }
     private class Thumb(context:Context,val item:Item):View(context) {
         private val p=Paint(Paint.ANTI_ALIAS_FLAG)
