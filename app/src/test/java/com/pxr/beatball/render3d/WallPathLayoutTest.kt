@@ -1,6 +1,7 @@
 package com.pxr.beatball.render3d
 
 import com.pxr.beatball.engine.PathStyle
+import com.pxr.beatball.engine.DirectionalPaths
 import org.junit.Assert.*
 import org.junit.Test
 import kotlin.math.*
@@ -9,7 +10,8 @@ class WallPathLayoutTest {
     private val beats=DoubleArray(96){it*0.48}
     @Test fun allPathsAreDistinctDownwardAndSeparated() {
         val signatures=HashSet<String>()
-        for(style in PathStyle.values()) {
+        // FilamentStage routes directional styles through DirectionalPaths, not this legacy downward generator.
+        for(style in PathStyle.values().filterNot { DirectionalPaths.supports(it) }) {
             val layout=WallPathLayout.build(beats,style,12345)
             assertTrue(style.name,signatures.add(layout.x.zip(layout.y).joinToString(";")))
             for(i in 1 until beats.size) {
