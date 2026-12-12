@@ -1577,7 +1577,7 @@ class FilamentStage(
         }
         for(i in frame.pads.size until PAD_POOL) setSlotInScene(padSlots[i],false)
         for((i,w) in frame.wires.withIndex()) placeTubeSegment(i,w.a.x.toFloat(),w.a.y.toFloat(),Z_PAD_FRONT+w.z,
-            w.b.x.toFloat(),w.b.y.toFloat(),Z_PAD_FRONT+w.z,w.radius,false)
+            w.b.x.toFloat(),w.b.y.toFloat(),Z_PAD_FRONT+w.endZ,w.radius,false)
         for(i in frame.wires.size until RAIL_SEG_POOL) if(railSegInScene[i]) {scene.removeEntity(railSegEntities[i]);railSegInScene[i]=false}
         for((i,p) in frame.pins.withIndex()) {
             val len=Z_PAD_FRONT-.105f
