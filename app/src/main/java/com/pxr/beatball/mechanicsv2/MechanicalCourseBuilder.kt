@@ -2,12 +2,12 @@ package com.pxr.beatball.mechanicsv2
 
 import kotlin.math.*
 
-data class PhysicsOptions(val enabled:Boolean=false,val rails:Boolean=true,val hinges:Boolean=true,val advanced:Boolean=false,val rotary:Boolean=false)
+data class PhysicsOptions(val enabled:Boolean=false,val rails:Boolean=true,val hinges:Boolean=true,val advanced:Boolean=false,val rotary:Boolean=false,val machines:Boolean=false,val steady:Boolean=false)
 
 internal class PhysicsCourse(
     val travels:List<Travel>,val pads:List<ContactPad>,val rails:List<RollingGuide>,
     val radius:Double,val sourceBeats:Int,val scoredContacts:Int,val advanced:Boolean=false,
-    val carriers:List<RotaryCarrier> = emptyList()
+    val carriers:List<RotaryCarrier> = emptyList(),val linear:List<LinearCarrier> = emptyList()
 ) {
     val first get()=travels.first().start
     val last get()=travels.last().end
@@ -20,7 +20,7 @@ internal class PhysicsCourse(
             var dist=0.0;var prev=a.p
             for(k in 1..32) {val p=s.at(s.start+(s.end-s.start)*k/32).p;dist+=(p-prev).length;prev=p}
             if(advanced && s is RollingGuide) dist=s.travelled(s.end)
-            if(s is RotaryCarrier) dist=0.0 // held in gripper, not rolling on a surface
+            if(s is RotaryCarrier || s is LinearCarrier) dist=0.0 // held in gripper, not rolling on a surface
             spins[i+1]=spins[i]+(if(b.p.x>=a.p.x) -1 else 1)*dist/radius*180/PI
         }
     }
@@ -42,9 +42,9 @@ internal class PhysicsCourse(
     fun status():String {
         val types=pads.groupingBy{it.kind}.eachCount().entries.joinToString { "${it.key.name}=${it.value}" }
         val guides=rails.groupingBy{it.label}.eachCount().entries.joinToString { "${it.key}=${it.value}" }
-        return "${if(advanced) "Advanced" else "V2"} • $types • $guides • ROTARY=${carriers.size} • $scoredContacts/$sourceBeats music beats used"
+        return "${if(advanced) "Advanced" else "V2"} • $types • $guides • ROTARY=${carriers.count{!it.fullTurn}} WHEEL=${carriers.count{it.fullTurn}} ${linear.groupingBy{it.kind}.eachCount()} • $scoredContacts/$sourceBeats music beats used"
     }
-    fun lastCapture(t:Double):RotaryCarrier?=carriers.lastOrNull { it.start<=t+1e-9 }
+    fun lastCapture(t:Double):Travel?=listOfNotNull(carriers.lastOrNull { it.start<=t+1e-9 },linear.lastOrNull { it.start<=t+1e-9 }).maxByOrNull { it.start }
     fun lastContact(t:Double):ContactPad? {
         var lo=0;var hi=pads.size
         while(lo<hi) { val m=(lo+hi)/2;if(pads[m].time<=t+1e-9) lo=m+1 else hi=m }
@@ -112,6 +112,8 @@ internal object MechanicalCourseBuilder {
         travels.add(GravityFlight(first-introDt,first,introStart))
         var incoming=initial
         val carriers=ArrayList<RotaryCarrier>()
+        val linear=ArrayList<LinearCarrier>()
+        var machineCycle=0
         var skipBefore=0
         var sinceCarrier=0
         var sinceRail=0
@@ -123,6 +125,38 @@ internal object MechanicalCourseBuilder {
             val dt=if(i<events.lastIndex) events[i+1].t-e.t else .48
             val end=e.t+dt
             val nearby=pads.takeLast(10)
+            // Machine mode plans a longer contact interval around a complete powered transfer.
+            if(options.advanced && options.machines && sinceCarrier>=4 && i+2<events.size) {
+                val desired=TransferKind.entries[machineCycle%TransferKind.entries.size]
+                var admitted=false
+                for(j in listOf(i+2,i+3).filter{it<events.size}) {
+                    val landingTime=events[j].t
+                    val span=landingTime-e.t
+                    for(fraction in doubleArrayOf(.55,.62,.48)) {
+                        val release=e.t+(span*fraction).coerceIn(.48,1.40)
+                        if(release>landingTime-.25) continue
+                        val transfer=LinearCarrier.create(e.t,release,incoming,radius,desired) ?: continue
+                        val next=GravityFlight(release,landingTime,transfer.at(release))
+                        val landing=next.at(landingTime)
+                        val nextDt=if(j+1<events.size) events[j+1].t-landingTime else .48
+                        if(abs(landing.p.x)>4.6 || landing.p.y>incoming.p.y-.85 ||
+                            !clear(transfer,nearby) || !clear(next,nearby) ||
+                            !canLand(landing,next,nextDt,nearby,radius)) continue
+                        if(nearby.any { (it.center-transfer.pivot).length<.70 }) continue
+                        if(listOf(travels.last(),transfer,next).any { travel ->
+                            (0..96).any { k ->
+                                val time=travel.start+(travel.end-travel.start)*k/96
+                                transfer.clearance(travel.at(time).p,time)<-.0015
+                            }
+                        }) continue
+                        travels.add(transfer);travels.add(next);linear.add(transfer)
+                        incoming=landing;skipBefore=j;sinceCarrier=0;sinceRail=0
+                        machineCycle++;admitted=true;break
+                    }
+                    if(admitted) break
+                }
+                if(admitted) continue
+            }
             // Rotary transfer reserves a complete contact interval (or two for dense notes).
             // The same gripper geometry is driven by the constrained motion, not an airborne spline.
             if(options.advanced && options.rotary && sinceCarrier>=4 && i<events.lastIndex) {
@@ -134,7 +168,9 @@ internal object MechanicalCourseBuilder {
                     for(fraction in doubleArrayOf(.58,.48,.68)) {
                         val release=e.t+(span*fraction).coerceIn(.30,.72)
                         if(release>landingTime-.12) continue
-                        val carrier=RotaryCarrier.create(e.t,release,incoming,radius) ?: continue
+                        val wantWheel=options.machines && carriers.size%2==0
+                        val carrier=(if(wantWheel) RotaryCarrier.create(e.t,release,incoming,radius,fullTurn=true) else null)
+                            ?: RotaryCarrier.create(e.t,release,incoming,radius) ?: continue
                         val next=GravityFlight(release,landingTime,carrier.at(release))
                         val landing=next.at(landingTime)
                         val nextDt=if(j+1<events.size) events[j+1].t-landingTime else .48
@@ -225,6 +261,6 @@ internal object MechanicalCourseBuilder {
             if(pad.kind==ElementKind.SPRING || pad.kind==ElementKind.FLIPPER) poweredCount++
         }
         if(pads.isEmpty()) return null
-        return PhysicsCourse(travels,pads,rails,radius,beats.size,pads.count{it.beat>=0}+rails.count{r->events.any{it.beat>=0 && abs(it.t-r.start)<1e-7}}+carriers.count{r->events.any{it.beat>=0 && abs(it.t-r.start)<1e-7}},options.advanced,carriers)
+        return PhysicsCourse(travels,pads,rails,radius,beats.size,pads.count{it.beat>=0}+rails.count{r->events.any{it.beat>=0 && abs(it.t-r.start)<1e-7}}+carriers.count{r->events.any{it.beat>=0 && abs(it.t-r.start)<1e-7}}+linear.count{r->events.any{it.beat>=0 && abs(it.t-r.start)<1e-7}},options.advanced,carriers,linear)
     }
 }
