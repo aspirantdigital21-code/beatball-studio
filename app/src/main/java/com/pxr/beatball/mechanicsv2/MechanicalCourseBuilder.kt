@@ -2,12 +2,12 @@ package com.pxr.beatball.mechanicsv2
 
 import kotlin.math.*
 
-data class PhysicsOptions(val enabled:Boolean=false,val rails:Boolean=true,val hinges:Boolean=true,val advanced:Boolean=false,val rotary:Boolean=false,val machines:Boolean=false,val steady:Boolean=false)
+data class PhysicsOptions(val enabled:Boolean=false,val rails:Boolean=true,val hinges:Boolean=true,val advanced:Boolean=false,val rotary:Boolean=false,val machines:Boolean=false,val steady:Boolean=false,val musicSync:Boolean=false,val compact:Boolean=false)
 
 internal class PhysicsCourse(
     val travels:List<Travel>,val pads:List<ContactPad>,val rails:List<RollingGuide>,
     val radius:Double,val sourceBeats:Int,val scoredContacts:Int,val advanced:Boolean=false,
-    val carriers:List<RotaryCarrier> = emptyList(),val linear:List<LinearCarrier> = emptyList()
+    val carriers:List<RotaryCarrier> = emptyList(),val linear:List<LinearCarrier> = emptyList(),val musicCues:List<MusicContactClock.Cue> = emptyList()
 ) {
     val first get()=travels.first().start
     val last get()=travels.last().end
@@ -38,6 +38,11 @@ internal class PhysicsCourse(
         val u=((t-s.start)/(s.end-s.start)).coerceIn(0.0,1.0)
         val fraction=if(advanced && s is RollingGuide) s.travelled(t)/s.travelled(s.end).coerceAtLeast(1e-9) else u
         return (spins[i]+(spins[i+1]-spins[i])*fraction).rem(360.0).toFloat()
+    }
+    fun lastMusicCue(t:Double):MusicContactClock.Cue? {
+        var lo=0;var hi=musicCues.size
+        while(lo<hi) { val m=(lo+hi)/2;if(musicCues[m].t<=t+1e-9) lo=m+1 else hi=m }
+        return musicCues.getOrNull(lo-1)
     }
     fun status():String {
         val types=pads.groupingBy{it.kind}.eachCount().entries.joinToString { "${it.key.name}=${it.value}" }
@@ -99,9 +104,9 @@ internal object MechanicalCourseBuilder {
             }
         return false
     }
-    fun build(beats:DoubleArray,radius:Double,seed:Long,options:PhysicsOptions):PhysicsCourse? {
+    fun build(beats:DoubleArray,radius:Double,seed:Long,options:PhysicsOptions,weights:DoubleArray=DoubleArray(beats.size){1.0}):PhysicsCourse? {
         if(!options.enabled || beats.size<2 || radius<=0) return null
-        val events=events(beats)
+        val events=if(options.musicSync && options.compact) MusicContactClock.contacts(beats,weights,radius).map{Event(it.t,it.beat)} else events(beats)
         if(events.size<2) return null
         val travels=ArrayList<Travel>();val pads=ArrayList<ContactPad>();val rails=ArrayList<RollingGuide>()
         val first=events.first().t
@@ -132,8 +137,9 @@ internal object MechanicalCourseBuilder {
                 for(j in listOf(i+2,i+3).filter{it<events.size}) {
                     val landingTime=events[j].t
                     val span=landingTime-e.t
-                    for(fraction in doubleArrayOf(.55,.62,.48)) {
-                        val release=e.t+(span*fraction).coerceIn(.48,1.40)
+                    val releases=if(options.musicSync) MusicContactClock.releases(beats,e.t,landingTime,.48,1.40,.25,e.t+span*.55)
+                        else doubleArrayOf(.55,.62,.48).map{e.t+(span*it).coerceIn(.48,1.40)}
+                    for(release in releases) {
                         if(release>landingTime-.25) continue
                         val transfer=LinearCarrier.create(e.t,release,incoming,radius,desired) ?: continue
                         val next=GravityFlight(release,landingTime,transfer.at(release))
@@ -168,8 +174,9 @@ internal object MechanicalCourseBuilder {
                 for(j in destinations) {
                     val landingTime=events[j].t
                     val span=landingTime-e.t
-                    for(fraction in doubleArrayOf(.58,.48,.68)) {
-                        val release=e.t+(span*fraction).coerceIn(.30,if(wheelRequested) 1.25 else .72)
+                    val releases=if(options.musicSync) MusicContactClock.releases(beats,e.t,landingTime,.30,if(wheelRequested) 1.25 else .72,.12,e.t+span*.58)
+                        else doubleArrayOf(.58,.48,.68).map{e.t+(span*it).coerceIn(.30,if(wheelRequested) 1.25 else .72)}
+                    for(release in releases) {
                         if(release>landingTime-.12) continue
                         val wantWheel=wheelRequested
                         val carrier=(if(wantWheel) RotaryCarrier.create(e.t,release,incoming,radius,fullTurn=true) else null)
@@ -201,7 +208,8 @@ internal object MechanicalCourseBuilder {
             // drives the remaining free flight to the next scored contact.
             if(options.rails && i<events.lastIndex && sinceRail>=3 &&
                 (abs(incoming.p.x)<1.4 || incoming.p.x*incoming.v.x<0)) {
-                val railEnd=e.t+(dt*.60).coerceIn(.25,.52)
+                val preferred=e.t+(dt*.60).coerceIn(.25,.52)
+                val railEnd=if(options.musicSync) MusicContactClock.releases(beats,e.t,end,.25,.52,.10,preferred).firstOrNull() ?: preferred else preferred
                 val choices=if(options.advanced) {
                     val primary=GuideProfile.entries[nextGuide%GuideProfile.entries.size]
                     val secondary=GuideProfile.entries[(nextGuide+1)%GuideProfile.entries.size]
@@ -228,8 +236,8 @@ internal object MechanicalCourseBuilder {
             val wantPower=options.advanced && i%4==2
             val kinds=if(wantPower) listOf(if(poweredCount%2==0) ElementKind.SPRING else ElementKind.FLIPPER,ElementKind.ANGLED_PAD)
                 else listOf(ElementKind.ANGLED_PAD)
-            val targetVx=if(options.advanced) doubleArrayOf(1.65,2.4,3.1,2.0,2.8)[i%5] else 2.4
-            val targetVy=if(options.advanced) doubleArrayOf(.60,1.55,2.4,.85,1.8)[i%5] else 1.15
+            val targetVx=if(options.compact) 1.7 else if(options.advanced) doubleArrayOf(1.65,2.4,3.1,2.0,2.8)[i%5] else 2.4
+            val targetVy=if(options.musicSync && e.beat>=0) .65+1.45*weights.getOrElse(e.beat){1.0}.coerceIn(.25,1.0) else if(options.advanced) doubleArrayOf(.60,1.55,2.4,.85,1.8)[i%5] else 1.15
             for(power in kinds) for(side in doubleArrayOf(aim,-aim)) for(vx in doubleArrayOf(2.4,2.0,2.8,1.6,3.2,3.7,1.25)) {
                 for(vy in doubleArrayOf(.75,1.15,.4,1.5,1.9,2.25,2.6,3.0)) {
                     if(vy>PhysicsIntegrator.G*dt*(if(options.advanced) .36 else .29)) continue
@@ -254,7 +262,7 @@ internal object MechanicalCourseBuilder {
                             if(clear(f,listOf(h))) {pad=h;break}
                         }
                     }
-                    val c=abs(next.p.x)*.25+abs(vx-targetVx)*.18+abs(vy-targetVy)*(if(options.advanced) .32 else .12)+
+                    val c=abs(next.p.x)*(if(options.compact) .55 else .25)+abs(vx-targetVx)*(if(options.compact) .40 else .18)+abs(vy-targetVy)*(if(options.advanced) .32 else .12)+
                         (if(side!=aim) 2.0 else 0.0)+abs(normal.x)*.15+(if(wantPower && !powered) 4.0 else 0.0)
                     if(c<cost) {cost=c;best=pad to f}
                 }
@@ -265,6 +273,8 @@ internal object MechanicalCourseBuilder {
             if(pad.kind==ElementKind.SPRING || pad.kind==ElementKind.FLIPPER) poweredCount++
         }
         if(pads.isEmpty()) return null
-        return PhysicsCourse(travels,pads,rails,radius,beats.size,pads.count{it.beat>=0}+rails.count{r->events.any{it.beat>=0 && abs(it.t-r.start)<1e-7}}+carriers.count{r->events.any{it.beat>=0 && abs(it.t-r.start)<1e-7}}+linear.count{r->events.any{it.beat>=0 && abs(it.t-r.start)<1e-7}},options.advanced,carriers,linear)
+        val course=PhysicsCourse(travels,pads,rails,radius,beats.size,pads.count{it.beat>=0}+rails.count{r->events.any{it.beat>=0 && abs(it.t-r.start)<1e-7}}+carriers.count{r->events.any{it.beat>=0 && abs(it.t-r.start)<1e-7}}+linear.count{r->events.any{it.beat>=0 && abs(it.t-r.start)<1e-7}},options.advanced,carriers,linear)
+        if(!options.musicSync) return course
+        return PhysicsCourse(travels,pads,rails,radius,beats.size,course.scoredContacts,options.advanced,carriers,linear,MusicContactClock.cues(course,beats,weights))
     }
 }
