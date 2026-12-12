@@ -362,10 +362,17 @@ class MainActivity : AppCompatActivity() {
                 adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item,
                     labels.map { getString(it) })
                 setSelection(values.indexOf(selected))
+                var lastApplied=-1
+                fun applySelection(position:Int) {
+                    if(position in values.indices && lastApplied!=position) {
+                        lastApplied=position;change(values[position])
+                    }
+                }
+                onUserPick={applySelection(it)}
                 onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
                     override fun onNothingSelected(parent: AdapterView<*>?) = Unit
                     override fun onItemSelected(parent: AdapterView<*>?, view: View?, position: Int, id: Long) {
-                        change(values[position])
+                        applySelection(position)
                     }
                 }
             }
@@ -453,15 +460,15 @@ class MainActivity : AppCompatActivity() {
             lookPage.addView(button,LinearLayout.LayoutParams(-1,-2))
             return button
         }
-        catalogButton("Pad Selector",PadCatalog.all.map { PresetPicker.Entry(it.id,it.name,it.category) },
+        catalogButton("Pad Selector",PadCatalog.all.map { PresetPicker.Entry(it.id,it.name,it.category,it.colors.toList()+it.edgeColor,"pad",it.patternMode.toInt()) },
             { settings.padPresetId }) { settings.padPresetId=it }
-        catalogButton("Ball Selector",BallCatalog.all.map { PresetPicker.Entry(it.id,it.name,it.category) },
+        catalogButton("Ball Selector",BallCatalog.all.map { PresetPicker.Entry(it.id,it.name,it.category,it.colors.toList()+it.glowColor,"ball",it.patternMode.toInt()) },
             { settings.ballPresetId }) { settings.ballPresetId=it }
-        val customBackgroundButton=catalogButton("Background Selector",BackgroundCatalog.all.map { PresetPicker.Entry(it.id,it.name,it.category) },
+        val customBackgroundButton=catalogButton("Background Selector",BackgroundCatalog.all.map { PresetPicker.Entry(it.id,it.name,it.category,listOf(it.a,it.b,it.accent),"background",it.mode.toInt()) },
             { settings.backgroundPresetId }) { id ->
                 aiBackgroundJob?.cancel()
-                if(id!="AUTO") beatView.applyAiBackground(null)
                 settings.backgroundPresetId=id
+                beatView.applyBackgroundSelection(BackgroundId.entries.firstOrNull { it.name==settings.backgroundId },settings.presetSelection())
             }
         if(beatView.supportsRealisticMode) com.pxr.beatball.ui.StudioPanel.attach(this,cameraPage,propsPage,brandingPage,settings) { beatView.setStudioOptions(it) }
         val backgroundIds=BackgroundId.values()
@@ -476,21 +483,32 @@ class MainActivity : AppCompatActivity() {
         backgroundChoice = backgroundSpinner
         backgroundRow.addView(backgroundSpinner,LinearLayout.LayoutParams(0,-2,1f))
         beatView.setBackground(backgroundIds.firstOrNull{it.name==settings.backgroundId})
-        backgroundSpinner.onItemSelectedListener=object:AdapterView.OnItemSelectedListener{
-            override fun onNothingSelected(parent:AdapterView<*>?){}
-            override fun onItemSelected(parent:AdapterView<*>?,v:View?,position:Int,id:Long){
-                val selected=backgroundIds.getOrNull(position-1)
-                val selectedName=selected?.name?:"AUTO"
-                if(settings.backgroundId!=selectedName) {
-                    aiBackgroundJob?.cancel()
-                    settings.backgroundId=selectedName
-                    settings.backgroundPresetId="AUTO"
-                    customBackgroundButton.text="Background Selector: Theme default (AUTO)"
-                    beatView.setPresetSelection(settings.presetSelection())
-                    beatView.setBackground(selected)
-                }
+        fun applyBuiltInBackground(position:Int,force:Boolean) {
+            val selected=backgroundIds.getOrNull(position-1)
+            val selectedName=selected?.name?:"AUTO"
+            if(force || settings.backgroundId!=selectedName) {
+                aiBackgroundJob?.cancel()
+                settings.backgroundId=selectedName
+                settings.backgroundPresetId="AUTO"
+                customBackgroundButton.text="Background Selector: Theme default (AUTO)"
+                beatView.applyBackgroundSelection(selected,settings.presetSelection())
             }
         }
+        backgroundSpinner.onUserPick={applyBuiltInBackground(it,true)}
+        backgroundSpinner.onItemSelectedListener=object:AdapterView.OnItemSelectedListener{
+            override fun onNothingSelected(parent:AdapterView<*>?)=Unit
+            override fun onItemSelected(parent:AdapterView<*>?,v:View?,position:Int,id:Long) {
+                applyBuiltInBackground(position,false)
+            }
+        }
+        lookPage.addView(Button(this).apply {
+            text="Background appearance • HD / Ultra"
+            setOnClickListener {
+                com.pxr.beatball.ui.StudioPanel.showBackgroundLook(this@MainActivity,settings) {
+                    beatView.setPresetSelection(settings.presetSelection())
+                }
+            }
+        })
         lookPage.addView(Button(this).apply {
             text="Generate AI background"
             isEnabled=beatView.supportsRealisticMode
@@ -498,7 +516,7 @@ class MainActivity : AppCompatActivity() {
         })
         lookPage.addView(Button(this).apply {
             text="Use selected built-in background"
-            setOnClickListener { aiBackgroundJob?.cancel(); beatView.applyAiBackground(null) }
+            setOnClickListener { applyBuiltInBackground(backgroundSpinner.selectedItemPosition,true) }
         })
         propsPage.addView(Button(this).apply {
             text="AI prop director (wall)"
@@ -538,14 +556,18 @@ class MainActivity : AppCompatActivity() {
         }
         pathChoice = spinner
         pathRow.addView(spinner,LinearLayout.LayoutParams(0,-2,1f))
+        fun applyPathSelection(position:Int) {
+            val selected=paths.getOrNull(position) ?: return
+            if(settings.path != selected) {
+                settings.path=selected
+                rebuildTimeline()
+            }
+        }
+        spinner.onUserPick={applyPathSelection(it)}
         spinner.onItemSelectedListener=object:AdapterView.OnItemSelectedListener {
-            override fun onNothingSelected(parent:AdapterView<*>?) {}
+            override fun onNothingSelected(parent:AdapterView<*>?)=Unit
             override fun onItemSelected(parent:AdapterView<*>?,v:View?,position:Int,id:Long) {
-                val selected=paths.getOrNull(position) ?: return
-                if(settings.path != selected) {
-                    settings.path=selected
-                    rebuildTimeline()
-                }
+                applyPathSelection(position)
             }
         }
         pathPage.addView(Button(this).apply {
