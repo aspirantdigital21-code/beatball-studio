@@ -44,6 +44,7 @@ internal class PhysicsCourse(
         val guides=rails.groupingBy{it.label}.eachCount().entries.joinToString { "${it.key}=${it.value}" }
         return "${if(advanced) "Advanced" else "V2"} • $types • $guides • ROTARY=${carriers.size} • $scoredContacts/$sourceBeats music beats used"
     }
+    fun lastCapture(t:Double):RotaryCarrier?=carriers.lastOrNull { it.start<=t+1e-9 }
     fun lastContact(t:Double):ContactPad? {
         var lo=0;var hi=pads.size
         while(lo<hi) { val m=(lo+hi)/2;if(pads[m].time<=t+1e-9) lo=m+1 else hi=m }
