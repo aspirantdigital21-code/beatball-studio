@@ -19,6 +19,10 @@ import com.pxr.beatball.theme.ThemeRegistry
 import com.pxr.beatball.theme.styles.BallMaterial
 import com.pxr.beatball.theme.styles.BallShape
 import com.pxr.beatball.theme.styles.PadShape
+import com.pxr.beatball.theme.styles.PresetSelection
+import com.pxr.beatball.theme.styles.PadPreset
+import com.pxr.beatball.theme.styles.BallPreset
+import com.pxr.beatball.theme.styles.BackgroundPreset
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.*
@@ -448,6 +452,21 @@ class FilamentStage(
         buildWallLayout(timeline)
     }
 
+    private var presetSelection = PresetSelection()
+    private var padPreset: PadPreset? = null
+    private var ballPreset: BallPreset? = null
+    private var backgroundPreset: BackgroundPreset? = null
+    fun setPresetSelection(value: PresetSelection) {
+        val next = value.normalized()
+        if (next == presetSelection) return
+        val rebuild = next.pad?.shape != padPreset?.shape
+        presetSelection = next
+        padPreset = next.pad
+        ballPreset = next.ball
+        backgroundPreset = next.background
+        if (rebuild) buildWallLayout(timeline)
+    }
+
     fun setTheme(value: Theme) {
         theme = value
         cameraCtrl = CameraController(timeline, shot.camera ?: theme.camera)
@@ -469,10 +488,15 @@ class FilamentStage(
     private fun buildWallLayout(tl: Timeline) {
         val startedNs=System.nanoTime()
         val n=tl.beats.size
-        geometricWall=false
+        geometricWall=DirectionalPaths.supports(tl.pathStyle)
         geometricPadBeat=Int.MIN_VALUE
         geometricPadSelection=emptyList()
-        val preferred=if(geometricWall) VerticalPatterns.build(n,tl.pathStyle,tl.seed)
+        val preferred=if(geometricWall) {
+            val x=FloatArray(n) { (tl.pads[it].x * WORLD_SCALE_X).toFloat() }
+            val y=FloatArray(n) { (-tl.pads[it].y * WORLD_SCALE_Y).toFloat() }
+            val tilt=FloatArray(n) { i -> if(i+1<n) (-(x[i+1]-x[i])*9.5f).coerceIn(-22f,22f) else 0f }
+            WallPathLayout.Layout(x,y,tilt)
+        }
         else WallPathLayout.build(tl.beats,tl.pathStyle,tl.seed) { i ->
             val hit=tl.score?.hits?.getOrNull(i)
             val scene=hit?.let { tl.score?.plan?.scenes?.getOrNull(it.section) }
@@ -812,6 +836,7 @@ class FilamentStage(
         (theme.ball.radius * 0.0092f).coerceIn(0.145f, WallMechanics.MAX_BALL_RADIUS)
 
     private fun padShapeAt(i: Int, wallBounce: Boolean): PadShape {
+        padPreset?.let { return it.shape }
         val inst = timeline.score?.hits?.getOrNull(i)?.instrument
         val secGroup = (i / 12) % 4
         return when (inst) {
@@ -955,7 +980,12 @@ class FilamentStage(
             wallOriginX=wallX;wallOriginY=wallY
             wallMat.setParameter("wallOffset",BackgroundAppearance.uvOffset(wallX),BackgroundAppearance.uvOffset(wallY))
         }
-        wallMat.setLit(a,b,accent,metallic=.02f,roughness=style.rough,clearCoat=style.coat,
+        val custom=backgroundPreset
+        if(custom!=null) wallMat.setLit(custom.a,custom.b,custom.accent,metallic=custom.metallic,
+            roughness=custom.roughness,clearCoat=custom.clearCoat,reflectance=.38f,
+            emissiveColor=custom.accent,emissiveStrength=custom.pulseStrength,
+            patternMode=custom.mode,patternScale=custom.scale*2f,pulse=pulse)
+        else wallMat.setLit(a,b,accent,metallic=.02f,roughness=style.rough,clearCoat=style.coat,
             reflectance=.38f,patternMode=style.mode,patternScale=style.scale*2f,pulse=pulse)
     }
 
@@ -970,7 +1000,7 @@ class FilamentStage(
             plannedScene?.let{BackgroundId.valueOf(it.floor.name)},theme.background,section)
         val backgroundStyle=BackgroundAppearance.of(activeBg)
         val plannedPalette=plannedScene?.palette?.takeIf{BackgroundAppearance.usePlanPalette(backgroundOverride,true)}
-        val skyColor=plannedPalette?.sky ?: backgroundStyle.a
+        val skyColor=backgroundPreset?.a ?: plannedPalette?.sky ?: backgroundStyle.a
         val tileA=plannedPalette?.tileA ?: backgroundStyle.a
         val tileB=plannedPalette?.tileB ?: backgroundStyle.b
         val accent=plannedScene?.palette?.accent ?: theme.accent
@@ -1079,7 +1109,7 @@ class FilamentStage(
 
         // Update 3D Marble
         val ballRadius = stableGuideRadius()
-        val ballMatType = plannedScene?.marble?.let { m ->
+        val ballMatType = ballPreset?.materialType ?: plannedScene?.marble?.let { m ->
             when (m) {
                 MarbleLook.POKE -> BallMaterial.POKE
                 MarbleLook.SWIRL -> BallMaterial.SWIRL
@@ -1092,7 +1122,9 @@ class FilamentStage(
         } ?: theme.ball.material
 
         val useGlass = ballMatType in listOf(BallMaterial.GLASS, BallMaterial.RUBY, BallMaterial.EMBER_GLASS, BallMaterial.RAINBOW_MARBLE, BallMaterial.CRYSTAL)
-        val useCrystalMesh = wallBounce && !realisticMode && (ballMatType == BallMaterial.RUBY || theme.ball.shape == BallShape.DIAMOND)
+        val customBall = ballPreset
+        val useCrystalMesh = if (customBall != null) wallBounce && !realisticMode && customBall.shape == BallShape.DIAMOND
+            else wallBounce && !realisticMode && (ballMatType == BallMaterial.RUBY || theme.ball.shape == BallShape.DIAMOND)
         val chosenBall = when {
             useCrystalMesh -> ballCrystalEntity
             useGlass -> ballGlassEntity
@@ -1130,7 +1162,22 @@ class FilamentStage(
             )
         }
 
-        if (chosenBall == ballGlassEntity || chosenBall == ballCrystalEntity) {
+        if (customBall != null) {
+            if (chosenBall == ballGlassEntity || chosenBall == ballCrystalEntity) {
+                val gm = if (chosenBall == ballCrystalEntity) ballCrystalMat else ballGlassMat
+                gm.setGlass(customBall.colors[0], customBall.glowColor,
+                    roughness=customBall.roughness,transmission=customBall.transmission,
+                    ior=customBall.ior,clearCoat=customBall.clearCoat,swirlMode=customBall.patternMode,
+                    pulse=pulse.toFloat(),realisticFinish=wallBounce && realisticMode,
+                    presetEmission=customBall.emissiveStrength)
+            } else {
+                ballLitMat.setLit(customBall.colors[0], customBall.colors[1], customBall.glowColor,
+                    metallic=customBall.metallic,roughness=customBall.roughness,clearCoat=customBall.clearCoat,
+                    reflectance=.65f,emissiveColor=customBall.glowColor,
+                    emissiveStrength=customBall.emissiveStrength*(.2f+.8f*pulse.toFloat()),
+                    patternMode=customBall.patternMode,patternScale=customBall.patternScale,pulse=pulse.toFloat())
+            }
+        } else if (chosenBall == ballGlassEntity || chosenBall == ballCrystalEntity) {
             val gm = if (chosenBall == ballCrystalEntity) ballCrystalMat else ballGlassMat
             val swirlMode = when (ballMatType) {
                 BallMaterial.GLASS -> 1f
@@ -1232,7 +1279,7 @@ class FilamentStage(
             } else {
                 (-pad.rotation * 180.0 / PI).toFloat()
             }
-            val palette = theme.pad.colors
+            val palette = padPreset?.colors ?: theme.pad.colors
             val padCol = palette[Math.floorMod(pad.colorIndex, palette.size)]
             val recoil = (sp * 0.065).toFloat()
 
@@ -1250,7 +1297,7 @@ class FilamentStage(
             when (shape) {
                 PadShape.PIANO_BAR -> {
                     setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT + recoilZ, 0f, 0f, rotDeg, 0.70f, 0.80f, 0.92f)
-                    if (!(wallBounce && realisticMode)) slot.padMat.setLit(
+                    if (padPreset == null && !(wallBounce && realisticMode)) slot.padMat.setLit(
                         padCol, padCol, theme.pad.edge,
                         metallic = 0.62f, roughness = 0.22f, clearCoat = 0.60f, reflectance = 0.68f,
                         emissiveColor = padCol, emissiveStrength = flash * 1.65f,
@@ -1262,7 +1309,7 @@ class FilamentStage(
                     // Horizontal cantilevered drum/cymbal paddle (rx = 90 deg puts circular flat face UP +Y!) sticking out from wall!
                     setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT + recoilZ, if(wallBounce) 90f else 0f, 0f, rotDeg, 0.34f, 0.34f, 0.12f)
                     val idleMetal = Color.rgb((Color.red(padCol)*0.42f+46f).toInt().coerceIn(0,255),(Color.green(padCol)*0.42f+50f).toInt().coerceIn(0,255),(Color.blue(padCol)*0.42f+62f).toInt().coerceIn(0,255))
-                    if (!(wallBounce && realisticMode)) slot.padMat.setLit(
+                    if (padPreset == null && !(wallBounce && realisticMode)) slot.padMat.setLit(
                         if (wallBounce) idleMetal else padCol, padCol, padCol,
                         metallic = 0.72f, roughness = 0.24f, clearCoat = 0.72f,
                         emissiveColor = padCol, emissiveStrength = flash * 2.2f,
@@ -1274,7 +1321,7 @@ class FilamentStage(
                     // Wall-mounted neon cylinder with visible rear stem + wide steel wall flange bolted to Z=0!
                     setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT + recoilZ, 0f, 0f, rotDeg, 0.20f, 0.20f, 0.52f)
                     val idleDark = Color.rgb((Color.red(padCol)*0.48f+28f).toInt().coerceIn(0,255),(Color.green(padCol)*0.48f+32f).toInt().coerceIn(0,255),(Color.blue(padCol)*0.48f+44f).toInt().coerceIn(0,255))
-                    if (!(wallBounce && realisticMode)) slot.padMat.setLit(
+                    if (padPreset == null && !(wallBounce && realisticMode)) slot.padMat.setLit(
                         if(wallBounce) idleDark else padCol, padCol, padCol,
                         metallic = 0.32f, roughness = 0.28f, clearCoat = 0.78f,
                         emissiveColor = padCol, emissiveStrength = flash * 2.2f,
@@ -1289,7 +1336,7 @@ class FilamentStage(
                 PadShape.BOOMWHACKER, PadShape.TUBE -> {
                     // Compact hollow plastic Boomwhacker tube (length 0.79 vs min gap 1.32 -> ZERO overlap!) with twin visible wall rods & flanges!
                     setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT + recoilZ, 0f, 0f, rotDeg, 0.68f, 0.72f, 0.72f)
-                    if (!(wallBounce && realisticMode)) slot.padMat.setLit(
+                    if (padPreset == null && !(wallBounce && realisticMode)) slot.padMat.setLit(
                         padCol, padCol, padCol,
                         metallic = 0.06f, roughness = 0.22f, clearCoat = 0.82f,
                         emissiveColor = padCol, emissiveStrength = flash * 1.8f,
@@ -1305,7 +1352,7 @@ class FilamentStage(
                         setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT + recoilZ, 0f, 0f, rotDeg, 1.05f, 1.05f, 1.05f)
                         if (!(wallBounce && realisticMode)) placeMountingPair(slot, mpx, mpy, rotDeg, spread = 0.28f, rodLen = Z_PAD_FRONT * 0.58f, twin = true)
                     }
-                    if (!(wallBounce && realisticMode)) slot.padMat.setLit(
+                    if (padPreset == null && !(wallBounce && realisticMode)) slot.padMat.setLit(
                         padCol, padCol, 0xffffffff.toInt(),
                         metallic = 0.18f, roughness = 0.24f, clearCoat = 0.82f,
                         flash = flash * 1.15f, pulse = pulse.toFloat()
@@ -1313,7 +1360,7 @@ class FilamentStage(
                 }
                 else -> {
                     setTransform(slot.padEntity, mpx, mpy, Z_PAD_FRONT + recoilZ, if (wallBounce) 90f else 0f, 0f, rotDeg, 0.36f, 0.36f, 0.16f)
-                    if (!(wallBounce && realisticMode)) slot.padMat.setLit(
+                    if (padPreset == null && !(wallBounce && realisticMode)) slot.padMat.setLit(
                         padCol, padCol, theme.pad.edge,
                         metallic = 0.45f, roughness = 0.28f, clearCoat = 0.50f,
                         flash = flash * 0.42f, pulse = pulse.toFloat()
@@ -1323,14 +1370,23 @@ class FilamentStage(
             }
             // Experimental material profiles retain theme hue without black idle pads or white flash.
             if (wallBounce && realisticMode) {
-                val profile=RealisticMaterials.pad(shape,timeline.score?.hits?.getOrNull(i)?.instrument)
-                val base=RealisticMaterials.tint(padCol,profile.neutralMix)
-                slot.padMat.setLit(base,base,padCol,
-                    metallic=profile.metallic,roughness=profile.roughness,clearCoat=profile.coat,
-                    reflectance=profile.reflectance,emissiveColor=padCol,
-                    emissiveStrength=RealisticMaterials.emissive(flash),patternMode=profile.pattern,
-                    flash=RealisticMaterials.flash(flash),pulse=pulse.toFloat())
+                if (padPreset == null) {
+                    val profile=RealisticMaterials.pad(shape,timeline.score?.hits?.getOrNull(i)?.instrument)
+                    val base=RealisticMaterials.tint(padCol,profile.neutralMix)
+                    slot.padMat.setLit(base,base,padCol,
+                        metallic=profile.metallic,roughness=profile.roughness,clearCoat=profile.coat,
+                        reflectance=profile.reflectance,emissiveColor=padCol,
+                        emissiveStrength=RealisticMaterials.emissive(flash),patternMode=profile.pattern,
+                        flash=RealisticMaterials.flash(flash),pulse=pulse.toFloat())
+                }
                 placeRealisticMounts(slot,mpx,mpy,rotDeg,shape)
+            }
+            padPreset?.let { custom ->
+                slot.padMat.setLit(custom.colors[0],custom.colors[1],custom.edgeColor,
+                    metallic=custom.metallic,roughness=custom.roughness,clearCoat=custom.clearCoat,
+                    reflectance=.55f,emissiveColor=custom.edgeColor,
+                    emissiveStrength=custom.emissiveStrength*flash,patternMode=custom.patternMode,
+                    patternScale=custom.patternScale,flash=flash*.20f,pulse=pulse.toFloat())
             }
             setSlotInScene(slot, true)
         }
@@ -1799,12 +1855,12 @@ class FilamentStage(
 
     private fun MaterialInstance.setGlass(
         base: Int, acc: Int, roughness: Float, transmission: Float, ior: Float, clearCoat: Float,
-        swirlMode: Float, pulse: Float, realisticFinish: Boolean = false
+        swirlMode: Float, pulse: Float, realisticFinish: Boolean = false, presetEmission: Float = 0f
     ) {
         setParameter("baseColor", srgb(Color.red(base)), srgb(Color.green(base)), srgb(Color.blue(base)), 1f)
         setParameter("accentColor", srgb(Color.red(acc)), srgb(Color.green(acc)), srgb(Color.blue(acc)), 1f)
         setParameter("glassParams", roughness, transmission, ior, clearCoat)
-        setParameter("swirlParams", swirlMode, pulse, if(realisticFinish) 1f else 0f, 0f)
+        setParameter("swirlParams", swirlMode, pulse, if(realisticFinish) 1f else 0f, presetEmission)
     }
 
     private fun srgb(v: Int): Float = linearColors[v.coerceIn(0,255)]

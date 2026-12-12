@@ -15,6 +15,7 @@ class Timeline(input: DoubleArray, val pathStyle: PathStyle = PathStyle.CLASSIC,
     }
 
     fun motionAfter(index: Int): Motion {
+        if (DirectionalPaths.supports(pathStyle)) return Motion.BOUNCE
         val hits = score?.hits
         if (hits == null) {
             if (pathStyle != PathStyle.CLASSIC && index in 0 until beats.lastIndex) {

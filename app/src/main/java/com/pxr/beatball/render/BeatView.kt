@@ -15,6 +15,7 @@ import com.pxr.beatball.render3d.FilamentStage
 import com.pxr.beatball.theme.BackgroundId
 import com.pxr.beatball.theme.Theme
 import com.pxr.beatball.theme.ThemeRegistry
+import com.pxr.beatball.theme.styles.PresetSelection
 import kotlin.math.exp
 import kotlin.math.max
 
@@ -36,6 +37,15 @@ class BeatView(
     private val hudView = HudOverlayView(context)
 
     private var currentTheme: Theme = ThemeRegistry.default
+    private var currentPresets = PresetSelection()
+    fun setPresetSelection(value: PresetSelection) {
+        val next=value.normalized()
+        if(next==currentPresets) return
+        currentPresets=next
+        stage?.setPresetSelection(next)
+        fallback2d?.renderer?.setPresetSelection(next)
+        requestRender()
+    }
     private var currentBackground: BackgroundId? = null
     var propDirection: com.pxr.beatball.engine.PropDirection?=null
         private set
@@ -232,6 +242,7 @@ class BeatView(
         val headless = runCatching {
             FilamentStage(context, width, height).apply {
                 setTheme(currentTheme)
+                setPresetSelection(currentPresets)
                 setPlanarCourse(this@BeatView.planarCourse)
                 setRealisticMode(this@BeatView.realisticMode)
                 setBackground(currentBackground)

@@ -32,6 +32,16 @@ class Renderer {
     private var plannedLooks = emptyList<PlannedLook>()
     private var backgroundOverride: BackgroundId? = null
     fun setBackground(id: BackgroundId?) { backgroundOverride = id }
+    private var presetSelection = PresetSelection()
+    private var catalogBackground: CatalogBackground? = null
+    fun setPresetSelection(value: PresetSelection) {
+        val next=value.normalized()
+        if(next==presetSelection) return
+        if(next.padPresetId!=presetSelection.padPresetId) pads=PadRenderer(next.pad?.style(theme.pad) ?: theme.pad)
+        if(next.ballPresetId!=presetSelection.ballPresetId) sphere=BallRenderer(next.ball?.style(theme.ball) ?: theme.ball)
+        if(next.backgroundPresetId!=presetSelection.backgroundPresetId) catalogBackground=next.background?.let { CatalogBackground(it) }
+        presetSelection=next
+    }
     private var pads = PadRenderer(theme.pad)
     private var trail = TrailRenderer(theme.trail, theme.ball.radius)
     private var particles = ParticleSystem(theme.particle)
@@ -74,10 +84,10 @@ class Renderer {
         camera = CameraController(timeline, cameraStyle)
         order = BackgroundSequence.order(theme.background)
         backgrounds = Array(order.size) { BackgroundRegistry.create(order[it], BackgroundAppearance.themed(order[it],theme)) }
-        pads = PadRenderer(theme.pad)
+        pads = PadRenderer(presetSelection.pad?.style(theme.pad) ?: theme.pad)
         trail = TrailRenderer(theme.trail, theme.ball.radius)
         particles = ParticleSystem(theme.particle)
-        sphere = BallRenderer(theme.ball)
+        sphere = BallRenderer(presetSelection.ball?.style(theme.ball) ?: theme.ball)
     }
 
     fun setTimeline(value: Timeline) {
@@ -104,12 +114,12 @@ class Renderer {
         if(w<=0 || h<=0) return
         if(timeline.beats.size<2) {
             val id=backgroundOverride ?: theme.background
-            c.drawColor(BackgroundAppearance.of(id).a)
+            c.drawColor(presetSelection.background?.a ?: BackgroundAppearance.of(id).a)
             val scale=w/340f*zoom
             c.save()
             c.scale(scale,scale*.6f)
             val tile=TilesBackground.SIZE
-            backgrounds[order.indexOf(id).coerceAtLeast(0)].draw(c,0,ceil(w/scale/tile).toInt(),0,ceil(h/(scale*.6f)/tile).toInt())
+            (catalogBackground ?: backgrounds[order.indexOf(id).coerceAtLeast(0)]).draw(c,0,ceil(w/scale/tile).toInt(),0,ceil(h/(scale*.6f)/tile).toInt())
             c.restore()
             return
         }
@@ -133,7 +143,7 @@ class Renderer {
         val smoothMix = transMix * transMix * (3f - 2f * transMix)
 
         val activeId=BackgroundAppearance.resolve(backgroundOverride,null,theme.background,section)
-        c.drawColor(if(backgroundOverride==null && look!=null) look.sky else BackgroundAppearance.of(activeId).a)
+        c.drawColor(presetSelection.background?.a ?: if(backgroundOverride==null && look!=null) look.sky else BackgroundAppearance.of(activeId).a)
         val since = if (bi >= 0) t - timeline.beats[bi] else 9.0
         val pulse = exp(-since * 7) * timeline.impactAt(bi)
         val compression = timeline.compressionAt(bi, since)
@@ -165,6 +175,7 @@ class Renderer {
 
         val fixed = backgroundOverride
         val prevBg: Background? = when {
+            catalogBackground != null -> null
             fixed != null -> null
             section <= 0 -> null
             look != null -> plannedLooks.getOrNull(section - 1)?.background
@@ -172,6 +183,7 @@ class Renderer {
             else -> backgrounds[BackgroundSequence.index(section - 1, backgrounds.size)]
         }
         val currBg: Background = when {
+            catalogBackground != null -> checkNotNull(catalogBackground)
             fixed != null -> backgrounds[order.indexOf(fixed)]
             look != null -> look.background
             score != null -> backgrounds[Math.floorMod(section, backgrounds.size)]
@@ -230,7 +242,7 @@ class Renderer {
         for (j in 0 until n) {
             val i = drawOrder[j]
             val instrument = score?.hits?.get(i)?.instrument
-            val padRenderer = if (instrument == null) pads else instruments[instrument.ordinal]
+            val padRenderer = if (presetSelection.pad != null || instrument == null) pads else instruments[instrument.ordinal]
             val pad = timeline.pads[i]
             padRenderer.draw(c, pad, t - timeline.beats[i], timeline.impactAt(i), opacity[j])
             if (i == bi && compression > 0) {
@@ -245,7 +257,7 @@ class Renderer {
         }
         c.restore()
 
-        val marble = look?.marble ?: if (score == null) sphere else builtInBall
+        val marble = if(presetSelection.ball != null) sphere else look?.marble ?: if (score == null) sphere else builtInBall
         marble.shadow(c, ball, s, ox, oy)
         if (started) {
             trail.draw(c, timeline, t, ball, s, ox, oy, if (smoothPlayback) min(trailLength, 24) else trailLength)

@@ -2,6 +2,7 @@ package com.pxr.beatball.ui
 
 import android.content.Context
 import com.pxr.beatball.engine.PathStyle
+import com.pxr.beatball.theme.styles.*
 import com.pxr.beatball.audio.BeatDetector.HitMode
 import com.pxr.beatball.render.SceneFilter
 import com.pxr.beatball.render.ShotMode
@@ -36,6 +37,19 @@ class SettingsStore(context: Context) {
     var backgroundId: String
         get() = prefs.getString("background", "AUTO") ?: "AUTO"
         set(value) { prefs.edit().putString("background",value).apply() }
+    var padPresetId: String
+        get() = PadCatalog.normalize(prefs.getString("padPresetId", "AUTO") ?: "AUTO")
+        set(value) { prefs.edit().putString("padPresetId", PadCatalog.normalize(value)).apply() }
+    var ballPresetId: String
+        get() = BallCatalog.normalize(prefs.getString("ballPresetId", "AUTO") ?: "AUTO")
+        set(value) { prefs.edit().putString("ballPresetId", BallCatalog.normalize(value)).apply() }
+    var backgroundPresetId: String
+        get() = BackgroundCatalog.normalize(prefs.getString("backgroundPresetId", "AUTO") ?: "AUTO")
+        set(value) { prefs.edit().putString("backgroundPresetId", BackgroundCatalog.normalize(value)).apply() }
+    fun presetSelection() = PresetSelection(padPresetId, ballPresetId, backgroundPresetId)
+    var pathStyle: PathStyle
+        get() = path
+        set(value) { path = value }
     var themeId: String
         get() = prefs.getString("theme", "diwali") ?: "diwali"
         set(value) { prefs.edit().putString("theme",value).apply() }

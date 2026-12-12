@@ -45,6 +45,8 @@ import kotlin.math.ceil
 import kotlin.math.max
 import kotlin.math.min
 
+import com.pxr.beatball.theme.styles.PresetSelection
+
 object VideoExporter {
     data class Request(
         val timeline: Timeline,
@@ -67,7 +69,8 @@ object VideoExporter {
         val mechanicalAudio: Boolean = false,
         val planarCourse: Boolean = false,
         val aiBackgroundPath: String? = null,
-        val propDirection: com.pxr.beatball.engine.PropDirection? = null
+        val propDirection: com.pxr.beatball.engine.PropDirection? = null,
+        val presetSelection: PresetSelection = PresetSelection()
     )
 
     private data class AudioPacket(val offset: Int, val size: Int, val ptsUs: Long, val flags: Int)
@@ -141,6 +144,7 @@ object VideoExporter {
         val stage3d = runCatching {
             FilamentStage(context, req.width, req.height).apply {
                 setTheme(req.theme)
+                setPresetSelection(req.presetSelection)
                 setPlanarCourse(req.planarCourse)
                 setRealisticMode(req.realisticMode)
                 setBackground(req.backgroundOverride)
@@ -160,6 +164,7 @@ object VideoExporter {
         val fallback2d = if (stage3d == null) {
             Renderer().apply {
                 setTheme(req.theme)
+                setPresetSelection(req.presetSelection)
                 setBackground(req.backgroundOverride)
                 setShot(req.shot)
                 setFilter(req.filter)

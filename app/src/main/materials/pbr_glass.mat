@@ -65,6 +65,23 @@ fragment {
             em += materialParams.accentColor.rgb * (realisticFinish ? (0.04 + pulse * 0.06) : (0.48 + pulse * 0.65));
         }
 
+        else if (swirlMode >= 129.5 && swirlMode < 139.5) {
+            float mask = 0.0;
+            if (swirlMode < 130.5) mask = 0.0;
+            else if (swirlMode < 131.5) mask = abs(sin(uv.x*31.416)*sin(uv.y*15.708));
+            else if (swirlMode < 132.5) mask = 1.0-smoothstep(.04,.18,abs(sin(uv.x*6.283+uv.y*5.0)));
+            else if (swirlMode < 133.5) mask = step(.55,fract(uv.x*5.0+uv.y*2.0));
+            else if (swirlMode < 134.5) mask = 0.5+0.5*cos(uv.x*18.85+uv.y*9.0);
+            else if (swirlMode < 135.5) mask = 0.5+0.5*sin(uv.y*14.0+sin(uv.x*6.283)*2.0);
+            else if (swirlMode < 136.5) mask = 0.5+0.5*sin(uv.x*12.566+uv.y*6.283);
+            else if (swirlMode < 137.5) mask = 0.5+0.5*sin(uv.x*9.0+sin(uv.y*6.0));
+            else if (swirlMode < 138.5) mask = 1.0-smoothstep(.05,.18,abs(sin(uv.x*25.132+uv.y*3.0)));
+            else if (swirlMode < 139.5) mask = smoothstep(.5,.95,sin(uv.x*18.85+sin(uv.y*9.0)*2.0));
+            col = mix(col, materialParams.accentColor.rgb, mask * .5);
+            transmission = mix(transmission, transmission * .5, mask * .45);
+            em += materialParams.accentColor.rgb * materialParams.swirlParams.w * (0.15 + pulse * 0.35) * (0.3 + mask);
+        }
+
         material.baseColor = vec4(col, 1.0);
         material.roughness = clamp(roughness, 0.02, 1.0);
         material.metallic = 0.0;

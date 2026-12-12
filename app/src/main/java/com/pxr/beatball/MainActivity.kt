@@ -17,6 +17,11 @@ import androidx.lifecycle.lifecycleScope
 import com.pxr.beatball.audio.*
 import com.pxr.beatball.engine.Timeline
 import com.pxr.beatball.engine.PathStyle
+import com.pxr.beatball.engine.DirectionalPaths
+import com.pxr.beatball.theme.styles.PadCatalog
+import com.pxr.beatball.theme.styles.BallCatalog
+import com.pxr.beatball.theme.styles.BackgroundCatalog
+import com.pxr.beatball.ui.PresetPicker
 import com.pxr.beatball.engine.GeneratedScore
 import com.pxr.beatball.engine.RunPlan
 import com.pxr.beatball.ai.GeminiPlanner
@@ -209,6 +214,7 @@ class MainActivity : AppCompatActivity() {
         beatView.offset=(settings.offset-40)*.005; beatView.zoom=.75f+settings.zoom*.01f; beatView.trailLength=settings.trail
         beatView.overlayConfig = OverlayConfig(title = settings.overlayTitle, showCounter = settings.overlayTitle.isNotBlank())
         beatView.setTheme(ThemeRegistry.find(settings.themeId))
+        beatView.setPresetSelection(settings.presetSelection())
         val controls=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(16),dp(12),dp(16),dp(14)); background=GradientDrawable().apply { setColor(0xf7191b25.toInt()); cornerRadius=dp(28).toFloat(); setStroke(dp(1),0xff383b4d.toInt()) } }
         val params=FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM).apply { setMargins(dp(8),0,dp(8),dp(20)) }
         val scroll = ScrollView(this).apply {
@@ -405,6 +411,29 @@ class MainActivity : AppCompatActivity() {
             setOnCheckedChangeListener { _, checked -> settings.backgroundAudio = checked }
         }
         syncPage.addView(bgAudioCheck, LinearLayout.LayoutParams(-1, -2))
+        fun catalogButton(title: String, entries: List<PresetPicker.Entry>, selected: ()->String,
+                          save: (String)->Unit): Button {
+            val button=Button(this)
+            fun refresh() { button.text="$title: ${entries.firstOrNull { it.id==selected() }?.name ?: "Theme default (AUTO)"}" }
+            refresh()
+            button.setOnClickListener {
+                PresetPicker.show(this,title,entries,selected()) { id ->
+                    save(id);beatView.setPresetSelection(settings.presetSelection());refresh()
+                }
+            }
+            lookPage.addView(button,LinearLayout.LayoutParams(-1,-2))
+            return button
+        }
+        catalogButton("Pad Selector",PadCatalog.all.map { PresetPicker.Entry(it.id,it.name,it.category) },
+            { settings.padPresetId }) { settings.padPresetId=it }
+        catalogButton("Ball Selector",BallCatalog.all.map { PresetPicker.Entry(it.id,it.name,it.category) },
+            { settings.ballPresetId }) { settings.ballPresetId=it }
+        val customBackgroundButton=catalogButton("Background Selector",BackgroundCatalog.all.map { PresetPicker.Entry(it.id,it.name,it.category) },
+            { settings.backgroundPresetId }) { id ->
+                aiBackgroundJob?.cancel()
+                if(id!="AUTO") beatView.applyAiBackground(null)
+                settings.backgroundPresetId=id
+            }
         val backgroundIds=BackgroundId.values()
         val backgroundNames=intArrayOf(R.string.bg_auto,R.string.bg_tiles,R.string.bg_marble,R.string.bg_grid,R.string.bg_stars,R.string.bg_waves,R.string.bg_rangoli,R.string.bg_bubbles,R.string.bg_studio_wall,R.string.bg_purple_tiles,R.string.bg_speaker_wall,R.string.bg_concrete_grid,R.string.bg_toy_wall,R.string.bg_wood_slats,R.string.bg_hex_honeycomb,R.string.bg_terrazzo,R.string.bg_cyber_chevron)
         val backgroundRow=LinearLayout(this).apply{gravity=Gravity.CENTER_VERTICAL}
@@ -425,6 +454,9 @@ class MainActivity : AppCompatActivity() {
                 if(settings.backgroundId!=selectedName) {
                     aiBackgroundJob?.cancel()
                     settings.backgroundId=selectedName
+                    settings.backgroundPresetId="AUTO"
+                    customBackgroundButton.text="Background Selector: Theme default (AUTO)"
+                    beatView.setPresetSelection(settings.presetSelection())
                     beatView.setBackground(selected)
                 }
             }
@@ -470,7 +502,7 @@ class MainActivity : AppCompatActivity() {
         lookPage.addView(titleInput, LinearLayout.LayoutParams(-1, -2))
         pathRow.addView(TextView(this).apply { setText(R.string.path_style) },LinearLayout.LayoutParams(dp(105),-2))
         val spinner=Spinner(this).apply {
-            adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,pathLabels.map { getString(it) })
+            adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,pathLabels.map { getString(it) } + DirectionalPaths.styles.map { DirectionalPaths.label(it) })
             setSelection(paths.indexOf(settings.path))
         }
         pathChoice = spinner
@@ -1089,7 +1121,8 @@ class MainActivity : AppCompatActivity() {
             mechanicalAudio = beatView.realisticMode && mechanicalAudioExport,
             planarCourse = beatView.planarCourse,
             aiBackgroundPath = beatView.aiBackgroundPath,
-            propDirection = beatView.propDirection
+            propDirection = beatView.propDirection,
+            presetSelection = settings.presetSelection()
         )
         val label = beatView.overlayConfig.title.ifBlank { score?.plan?.title.orEmpty() }
         ExportController.startMp4Export(this, req, targetUri, label)
