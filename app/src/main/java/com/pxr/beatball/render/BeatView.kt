@@ -309,7 +309,7 @@ class BeatView(
             val since = if (bi >= 0) t - timeline.beats[bi] else 9.0
             val pulse = exp(-since * 7.0) * timeline.impactAt(bi)
             val activeAccent = score?.plan?.scenes?.getOrNull(section)?.palette?.accent ?: currentTheme.accent
-            val effectiveTitle = overlayConfig.title.ifBlank { score?.plan?.title.orEmpty() }
+            val effectiveTitle = overlayConfig.title
             val dur = if (totalDuration > 0.0) totalDuration else (timeline.beats.lastOrNull() ?: 0.0) + 1.5
             val startBeat = if (score != null) {
                 var k = max(0, bi)
