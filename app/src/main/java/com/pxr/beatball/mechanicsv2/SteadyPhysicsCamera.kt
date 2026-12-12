@@ -11,8 +11,21 @@ internal class SteadyPhysicsCamera {
     private var key=emptyList<Double>()
     private var distance=9.6
     fun at(course:PhysicsCourse,t:Double,zoom:Float,framing:Float,aspect:Double,radius:Float,
-        sample:(Double,FloatArray)->Unit):CinematicFraming.Pose {
-        val k=listOf(zoom.toDouble(),framing.toDouble(),aspect,radius.toDouble())
+        sample:(Double,FloatArray)->Unit,compact:Boolean=false):CinematicFraming.Pose {
+        val k=listOf(zoom.toDouble(),framing.toDouble(),aspect,radius.toDouble(),if(compact) 1.0 else 0.0)
+        if(compact) {
+            // Blend actual ball with a short tracking window; only the current ball
+            // needs to be framed, not the widest excursion in the entire song.
+            val p=course.at(t).p
+            var x=0.0;var y=0.0;var total=0.0
+            for(i in 0..12) {val u=i/12.0;val w=.5-.5*cos(2*PI*u);val q=course.at(t-.12+.32*u).p;x+=q.x*w;y+=q.y*w;total+=w}
+            val tx=p.x*.55+x/total*.45
+            val ty=p.y*.55+y/total*.45-.28
+            val z=FloatArray(3);sample(t,z)
+            val nominal=(7.1/(zoom*framing).coerceAtLeast(.15f)).coerceIn(4.6,19.0)
+            val bound=CinematicFraming.requiredDistance(p.x-tx,p.y-ty,0.0,radius+.10,aspect)
+            return CinematicFraming.Pose(tx,ty,z[2].toDouble(),max(nominal,bound+.15))
+        }
         if(cached!==course || k!=key) {
             cached=course;key=k
             val nominal=(9.6/(zoom*framing).coerceAtLeast(.15f)).coerceIn(6.4,22.0)
