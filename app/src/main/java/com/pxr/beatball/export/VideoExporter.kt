@@ -46,6 +46,7 @@ import kotlin.math.max
 import kotlin.math.min
 
 import com.pxr.beatball.theme.styles.PresetSelection
+import com.pxr.beatball.theme.styles.StudioOptions
 
 object VideoExporter {
     data class Request(
@@ -70,7 +71,8 @@ object VideoExporter {
         val planarCourse: Boolean = false,
         val aiBackgroundPath: String? = null,
         val propDirection: com.pxr.beatball.engine.PropDirection? = null,
-        val presetSelection: PresetSelection = PresetSelection()
+        val presetSelection: PresetSelection = PresetSelection(),
+        val studioOptions: StudioOptions = StudioOptions()
     )
 
     private data class AudioPacket(val offset: Int, val size: Int, val ptsUs: Long, val flags: Int)
@@ -145,6 +147,7 @@ object VideoExporter {
             FilamentStage(context, req.width, req.height).apply {
                 setTheme(req.theme)
                 setPresetSelection(req.presetSelection)
+                setStudioOptions(req.studioOptions)
                 setPlanarCourse(req.planarCourse)
                 setRealisticMode(req.realisticMode)
                 setBackground(req.backgroundOverride)
@@ -226,7 +229,7 @@ object VideoExporter {
         }
 
         try {
-            check(!(req.realisticMode || req.planarCourse || req.aiBackgroundPath!=null || req.propDirection!=null) || stage3d != null) {
+            check(!(req.realisticMode || req.planarCourse || req.aiBackgroundPath!=null || req.propDirection!=null || req.studioOptions.needs3d) || stage3d != null) {
                 "Selected 3D course could not be initialized; refusing a mismatched 2D export"
             }
             if(req.audioUri!=null && !req.mechanicalAudio)
