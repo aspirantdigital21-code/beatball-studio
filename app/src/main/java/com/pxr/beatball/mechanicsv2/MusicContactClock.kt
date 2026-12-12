@@ -6,10 +6,11 @@ import kotlin.math.*
  * physical contacts select feasible anchors, and machine releases prefer exact notes. */
 internal object MusicContactClock {
     data class Note(val t:Double,val beat:Int)
-    fun contacts(beats:DoubleArray,weights:DoubleArray,radius:Double):List<Note> {
+    fun contacts(beats:DoubleArray,weights:DoubleArray,radius:Double,fast:Boolean=false):List<Note> {
         val out=ArrayList<Note>()
         if(beats.isEmpty()) return out
-        val minGap=(.36+(radius-.17).coerceAtLeast(0.0)*.5).coerceIn(.36,.43)
+        val minGap=if(fast) (.26+(radius-.17).coerceAtLeast(0.0)*.5).coerceIn(.26,.34)
+            else (.36+(radius-.17).coerceAtLeast(0.0)*.5).coerceIn(.36,.43)
         out.add(Note(beats[0],0))
         var i=1
         while(i<beats.size) {
@@ -53,7 +54,7 @@ internal object MusicContactClock {
         val machines:List<Travel> = course.carriers+course.linear
         for(m in machines) {
             cues.add(Cue(m.start,weight(m.start),"capture"))
-            cues.add(Cue(m.end,weight(m.end),"release"))
+            if(m !is LinearCarrier || !m.terminal) cues.add(Cue(m.end,weight(m.end),"release"))
         }
         return cues.map{it.copy(scored=isBeat(beats,it.t))}.sortedBy{it.t}
     }
