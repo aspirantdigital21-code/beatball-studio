@@ -43,14 +43,10 @@ object StudioPanel {
             val picked=old.ids.toMutableSet()
             val select=Button(context).apply { text="Select props (${picked.size})" }
             select.setOnClickListener {
-                val list=PropCatalog.all
-                val checked=BooleanArray(list.size){list[it].id in picked}
-                AlertDialog.Builder(context).setTitle("Choose props for MANUAL")
-                    .setMultiChoiceItems(list.map { "${it.category} • ${it.name}" }.toTypedArray(),checked) { _,i,yes->checked[i]=yes }
-                    .setPositiveButton("Apply"){_,_->picked.clear();list.forEachIndexed { i,p->if(checked[i])picked.add(p.id) };select.text="Select props (${picked.size})";mode.setSelection(PropMode.MANUAL.ordinal)}
-                    .setNegativeButton("Cancel",null).show().also { dialog ->
-                        val first=checked.indexOfFirst { it };if(first>=0) dialog.listView?.let { list -> list.post { list.setSelectionFromTop(first,100) } }
-                    }
+                val items=PropCatalog.all.map { p->PremiumChoices.Item(p.id,p.name,p.category,p.parts.map { it.color }.distinct(),"prop") }
+                PremiumChoices.show(context,"Choose props for MANUAL",items,picked.toSet(),true) { ids ->
+                    picked.clear();picked.addAll(ids);select.text="Select props (${picked.size})";mode.setSelection(PropMode.MANUAL.ordinal)
+                }
             }
             f.root.addView(select)
             val placement=f.choice("Placement",PropPlacement.entries.map { it.name },old.placement.ordinal)
@@ -88,6 +84,23 @@ object StudioPanel {
                     WallPlacement.entries[place.selectedItemPosition],WallFinish.entries[finish.selectedItemPosition],col,
                     size(),opacity(),rotation(),tracking(),spacing(),glow(),reactive.isChecked)))
             }
+        }
+    }
+    fun showBackgroundLook(context:Context,store:SettingsStore,onChange:()->Unit) {
+        val old=store.backgroundLook
+        val f=Fields(context)
+        val quality=f.choice("Preview quality",PreviewQuality.entries.map { it.name },old.quality.ordinal)
+        val scale=f.slider("Pattern density %",50,200,old.scale)
+        val rotation=f.slider("Pattern rotation °",-180,180,old.rotation)
+        val brightness=f.slider("Brightness %",50,150,old.brightness)
+        val contrast=f.slider("Contrast %",50,150,old.contrast)
+        val sharpness=f.slider("Edge sharpness %",50,150,old.sharpness)
+        val glow=f.slider("Glow %",0,200,old.glow)
+        val depth=f.slider("Surface depth / gloss %",50,150,old.depth)
+        f.note("HD uses full preview resolution. Ultra adds multisampling; Smooth prioritizes playback. MP4 is rendered at its selected resolution. Pattern controls affect procedural backgrounds.")
+        f.dialog("Background appearance",{store.backgroundLook=BackgroundLook();onChange()}) {
+            store.backgroundLook=BackgroundLook(scale(),rotation(),brightness(),contrast(),sharpness(),glow(),depth(),PreviewQuality.entries[quality.selectedItemPosition])
+            onChange()
         }
     }
     private class Fields(val context:Context) {
