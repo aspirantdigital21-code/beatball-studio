@@ -126,8 +126,8 @@ internal object MechanicalCourseBuilder {
             val end=e.t+dt
             val nearby=pads.takeLast(10)
             // Machine mode plans a longer contact interval around a complete powered transfer.
-            if(options.advanced && options.machines && sinceCarrier>=4 && i+2<events.size) {
-                val desired=TransferKind.entries[machineCycle%TransferKind.entries.size]
+            if(options.advanced && options.machines && machineCycle%4!=3 && sinceCarrier>=4 && i+2<events.size) {
+                val desired=TransferKind.entries[machineCycle%4]
                 var admitted=false
                 for(j in listOf(i+2,i+3).filter{it<events.size}) {
                     val landingTime=events[j].t
@@ -156,19 +156,22 @@ internal object MechanicalCourseBuilder {
                     if(admitted) break
                 }
                 if(admitted) continue
+                machineCycle++
             }
             // Rotary transfer reserves a complete contact interval (or two for dense notes).
             // The same gripper geometry is driven by the constrained motion, not an airborne spline.
             if(options.advanced && options.rotary && sinceCarrier>=4 && i<events.lastIndex) {
                 var admitted=false
-                val destinations=if(i+2<events.size && dt<.70) listOf(i+2,i+1) else listOf(i+1)
+                val wheelRequested=options.machines && machineCycle%4==3
+                val destinations=if(wheelRequested) listOf(i+3,i+2,i+1).filter{it<events.size}
+                    else if(i+2<events.size && dt<.70) listOf(i+2,i+1) else listOf(i+1)
                 for(j in destinations) {
                     val landingTime=events[j].t
                     val span=landingTime-e.t
                     for(fraction in doubleArrayOf(.58,.48,.68)) {
-                        val release=e.t+(span*fraction).coerceIn(.30,.72)
+                        val release=e.t+(span*fraction).coerceIn(.30,if(wheelRequested) 1.25 else .72)
                         if(release>landingTime-.12) continue
-                        val wantWheel=options.machines && carriers.size%2==0
+                        val wantWheel=wheelRequested
                         val carrier=(if(wantWheel) RotaryCarrier.create(e.t,release,incoming,radius,fullTurn=true) else null)
                             ?: RotaryCarrier.create(e.t,release,incoming,radius) ?: continue
                         val next=GravityFlight(release,landingTime,carrier.at(release))
@@ -187,6 +190,7 @@ internal object MechanicalCourseBuilder {
                         }) continue
                         travels.add(carrier);travels.add(next);carriers.add(carrier)
                         incoming=landing;skipBefore=j;sinceCarrier=0;sinceRail=0
+                        if(wheelRequested) machineCycle++
                         admitted=true;break
                     }
                     if(admitted) break
