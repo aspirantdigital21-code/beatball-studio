@@ -3,11 +3,11 @@ package com.pxr.beatball.audio
 import kotlin.math.*
 
 enum class MusicMode { COMBINED, MELODY, RHYTHM, INSTRUMENTAL }
-enum class MusicKind { PHRASE, MELODY, BASS, PERCUSSION, ATTACK }
+enum class MusicKind { PHRASE, MELODY, BASS, PERCUSSION, ATTACK, DROP }
 data class MusicalNote(val time:Double,val strength:Double,val kind:MusicKind)
-data class MusicalFrame(val time:Double,val energy:Double,val pitchHz:Double,val tonal:Double,val rhythm:Double,val quiet:Boolean)
+data class MusicalFrame(val time:Double,val energy:Double,val pitchHz:Double,val tonal:Double,val rhythm:Double,val quiet:Boolean,val energyTrend:Double=0.0)
 data class QuietSpan(val start:Double,val end:Double)
-data class MusicMap(val duration:Double,val notes:List<MusicalNote>,val frames:List<MusicalFrame>,val silence:List<QuietSpan>) {
+data class MusicMap(val duration:Double,val notes:List<MusicalNote>,val frames:List<MusicalFrame>,val silence:List<QuietSpan>,val tempoBpm:Int=0) {
     fun frameAt(t:Double):MusicalFrame? {
         if(frames.isEmpty()) return null
         val k=frames.binarySearchBy(t){it.time}
@@ -21,7 +21,7 @@ data class MusicMap(val duration:Double,val notes:List<MusicalNote>,val frames:L
             n.kind==MusicKind.PHRASE || (n.strength>=threshold && when(mode) {
                 MusicMode.COMBINED -> true
                 MusicMode.MELODY -> n.kind==MusicKind.MELODY
-                MusicMode.RHYTHM -> n.kind==MusicKind.BASS || n.kind==MusicKind.PERCUSSION
+                MusicMode.RHYTHM -> n.kind==MusicKind.BASS || n.kind==MusicKind.PERCUSSION || n.kind==MusicKind.DROP
                 MusicMode.INSTRUMENTAL -> n.kind!=MusicKind.MELODY
             })
         }
@@ -111,6 +111,10 @@ object MusicIntelligence {
         }
         val low=normal(bass);val middle=normal(mid);val top=normal(high)
         val rhythm=DoubleArray(count){max(low[it],top[it])}
+        val prefix=DoubleArray(count+1)
+        for(i in rms.indices) prefix[i+1]=prefix[i]+rms[i]/peak
+        fun mean(a:Int,b:Int):Double {val l=a.coerceIn(0,count);val r=b.coerceIn(l,count);return (prefix[r]-prefix[l])/(r-l).coerceAtLeast(1)}
+        val trend=DoubleArray(count){i->mean(i,i+25)-mean(i-60,i-15)}
         val candidates=ArrayList<MusicalNote>()
         fun add(i:Int,k:MusicKind,s:Double) {
             if(i in times.indices && !quiet[i] && s.isFinite()) candidates.add(MusicalNote(times[i],s.coerceIn(.05,1.0),k))
@@ -132,6 +136,7 @@ object MusicIntelligence {
                         else -> MusicKind.ATTACK
                     }
                     add(i,kind,.28+.39*p)
+                    if(i>30 && p>1.25 && trend[i]>.19 && (kind==MusicKind.BASS || kind==MusicKind.PERCUSSION)) add(i,MusicKind.DROP,1.0)
                 }
             }
             if(i>=3 && i+2<count && tonal[i]>.27 && pitch[i]>0 && pitch[i-3]>0 &&
@@ -153,8 +158,10 @@ object MusicIntelligence {
                 if(n.strength>p.strength) notes[j]=n
             } else notes.add(n)
         }
-        val frames=times.indices.map{i->MusicalFrame(times[i],(rms[i]/peak).coerceIn(0.0,1.0),pitch[i],tonal[i],rhythm[i].coerceIn(0.0,1.0),quiet[i])}
-        return MusicMap(duration,notes.sortedBy{it.time},frames,spans)
+        val frames=times.indices.map{i->MusicalFrame(times[i],(rms[i]/peak).coerceIn(0.0,1.0),pitch[i],tonal[i],rhythm[i].coerceIn(0.0,1.0),quiet[i],trend[i])}
+        val ordered=notes.sortedBy{it.time}
+        val rhythmTimes=ordered.filter{it.kind==MusicKind.BASS || it.kind==MusicKind.PERCUSSION}.map{it.time}.distinct().toDoubleArray()
+        return MusicMap(duration,ordered,frames,spans,BeatDetector.bpm(rhythmTimes))
     }
 
     /** Exact score notes are available for generated tracks; not a vocal analysis. */
