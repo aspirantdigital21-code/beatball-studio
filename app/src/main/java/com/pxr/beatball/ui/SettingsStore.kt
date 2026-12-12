@@ -46,7 +46,19 @@ class SettingsStore(context: Context) {
     var backgroundPresetId: String
         get() = BackgroundCatalog.normalize(prefs.getString("backgroundPresetId", "AUTO") ?: "AUTO")
         set(value) { prefs.edit().putString("backgroundPresetId", BackgroundCatalog.normalize(value)).apply() }
-    fun presetSelection() = PresetSelection(padPresetId, ballPresetId, backgroundPresetId)
+    var backgroundLook: BackgroundLook
+        get() = BackgroundLook(
+            prefs.getInt("bgScale",100),prefs.getInt("bgRotation",0),prefs.getInt("bgBrightness",100),
+            prefs.getInt("bgContrast",100),prefs.getInt("bgSharpness",100),prefs.getInt("bgGlow",100),
+            prefs.getInt("bgDepth",100),option("bgQuality",PreviewQuality.AUTO)).normalized()
+        set(value) {
+            val o=value.normalized()
+            prefs.edit().putInt("bgScale",o.scale).putInt("bgRotation",o.rotation)
+                .putInt("bgBrightness",o.brightness).putInt("bgContrast",o.contrast)
+                .putInt("bgSharpness",o.sharpness).putInt("bgGlow",o.glow)
+                .putInt("bgDepth",o.depth).putString("bgQuality",o.quality.name).apply()
+        }
+    fun presetSelection() = PresetSelection(padPresetId, ballPresetId, backgroundPresetId,backgroundLook)
     var studioOptions: StudioOptions
         get() = StudioCodec.decode(prefs.getString("studioOptionsV1",null))
         set(value) { prefs.edit().putString("studioOptionsV1",StudioCodec.encode(value)).apply() }
