@@ -41,7 +41,7 @@ internal object MusicContactClock {
         val j=-i-1
         return (j<beats.size && abs(beats[j]-t)<=tolerance) || (j>0 && abs(beats[j-1]-t)<=tolerance)
     }
-    data class Cue(val t:Double,val strength:Double,val kind:String)
+    data class Cue(val t:Double,val strength:Double,val kind:String,val scored:Boolean=false)
     fun cues(course:PhysicsCourse,beats:DoubleArray,weights:DoubleArray):List<Cue> {
         fun weight(t:Double):Double {
             val i=beats.binarySearch(t)
@@ -54,6 +54,6 @@ internal object MusicContactClock {
             cues.add(Cue(m.start,weight(m.start),"capture"))
             cues.add(Cue(m.end,weight(m.end),"release"))
         }
-        return cues.sortedBy{it.t}
+        return cues.map{it.copy(scored=isBeat(beats,it.t))}.sortedBy{it.t}
     }
 }
