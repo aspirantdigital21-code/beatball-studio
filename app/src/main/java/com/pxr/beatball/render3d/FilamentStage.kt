@@ -1604,7 +1604,8 @@ class FilamentStage(
         for (i in indices) {
             val labSegment=if(wallBounce) mechanicalCourse?.segment(i) else null
             if(labSegment?.guide==true) {
-                val tubes=MechanicalTrackGeometry.tubes(labSegment,ballRadius)
+                val phase=WallBounceTiming.progress(t,timeline.beats[i],timeline.beats[i+1])
+                val tubes=MechanicalTrackGeometry.tubes(labSegment,ballRadius,phase)
                 if(tubes.size<=RAIL_SEG_POOL-segIdx) {
                     for(tube in tubes) placeTubeSegment(segIdx++,tube.from.x,tube.from.y,Z_PAD_FRONT+tube.from.z,
                         tube.to.x,tube.to.y,Z_PAD_FRONT+tube.to.z,tube.radius,tube.pipe)
