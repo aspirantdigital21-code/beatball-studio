@@ -2,7 +2,7 @@ package com.pxr.beatball.engine
 
 import kotlin.math.*
 
-class Timeline(input: DoubleArray, val pathStyle: PathStyle = PathStyle.CLASSIC, val seed: Long = 12345L, strengths: DoubleArray? = null, val score: GeneratedScore? = null) {
+class Timeline(input: DoubleArray, val pathStyle: PathStyle = PathStyle.CLASSIC, val seed: Long = 12345L, strengths: DoubleArray? = null, val score: GeneratedScore? = null, val music: com.pxr.beatball.audio.MusicMap? = null) {
     val beats = input.copyOf()
     data class Pad(val x: Double, val y: Double, val rotation: Double, val colorIndex: Int)
     class Position(var x: Double = 0.0, var y: Double = 0.0, var z: Double = 0.0)
