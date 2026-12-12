@@ -909,7 +909,10 @@ class FilamentStage(
 
     /** Foley events from the retained wall guides, not the requested guides that may have been rejected. */
     internal fun mechanicalEvents(offset: Double): List<MechanicalAudio.Event> {
-        if (physicsRequested) return physicsCourse?.pads?.map { MechanicalAudio.Event(it.time-offset,MechanicalAudio.Kind.METAL,.65f) }.orEmpty()
+        if (physicsRequested) return physicsCourse?.let { course ->
+            (course.pads.map { MechanicalAudio.Event(it.time-offset,MechanicalAudio.Kind.METAL,.65f) } +
+                course.carriers.map { MechanicalAudio.Event(it.start-offset,MechanicalAudio.Kind.METAL,.58f) }).sortedBy { it.time }
+        }.orEmpty()
         if (!realisticMode || planarCourse || timeline.beats.size<2) return emptyList()
         val events=ArrayList<MechanicalAudio.Event>()
         fun emit(t: Double,kind: MechanicalAudio.Kind,strength: Float) {
@@ -1108,7 +1111,9 @@ class FilamentStage(
 
         val since = if (bi >= 0) t - timeline.beats[bi] else 9.0
         val lastPhysical=if(lab?.advanced==true) lab.lastContact(t) else null
-        val pulse = if(lab?.advanced==true) lastPhysical?.let { exp(-(t-it.time).coerceAtLeast(0.0)*7.0)*(if(it.beat>=0) timeline.impactAt(it.beat) else .65) } ?: 0.0
+        val capture=if(lab?.advanced==true) lab.lastCapture(t) else null
+        val pulse = if(lab?.advanced==true) max(lastPhysical?.let { exp(-(t-it.time).coerceAtLeast(0.0)*7.0)*(if(it.beat>=0) timeline.impactAt(it.beat) else .65) } ?: 0.0,
+            capture?.let { .58*exp(-(t-it.start).coerceAtLeast(0.0)*7.0) } ?: 0.0)
             else exp(-since * 7.0) * timeline.impactAt(bi)
         val compression = timeline.compressionAt(bi, since)
         if (planarCourse) PlanarContact.at(timeline,t,ballPos)
