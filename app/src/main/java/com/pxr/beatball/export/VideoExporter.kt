@@ -158,6 +158,7 @@ object VideoExporter {
                 setTransition(req.transition)
                 smoothPlayback = false
                 setTimeline(req.timeline)
+                if(!physicsV2Ready()) { val reason=physicsV2Status();destroy();error(reason) }
                 zoom = req.zoom
                 trailLength = req.trailLength
                 totalDuration = safeDuration
