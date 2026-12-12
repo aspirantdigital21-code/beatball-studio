@@ -8,7 +8,7 @@ import android.widget.*
 import androidx.appcompat.app.AlertDialog
 
 /** A Spinner retaining its adapter and listener contract, but opening at the current selection. */
-class SelectedSpinner(context:Context):Spinner(context,MODE_DROPDOWN) {
+class SelectedSpinner(context:Context):Spinner(context,Spinner.MODE_DROPDOWN) {
     override fun performClick():Boolean {
         val source=adapter ?: return super.performClick()
         if(source.count==0) return false
