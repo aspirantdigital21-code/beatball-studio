@@ -35,6 +35,9 @@ object PhysicsPanel {
             val music=CheckBox(context).apply {text="Music sync • beat-aligned contacts and release";isChecked=o.musicSync}
             val compact=CheckBox(context).apply {text="Compact course & close-up AUTO camera";isChecked=o.compact}
             root.addView(music);root.addView(compact)
+            val first=CheckBox(context).apply {text="Music First • melody, rhythm, pauses & phrase planning";isChecked=o.musicFirst}
+            root.addView(first)
+            first.setOnCheckedChangeListener {_,checked->if(checked) { music.isChecked=true;advanced.isChecked=true;machines.isChecked=true;rotary.isChecked=true }}
             compact.setOnCheckedChangeListener {_,checked->if(checked) steady.isChecked=true }
             machines.isEnabled=advanced.isChecked
             machines.setOnCheckedChangeListener {_,checked->if(checked) rotary.isChecked=true }
@@ -53,7 +56,7 @@ object PhysicsPanel {
             }
             AlertDialog.Builder(context).setTitle("Independent physics engine").setView(ScrollView(context).apply {addView(root)})
                 .setNegativeButton("Cancel",null).setPositiveButton("Apply"){_,_->
-                    save(PhysicsOptions(modes.checkedRadioButtonId==v2.id,rails.isChecked,hinges.isChecked,advanced.isChecked,advanced.isChecked && rotary.isChecked,advanced.isChecked && machines.isChecked,steady.isChecked,music.isChecked,compact.isChecked))
+                    save(PhysicsOptions(modes.checkedRadioButtonId==v2.id,rails.isChecked,hinges.isChecked,advanced.isChecked,advanced.isChecked && rotary.isChecked,advanced.isChecked && machines.isChecked,steady.isChecked,music.isChecked || first.isChecked,compact.isChecked,first.isChecked,o.musicMode,o.noteSensitivity,o.manualZoom || first.isChecked))
                 }.show()
         }
     }
