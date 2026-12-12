@@ -197,6 +197,7 @@ class FilamentStage(
 
     private var viewportW = 1
     private var viewportH = 1
+    private var activeLensFov=38.0
     private val ballPos = Timeline.Position()
     private val camPos = Timeline.Position()
     private val samplePos = Timeline.Position()
@@ -446,10 +447,11 @@ class FilamentStage(
         viewportW = w
         viewportH = h
         view.viewport = Viewport(0, 0, w, h)
-        camera.setProjection(38.0, w.toDouble() / h.toDouble(), 0.2, 80.0, Camera.Fov.VERTICAL)
+        camera.setProjection(activeLensFov, w.toDouble() / h.toDouble(), 0.2, 80.0, Camera.Fov.VERTICAL)
     }
 
     fun setPlanarCourse(enabled: Boolean) {
+        if(planarCourse!=enabled) decorDirty=true
         planarCourse = enabled
         if (enabled && realisticMode) setRealisticMode(false)
     }
@@ -481,6 +483,7 @@ class FilamentStage(
     fun setStudioOptions(value:StudioOptions) {
         if(value==studioOptions) return
         studioOptions=value
+        decorDirty=true
         customPropChoices=when(value.props.mode) {
             PropMode.RANDOM -> PropCatalog.all
             PropMode.MANUAL -> PropCatalog.all.filter { it.id in value.props.ids }
@@ -509,6 +512,7 @@ class FilamentStage(
      * - Bounded horizontally in [-1.52, +1.52] so 5-7 stands stay framed on screen (no empty wall gaps!)
      */
     private fun buildWallLayout(tl: Timeline) {
+        decorDirty=true
         val startedNs=System.nanoTime()
         val n=tl.beats.size
         geometricWall=DirectionalPaths.supports(tl.pathStyle)
@@ -1013,6 +1017,11 @@ class FilamentStage(
     }
 
     private fun updateScene(t: Double, started: Boolean) {
+        val lens=if(studioOptions.camera.active) studioOptions.camera.lensFov else 38.0
+        if(activeLensFov!=lens) {
+            activeLensFov=lens
+            camera.setProjection(lens,viewportW.toDouble()/viewportH.coerceAtLeast(1),.2,80.0,Camera.Fov.VERTICAL)
+        }
         val score = timeline.score
         val hasBeats = timeline.beats.size >= 2
         val bi = if (hasBeats) timeline.beatIndex(t) else -1
@@ -1048,7 +1057,7 @@ class FilamentStage(
             val d=11.4/zoom.coerceIn(.75f,1.25f)
             val pose=CinematicFraming.Pose(0.0,0.0,StableWallCamera.TARGET_Z,d)
             camera.lookAt(pose.eyeX,pose.eyeY,pose.eyeZ,pose.x,pose.y,pose.z,0.0,1.0,0.0)
-            if(studioOptions.camera.angle!=CameraAngle.AUTO) applyStudioCamera(0.0,0.0,d,2.0,3.0,1.0)
+            if(studioOptions.camera.active) applyStudioCamera(0.0,0.0,d,1.25,1.8,.65)
             updateBackgroundSurface(0f,0f,backgroundStyle,tileA,tileB,wallAccent,0f)
             updateBranding(0f,0f,0f)
             if(studioOptions.props.mode!=PropMode.AUTO) updateStudioProps(0f,0f,0.0)
@@ -1119,13 +1128,39 @@ class FilamentStage(
         val eyeX = cx + shake + if (isCeramicFloor) 0.65f else -2.25f
         val eyeY = cy + if (isCeramicFloor) -4.4f else 3.35f
         val eyeZ = dist * if (isCeramicFloor) 1.0f else 0.96f
-        if (studioOptions.camera.angle!=CameraAngle.AUTO) {
-            val d=if(wallBounce) stableCamera.distance(cameraEnvelope,zoom,framing,viewportW.toDouble()/viewportH.coerceAtLeast(1),stableGuideRadius()) else dist.toDouble()
-            // The existing deterministic dolly target and zoom are unchanged; only the opt-in viewing basis changes.
-            applyStudioCamera(cx.toDouble(),cy.toDouble(),d,
-                if(wallBounce) cameraEnvelope.x+.8 else 4.5,
-                if(wallBounce) cameraEnvelope.y+.8 else 5.5,
-                if(wallBounce) cameraEnvelope.z+.4 else 2.0)
+        var decorX=cx;var decorY=cy
+        if (studioOptions.camera.active) {
+            val o=studioOptions.camera
+            // Deterministic local Hann track; no frame-history or global worst-case zoom-out.
+            val span=1.7-.011*o.follow.coerceIn(0,100)
+            val lead=(o.lookAhead.coerceIn(0,100)-50)*.009
+            var sx=0.0;var sy=0.0;var total=0.0
+            for(k in 1 until 20) {
+                val u=k/20.0;val w=.5-.5*cos(2*PI*u)
+                val st=t+lead+span*(u-.5)
+                if(wallBounce) {evalWallPathAt(st,camSample);sx+=camSample[0]*w;sy+=camSample[1]*w}
+                else {PlanarContact.at(timeline,st,samplePos);sx+=samplePos.x*scaleX*w;sy+=samplePos.y*scaleY*ySign*w}
+                total+=w
+            }
+            val follow=o.follow.coerceIn(0,100)/100.0
+            val tx=cx*(1-follow)+(sx/total)*follow
+            val ty=cy*(1-follow)+(sy/total-.2)*follow
+            decorX=tx.toFloat();decorY=ty.toFloat()
+            // Local envelope bounds current ball and next/previous contacts, not the entire song.
+            var ex=abs(bx-tx)+.16;var ey=abs(by-ty)+.16;var ez=abs(bz-StableWallCamera.TARGET_Z)
+            for(k in 0..6) {
+                val st=t-.25+.65*k/6
+                if(wallBounce) {
+                    wallBallAt(st,studioCameraSample)
+                    ex=max(ex,abs(studioCameraSample[0]-tx));ey=max(ey,abs(studioCameraSample[1]-ty))
+                    ez=max(ez,abs(studioCameraSample[2]-StableWallCamera.TARGET_Z))
+                } else {
+                    PlanarContact.at(timeline,st,samplePos)
+                    ex=max(ex,abs(samplePos.x*scaleX-tx));ey=max(ey,abs(samplePos.y*scaleY*ySign-ty))
+                    ez=max(ez,abs(Z_PAD_FRONT+samplePos.z-StableWallCamera.TARGET_Z))
+                }
+            }
+            applyStudioCamera(tx,ty,dist.toDouble(),ex.coerceAtLeast(.7),ey.coerceAtLeast(1.1),ez.coerceAtLeast(.45))
         } else if (wallBounce) {
             val d=stableCamera.distance(cameraEnvelope,zoom,framing,viewportW.toDouble()/viewportH.coerceAtLeast(1),stableGuideRadius())
             val pose=CinematicFraming.Pose(cx.toDouble(),cy.toDouble(),StableWallCamera.TARGET_Z,d)
@@ -1138,8 +1173,8 @@ class FilamentStage(
             )
         }
 
-        updateBackgroundSurface(cx,cy,backgroundStyle,tileA,tileB,wallAccent,pulse.toFloat())
-        updateBranding(cx,cy,pulse.toFloat())
+        updateBackgroundSurface(decorX,decorY,backgroundStyle,tileA,tileB,wallAccent,pulse.toFloat())
+        updateBranding(decorX,decorY,pulse.toFloat())
 
         // Update 3D Marble
         val ballRadius = stableGuideRadius()
@@ -1439,7 +1474,7 @@ class FilamentStage(
         // Update 3D Background Props (Beat-Reactive Speakers or Sculpted Figurines on Floating Shelves)
         if(studioOptions.props.mode!=PropMode.AUTO) {
             for(slot in propSlots) setPropInScene(slot,false)
-            updateStudioProps(cx,cy,pulse)
+            updateStudioProps(decorX,decorY,pulse)
         } else {
             if (planarCourse || geometricWall) {
                 for (slot in propSlots) setPropInScene(slot,false)
@@ -1658,6 +1693,23 @@ class FilamentStage(
         if (!railSegInScene[idx]) { scene.addEntity(e); railSegInScene[idx] = true }
     }
 
+    private val studioCameraSample=FloatArray(3)
+    private var decorDirty=true
+    private var decorProps=emptyList<StudioDecorLayout.PropSpot>()
+    private var decorSigns=emptyList<StudioDecorLayout.Sign>()
+    private fun ensureDecorLayout() {
+        if(!decorDirty) return
+        decorDirty=false
+        val n=timeline.pads.size
+        val points=List(n) { i ->
+            val p=timeline.pads[i]
+            StudioDecorLayout.Point(
+                if(!planarCourse && wallPadsX.size==n) wallPadsX[i] else (p.x*WORLD_SCALE).toFloat(),
+                if(!planarCourse && wallPadsY.size==n) wallPadsY[i] else (-p.y*WORLD_SCALE).toFloat())
+        }
+        decorProps=StudioDecorLayout.props(points,studioOptions.props,customPropChoices)
+        decorSigns=StudioDecorLayout.signs(points,studioOptions.wall)
+    }
     private fun applyStudioCamera(x:Double,y:Double,d:Double,ex:Double,ey:Double,ez:Double) {
         val p=StudioCamera.pose(studioOptions.camera,x,y,StableWallCamera.TARGET_Z,d,
             viewportW.toDouble()/viewportH.coerceAtLeast(1),ex,ey,ez)
@@ -1677,46 +1729,16 @@ class FilamentStage(
             if(part.visible) { scene.removeEntity(part.entity);part.visible=false }
         }
     }
-    private fun safeProp(x:Float,y:Float,margin:Float):Boolean {
-        // Conservative XY corridor around every anchor and segment; props never participate in physics.
-        val n=timeline.pads.size
-        var previousX=0f;var previousY=0f
-        for(i in 0 until n) {
-            val p=timeline.pads[i]
-            val px=if(!planarCourse && wallPadsX.size==n) wallPadsX[i] else (p.x*WORLD_SCALE).toFloat()
-            val py=if(!planarCourse && wallPadsY.size==n) wallPadsY[i] else (-p.y*WORLD_SCALE).toFloat()
-            if(abs(x-px)<margin && abs(y-py)<margin && hypot(x-px,y-py)<margin) return false
-            if(i>0) {
-                val dx=px-previousX;val dy=py-previousY
-                val l=dx*dx+dy*dy
-                if(l>1e-6f && x in (min(px,previousX)-margin)..(max(px,previousX)+margin) &&
-                    y in (min(py,previousY)-margin)..(max(py,previousY)+margin)) {
-                    val u=((x-previousX)*dx+(y-previousY)*dy).div(l).coerceIn(0f,1f)
-                    if(hypot(x-previousX-dx*u,y-previousY-dy*u)<margin) return false
-                }
-            }
-            previousX=px;previousY=py
-        }
-        return true
-    }
     private fun updateStudioProps(cx:Float,cy:Float,pulse:Double) {
         val o=studioOptions.props
         if(o.mode==PropMode.OFF || customPropChoices.isEmpty() || o.density<=0) { hideStudioProps();return }
+        ensureDecorLayout()
         val scale=o.size.coerceIn(50,150)/100f
-        val cell=3.8f*o.spacing.coerceIn(75,180)/100f
-        val ix=floor(cx/cell).toInt();val iy=floor(cy/cell).toInt()
-        var used=0;var objects=0
-        for(j in iy-2..iy+2) for(i in ix-2..ix+2) {
-            if(objects>=6) continue
-            val h=Math.floorMod(i*73+j*41,100)
-            if(h>=o.density.coerceIn(0,100)) continue
-            val x=(i+.5f)*cell;val y=(j+.5f)*cell
-            if(abs(x-cx)>7f || abs(y-cy)>8f) continue
-            val left=x<cx
-            if(o.placement==PropPlacement.LEFT && !left || o.placement==PropPlacement.RIGHT && left ||
-                o.placement==PropPlacement.ALTERNATE && left!=(Math.floorMod(j,2)==0)) continue
-            if(!safeProp(x,y,2.4f+scale*.7f)) continue
-            val preset=customPropChoices[Math.floorMod(i*31+j*17,customPropChoices.size)]
+        val visible=decorProps.asSequence().filter { abs(it.point.x-cx)<6f && abs(it.point.y-cy)<9f }
+            .sortedBy { hypot((it.point.x-cx)*1.6f,it.point.y-cy) }.take(6).toList()
+        var used=0
+        for(spot in visible) {
+            val x=spot.point.x;val y=spot.point.y;val preset=spot.preset
             val beat=if(o.reactive) pulse.toFloat().coerceIn(0f,1f) else 0f
             val thump=scale*(1f+beat*.045f)
             for(p in preset.parts) {
@@ -1734,7 +1756,6 @@ class FilamentStage(
                 if(!part.visible) {scene.addEntity(part.entity);part.visible=true}
                 used++
             }
-            objects++
         }
         hideStudioProps(used)
     }
@@ -1742,17 +1763,21 @@ class FilamentStage(
     private var brandMaterial:Material?=null
     private var brandInstance:MaterialInstance?=null
     private var brandTexture:Texture?=null
-    private var brandEntity=0
-    private var brandVisible=false
+    private class BrandSlot(val entity:Int,var visible:Boolean=false)
+    private val brandSlots=ArrayList<BrandSlot>()
     private var brandOptions:WallOptions?=null
-    private fun hideBranding() {
-        if(brandVisible) {scene.removeEntity(brandEntity);brandVisible=false}
+    private fun hideBranding(from:Int=0) {
+        for(i in from until brandSlots.size) {
+            val slot=brandSlots[i]
+            if(slot.visible) {scene.removeEntity(slot.entity);slot.visible=false}
+        }
     }
     private fun releaseBranding() {
         hideBranding()
-        if(brandEntity!=0) {
-            engine.destroyEntity(brandEntity);EntityManager.get().destroy(brandEntity);transformStamps.remove(brandEntity);brandEntity=0
+        for(slot in brandSlots) {
+            engine.destroyEntity(slot.entity);EntityManager.get().destroy(slot.entity);transformStamps.remove(slot.entity)
         }
+        brandSlots.clear()
         brandInstance?.let { engine.destroyMaterialInstance(it) };brandInstance=null
         brandTexture?.let { engine.destroyTexture(it) };brandTexture=null
         brandOptions=null
@@ -1760,6 +1785,7 @@ class FilamentStage(
     private fun updateBranding(cx:Float,cy:Float,pulse:Float) {
         val o=studioOptions.wall
         if(!o.active) {hideBranding();return}
+        ensureDecorLayout()
         if(o!=brandOptions) {
             releaseBranding()
             val size=WallBranding.SIZE
@@ -1778,18 +1804,21 @@ class FilamentStage(
             val mi=m.createInstance()
             brandInstance=mi
             mi.setParameter("artwork",tex,TextureSampler(TextureSampler.MinFilter.LINEAR_MIPMAP_LINEAR,
-                TextureSampler.MagFilter.LINEAR,TextureSampler.WrapMode.REPEAT))
-            brandEntity=createRenderable(meshWall,mi,false,false)
+                TextureSampler.MagFilter.LINEAR,TextureSampler.WrapMode.CLAMP_TO_EDGE))
             brandOptions=o
         }
         val mi=brandInstance ?: return
-        val wx=BackgroundAppearance.wallCenter(cx);val wy=BackgroundAppearance.wallCenter(cy)
-        setTransform(brandEntity,wx,wy,.018f,0f,0f,0f,2f,2f,1f)
-        mi.setParameter("offset",BackgroundAppearance.uvOffset(wx),BackgroundAppearance.uvOffset(wy))
-        val glow=if(o.reactive) pulse*o.glow.coerceIn(0,100)/100f*.6f else 0f
-        mi.setParameter("options",12f*o.spacing.coerceIn(50,180)/100f,
-            if(o.placement==WallPlacement.SINGLE) 1f else 0f,glow,0f)
-        if(!brandVisible) {scene.addEntity(brandEntity);brandVisible=true}
+        val glow=if(o.reactive) pulse*o.glow.coerceIn(0,100)/100f*.35f else 0f
+        mi.setParameter("glow",glow)
+        val visible=decorSigns.asSequence().filter { abs(it.point.x-cx)<8f && abs(it.point.y-cy)<11f }
+            .sortedBy { hypot((it.point.x-cx)*1.6f,it.point.y-cy) }.take(8).toList()
+        for((i,sign) in visible.withIndex()) {
+            val slot=if(i<brandSlots.size) brandSlots[i] else BrandSlot(createRenderable(meshWall,mi,false,false)).also {brandSlots.add(it)}
+            val scale=sign.width/72f
+            setTransform(slot.entity,sign.point.x,sign.point.y,.025f+i*.0001f,0f,0f,0f,scale,scale,1f)
+            if(!slot.visible) {scene.addEntity(slot.entity);slot.visible=true}
+        }
+        hideBranding(visible.size)
     }
 
     private fun updateProps3D(cx: Float, cy: Float, bg: BackgroundId, pulse: Double) {
