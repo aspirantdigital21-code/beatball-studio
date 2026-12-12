@@ -13,7 +13,7 @@ internal object StudioCodec {
         val w=j.optJSONObject("wall") ?: JSONObject()
         val ids=p.optJSONArray("ids")
         StudioOptions(
-            CameraOptions(c.enum("angle",CameraAngle.AUTO),c.optInt("yaw"),c.optInt("pitch"),c.optInt("roll"),c.optBoolean("frame",true)),
+            CameraOptions(c.enum("angle",CameraAngle.AUTO),c.optInt("yaw"),c.optInt("pitch"),c.optInt("roll"),c.optBoolean("frame",true),c.optInt("zoom",100),c.optInt("distance",100),c.optInt("fov",38),c.optInt("follow",65),c.optInt("lookAhead",50)),
             PropOptions(p.enum("mode",PropMode.AUTO),(0 until (ids?.length() ?: 0)).mapNotNull { ids?.optString(it)?.takeIf { id->PropCatalog.find(id)!=null } }.toSet(),
                 p.enum("placement",PropPlacement.SMART),p.optInt("size",100),p.optInt("density",50),p.optInt("spacing",100),p.optInt("glow",40),p.optBoolean("reactive",true)),
             WallOptions(w.optBoolean("enabled"),w.optString("text").take(120),w.optInt("font"),w.enum("placement",WallPlacement.GRID),
@@ -23,6 +23,7 @@ internal object StudioCodec {
     fun encode(o:StudioOptions):String = JSONObject().apply {
         put("camera",JSONObject().apply { with(o.camera) {
             put("angle",angle.name);put("yaw",yaw);put("pitch",pitch);put("roll",roll);put("frame",autoFrame)
+            put("zoom",zoom);put("distance",distance);put("fov",fov);put("follow",follow);put("lookAhead",lookAhead)
         } })
         put("props",JSONObject().apply { with(o.props) {
             put("mode",mode.name);put("ids",org.json.JSONArray(ids.sorted()));put("placement",placement.name)
