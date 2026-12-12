@@ -179,8 +179,9 @@ internal object MechanicalCourseBuilder {
                     for(release in releases) {
                         if(release>landingTime-.12) continue
                         val wantWheel=wheelRequested
-                        val carrier=(if(wantWheel) RotaryCarrier.create(e.t,release,incoming,radius,fullTurn=true) else null)
-                            ?: RotaryCarrier.create(e.t,release,incoming,radius) ?: continue
+                        val variant=if(options.musicSync) (if(wantWheel) "DRUM" else "PENDULUM") else "ROTARY"
+                        val carrier=(if(wantWheel) RotaryCarrier.create(e.t,release,incoming,radius,fullTurn=true,variant=variant) else null)
+                            ?: RotaryCarrier.create(e.t,release,incoming,radius,variant=if(variant=="DRUM") "PENDULUM" else variant) ?: continue
                         val next=GravityFlight(release,landingTime,carrier.at(release))
                         val landing=next.at(landingTime)
                         val nextDt=if(j+1<events.size) events[j+1].t-landingTime else .48
@@ -213,7 +214,8 @@ internal object MechanicalCourseBuilder {
                 val choices=if(options.advanced) {
                     val primary=GuideProfile.entries[nextGuide%GuideProfile.entries.size]
                     val secondary=GuideProfile.entries[(nextGuide+1)%GuideProfile.entries.size]
-                    listOfNotNull(ShapedRail.create(e.t,railEnd,incoming,primary),
+                    listOfNotNull(if(options.musicSync && nextGuide%3==2) LoopRail.create(e.t,railEnd,incoming,radius) else null,
+                        ShapedRail.create(e.t,railEnd,incoming,primary),
                         ShapedRail.create(e.t,railEnd,incoming,secondary),CurvedRail.create(e.t,railEnd,incoming))
                 } else listOfNotNull(CurvedRail.create(e.t,railEnd,incoming))
                 var added=false
@@ -234,7 +236,7 @@ internal object MechanicalCourseBuilder {
             var best:Pair<ContactPad,GravityFlight>?=null
             var cost=Double.POSITIVE_INFINITY
             val wantPower=options.advanced && i%4==2
-            val kinds=if(wantPower) listOf(if(poweredCount%2==0) ElementKind.SPRING else ElementKind.FLIPPER,ElementKind.ANGLED_PAD)
+            val kinds=if(wantPower) listOf(if(options.musicSync) listOf(ElementKind.SPRING,ElementKind.FLIPPER,ElementKind.SEESAW)[poweredCount%3] else if(poweredCount%2==0) ElementKind.SPRING else ElementKind.FLIPPER,ElementKind.ANGLED_PAD)
                 else listOf(ElementKind.ANGLED_PAD)
             val targetVx=if(options.compact) 1.7 else if(options.advanced) doubleArrayOf(1.65,2.4,3.1,2.0,2.8)[i%5] else 2.4
             val targetVy=if(options.musicSync && e.beat>=0) .65+1.45*weights.getOrElse(e.beat){1.0}.coerceIn(.25,1.0) else if(options.advanced) doubleArrayOf(.60,1.55,2.4,.85,1.8)[i%5] else 1.15
@@ -242,7 +244,7 @@ internal object MechanicalCourseBuilder {
                 for(vy in doubleArrayOf(.75,1.15,.4,1.5,1.9,2.25,2.6,3.0)) {
                     if(vy>PhysicsIntegrator.G*dt*(if(options.advanced) .36 else .29)) continue
                     if(!options.advanced && vy>2.25) continue
-                    val powered=power==ElementKind.SPRING || power==ElementKind.FLIPPER
+                    val powered=power==ElementKind.SPRING || power==ElementKind.FLIPPER || power==ElementKind.SEESAW
                     val motor=if(powered) .85 else 0.0
                     val target=V2(side*vx,vy)
                     val passive=if(!powered) SurfaceContactSolver.solve(incoming.v,target) else null
@@ -270,7 +272,7 @@ internal object MechanicalCourseBuilder {
             // Never silently replace an impossible physical course with an authored spline.
             val (pad,f)=best ?: return null
             pads.add(pad);travels.add(f);incoming=f.at(end);sinceRail++;sinceCarrier++
-            if(pad.kind==ElementKind.SPRING || pad.kind==ElementKind.FLIPPER) poweredCount++
+            if(pad.kind==ElementKind.SPRING || pad.kind==ElementKind.FLIPPER || pad.kind==ElementKind.SEESAW) poweredCount++
         }
         if(pads.isEmpty()) return null
         val course=PhysicsCourse(travels,pads,rails,radius,beats.size,pads.count{it.beat>=0}+rails.count{r->events.any{it.beat>=0 && abs(it.t-r.start)<1e-7}}+carriers.count{r->events.any{it.beat>=0 && abs(it.t-r.start)<1e-7}}+linear.count{r->events.any{it.beat>=0 && abs(it.t-r.start)<1e-7}},options.advanced,carriers,linear)
