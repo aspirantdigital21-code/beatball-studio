@@ -18,7 +18,7 @@ internal class LinearCarrier private constructor(
     val hold=duration-brake-launch
     val stopped=entry.p+entry.v*(brake*.5)
     val dock=stopped+displacement
-    val pivot get()=stopped
+    val pivot get()=stopped+V2(if(entry.v.x>=0) -.52 else .52,.32)
     val release get()=dock+outgoing*(launch*.5)
     override fun at(t:Double):BallState {
         val u=(t-start).coerceIn(0.0,duration)
@@ -48,6 +48,7 @@ internal class LinearCarrier private constructor(
         val p=head(t);val half=ballRadius+.075
         val jaw=ballRadius+RotaryCarrier.JAW_RADIUS+gap(t)
         val out=ArrayList<RotaryCarrier.Bar>()
+        out.add(RotaryCarrier.Bar(pivot,stopped,-.42,.05))
         // The fixed frame is behind the ball plane. Two guide rods visibly constrain
         // the vertical lift or horizontal shuttle; gate stays at its braking dock.
         val axis=when(kind) {
