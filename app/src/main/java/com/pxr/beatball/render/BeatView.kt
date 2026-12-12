@@ -39,6 +39,7 @@ class BeatView(
 
     private var currentTheme: Theme = ThemeRegistry.default
     private var currentStudio = StudioOptions()
+    fun motionLabStatus():String=stage?.motionLabStatus() ?: "Motion lab requires the 3D renderer"
     fun setStudioOptions(value:StudioOptions) {
         currentStudio=value
         stage?.setStudioOptions(value)
