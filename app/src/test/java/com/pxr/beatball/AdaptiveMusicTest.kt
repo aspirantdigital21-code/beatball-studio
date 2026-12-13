@@ -23,7 +23,7 @@ class AdaptiveMusicTest {
     }
     @Test fun adaptiveFloorChangesMechanismsButPreservesSourceTimes(){
         val notes=listOf(.2,.8,1.4,2.0,2.6,3.2,4.6,5.2,5.8).map{
-            MusicalNote(it,.85,if(it>=4.6)MusicKind.PERCUSSION else MusicKind.MELODY)
+            MusicalNote(it,if(it>=4.6).85 else .55,if(it>=4.6)MusicKind.PERCUSSION else MusicKind.MELODY)
         }
         val times=notes.map{it.time}.toDoubleArray()
         val map=MusicMap(6.5,notes,emptyList(),listOf(QuietSpan(2.75,4.05)),100)
