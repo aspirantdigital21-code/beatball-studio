@@ -83,12 +83,20 @@ object PocketScoreImporter {
         require(frames in 1L..(rate*90L+rate)) { "Unsupported WAV duration" }
         f.seek(dataAt)
         val pcm=FloatArray(frames.toInt()*(if(stereo) 2 else 1))
-        for(i in 0 until frames.toInt()) {
-            if(i%8192==0) check()
-            val l=u16().toShort().toInt()
-            val r=if(channels==2) u16().toShort().toInt() else l
-            if(stereo) {pcm[i*2]=l/32768f;pcm[i*2+1]=r/32768f}
-            else pcm[i]=(l+r)/65536f
+        val buf=ByteArray(8192*align)
+        var base=0
+        while(base<frames.toInt()) {
+            check()
+            val n=min(8192,frames.toInt()-base)
+            f.readFully(buf,0,n*align)
+            fun signed16(p:Int)=((buf[p].toInt() and 255) or ((buf[p+1].toInt() and 255) shl 8)).toShort().toInt()
+            for(j in 0 until n) {
+                val i=base+j;val p=j*align
+                val l=signed16(p);val r=if(channels==2)signed16(p+2) else l
+                if(stereo){pcm[i*2]=l/32768f;pcm[i*2+1]=r/32768f}
+                else pcm[i]=(l+r)/65536f
+            }
+            base+=n
         }
         AudioDecoder.Pcm(pcm,rate)
     }
