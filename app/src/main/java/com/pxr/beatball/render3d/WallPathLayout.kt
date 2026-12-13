@@ -1,6 +1,8 @@
 package com.pxr.beatball.render3d
 
 import com.pxr.beatball.engine.PathStyle
+import com.pxr.beatball.engine.GenerativePaths
+import com.pxr.beatball.engine.PathDesign
 import kotlin.math.*
 
 /** Redesigned downward wall choreography with bisector pad tilt and timing-aware drops. */
@@ -85,8 +87,14 @@ internal object WallPathLayout {
                     floatArrayOf(-1.32f,-0.44f,0.44f,1.32f,0.44f,-0.44f)[(k-1)%6]
                 }
                 else -> {
+                    if(style.ordinal>=30){
+                        val steer=GenerativePaths.steer(style,PathDesign(),seed,k,beats[k],null)
+                        drop=(.95+.38*(1-sin(steer.angle))+.07*steer.intensity).toFloat()
+                        (1.25*cos(steer.angle)*steer.intensity+.12*sin(k*.31+style.ordinal*.17)).toFloat()
+                    } else {
                     val bias=if(xs[i]>=0f) -1f else 1f
                     bias*(0.45f+random()*0.90f)
+                    }
                 }
             }*mirror*width
             val desired=target.coerceIn(-LIMIT,LIMIT)
