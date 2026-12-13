@@ -193,7 +193,7 @@ class MainActivity : AppCompatActivity() {
                 beatView.totalDuration=currentDurationSec
                 analysis=detected; musicMap=hybrid
                 val o=settings.studioOptions
-                settings.studioOptions=o.copy(physicsV2=o.physicsV2.copy(enabled=true,musicFirst=true,musicSync=true,musicMode=MusicMode.COMBINED))
+                settings.studioOptions=o.copy(physicsV2=o.physicsV2.copy(enabled=true,musicFirst=true,musicSync=true,musicMode=MusicMode.COMBINED,advanced=o.physicsV2.advanced || !o.physicsV2.musicFirst,rotary=o.physicsV2.rotary || !o.physicsV2.musicFirst,machines=o.physicsV2.machines || !o.physicsV2.musicFirst))
                 beatView.setStudioOptions(settings.studioOptions)
                 repick()
                 Toast.makeText(this@MainActivity,"Verified ${imported.score.style}: ${imported.score.notes.size} notes, ${imported.score.bpm} BPM",Toast.LENGTH_LONG).show()
@@ -885,7 +885,7 @@ class MainActivity : AppCompatActivity() {
                 currentAudioUri=uri;currentDurationSec=hybrid.duration;beatView.totalDuration=currentDurationSec
                 analysis=detected;musicMap=hybrid
                 val o=settings.studioOptions
-                settings.studioOptions=o.copy(physicsV2=o.physicsV2.copy(enabled=true,musicFirst=true,musicSync=true,musicMode=MusicMode.COMBINED))
+                settings.studioOptions=o.copy(physicsV2=o.physicsV2.copy(enabled=true,musicFirst=true,musicSync=true,musicMode=MusicMode.COMBINED,advanced=o.physicsV2.advanced || !o.physicsV2.musicFirst,rotary=o.physicsV2.rotary || !o.physicsV2.musicFirst,machines=o.physicsV2.machines || !o.physicsV2.musicFirst))
                 beatView.setStudioOptions(settings.studioOptions)
                 repick()
                 Toast.makeText(this@MainActivity,"${native.style}: ${native.notes.size} exact notes • ${native.bpm} BPM",Toast.LENGTH_LONG).show()
