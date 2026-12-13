@@ -1,0 +1,41 @@
+package com.pxr.beatball.mechanicsv2
+
+import com.pxr.beatball.audio.*
+import com.pxr.beatball.engine.PathStyle
+import kotlin.math.*
+
+/** Local music evidence, independent of renderer and the source audio clock.
+ * Silence and soft sustained audio are deliberately different states. */
+internal class AdaptiveMusicDirector(private val map:MusicMap) {
+    enum class Feel { SILENCE, SOFT, MELODY, SUSTAIN, BEAT, DROP }
+    data class Decision(val feel:Feel,val family:PathStyle,val motion:Double) {
+        val guide get()=feel==Feel.SOFT || feel==Feel.MELODY || feel==Feel.SUSTAIN
+        val impact get()=feel==Feel.BEAT || feel==Feel.DROP
+    }
+    private val notes=map.notes.sortedBy{it.time}
+    private val times=notes.map{it.time}.toDoubleArray()
+    fun at(a:Double,b:Double):Decision {
+        val end=max(a,b)
+        if(map.silence.any{min(end,it.end)-max(a,it.start)>=min(.10,(end-a)*.50) && min(end,it.end)>max(a,it.start)})
+            return Decision(Feel.SILENCE,PathStyle.WAVE,.25)
+        val frames=(0..8).mapNotNull{map.frameAt(a+(end-a)*it/8)}
+        val energy=if(frames.isEmpty()) .45 else frames.map{it.energy}.average()
+        val tonal=if(frames.isEmpty()) .0 else frames.map{it.tonal}.average()
+        val quiet=frames.isNotEmpty() && frames.count{it.quiet}>=6
+        if(quiet)return Decision(Feel.SILENCE,PathStyle.WAVE,.25)
+        val k=times.binarySearch(a-.035)
+        val start=if(k>=0)k else -k-1
+        val local=notes.asSequence().drop(start).takeWhile{it.time<=end+.035}.toList()
+        val strong=local.filter{it.strength>=.62 && it.kind in listOf(MusicKind.BASS,MusicKind.PERCUSSION,MusicKind.ATTACK,MusicKind.DROP)}
+        return when {
+            strong.any{it.kind==MusicKind.DROP}->Decision(Feel.DROP,PathStyle.BASS_DROP,1.0)
+            strong.isNotEmpty()->Decision(Feel.BEAT,PathStyle.ZIGZAG,.95)
+            energy<.16 && frames.isNotEmpty()->Decision(Feel.SOFT,PathStyle.RIVER,.45)
+            tonal>.22 && end-a>=.60 && local.size<=2->Decision(Feel.SUSTAIN,PathStyle.BEZIER,.58)
+            local.any{it.kind==MusicKind.MELODY} || tonal>.24->Decision(Feel.MELODY,PathStyle.WAVE,.68)
+            else->Decision(Feel.BEAT,PathStyle.DOUBLE_STEP,.80)
+        }
+    }
+    fun isQuiet(t:Double)=map.frameAt(t)?.quiet==true || map.silence.any{t>it.start+.025 && t<it.end-.025}
+    fun usable(note:MusicalNote)=!isQuiet(note.time)
+}
