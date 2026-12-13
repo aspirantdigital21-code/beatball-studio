@@ -18,6 +18,8 @@ import com.pxr.beatball.audio.*
 import com.pxr.beatball.engine.Timeline
 import com.pxr.beatball.engine.PathStyle
 import com.pxr.beatball.engine.DirectionalPaths
+import com.pxr.beatball.engine.GenerativePaths
+import com.pxr.beatball.engine.PathMode
 import com.pxr.beatball.theme.styles.PadCatalog
 import com.pxr.beatball.theme.styles.BallCatalog
 import com.pxr.beatball.theme.styles.BackgroundCatalog
@@ -195,6 +197,7 @@ class MainActivity : AppCompatActivity() {
                 val o=settings.studioOptions
                 settings.studioOptions=o.copy(physicsV2=o.physicsV2.copy(enabled=true,musicFirst=true,musicSync=true,musicMode=MusicMode.COMBINED,advanced=o.physicsV2.advanced || !o.physicsV2.musicFirst,rotary=o.physicsV2.rotary || !o.physicsV2.musicFirst,machines=o.physicsV2.machines || !o.physicsV2.musicFirst))
                 beatView.setStudioOptions(settings.studioOptions)
+                if(!settings.pathSeedLocked && settings.pathMode!=PathMode.PRESET)settings.seed=Random.nextLong()
                 repick()
                 Toast.makeText(this@MainActivity,"Verified ${imported.score.style}: ${imported.score.notes.size} notes, ${imported.score.bpm} BPM",Toast.LENGTH_LONG).show()
             } catch(e: CancellationException) { throw e }
@@ -213,6 +216,7 @@ class MainActivity : AppCompatActivity() {
                 var audio: File? = null
                 try {
                     if (MidiParser.isMidi(this@MainActivity, uri)) {
+                        if(!settings.pathSeedLocked && settings.pathMode!=PathMode.PRESET)settings.seed=Random.nextLong()
                         val file = File.createTempFile("beatball-midi-", ".wav", cacheDir)
                         audio = file
                         val (generated, timeline) = withContext(Dispatchers.Default) {
@@ -220,7 +224,7 @@ class MainActivity : AppCompatActivity() {
                             val parsed = MidiParser.parse(this@MainActivity, uri)
                             val gen = GeneratedScore.fromMidi(parsed, settings.seed)
                             ScoreAudio.write(gen, file) { ctx.ensureActive() }
-                            gen to gen.timeline(settings.path)
+                            gen to gen.timeline(settings.path,settings.seed,settings.pathDesign)
                         }
                         val fileUri = Uri.fromFile(file)
                         player.load(fileUri)
@@ -246,6 +250,7 @@ class MainActivity : AppCompatActivity() {
                         beatView.totalDuration = currentDurationSec
                         analysis = a
                         musicMap = musical
+                        if(!settings.pathSeedLocked && settings.pathMode!=PathMode.PRESET)settings.seed=Random.nextLong()
                         repick()
                         player.load(uri)
                     }
@@ -621,7 +626,7 @@ class MainActivity : AppCompatActivity() {
         pathRow.addView(TextView(this).apply { setText(R.string.path_style) },LinearLayout.LayoutParams(dp(105),-2))
         val spinner=com.pxr.beatball.ui.SelectedSpinner(this).apply {
             pickerTitle="Path style"
-            adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,pathLabels.map { getString(it) } + DirectionalPaths.styles.map { DirectionalPaths.label(it) })
+            adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,pathLabels.map { getString(it) } + DirectionalPaths.styles.map { DirectionalPaths.label(it) } + paths.drop(30).map{GenerativePaths.label(it)})
             setSelection(paths.indexOf(settings.path))
         }
         pathChoice = spinner
@@ -640,10 +645,64 @@ class MainActivity : AppCompatActivity() {
                 applyPathSelection(position)
             }
         }
+        val modeSpinner=Spinner(this).apply {
+            adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,
+                listOf("Preset","Procedural","Hybrid","Music Generated"))
+            setSelection(settings.pathMode.ordinal)
+        }
+        val secondarySpinner=Spinner(this).apply {
+            adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,paths.map{GenerativePaths.label(it)})
+            setSelection(settings.secondaryPath.ordinal)
+            visibility=if(settings.pathMode==PathMode.HYBRID)View.VISIBLE else View.GONE
+        }
+        pathPage.addView(TextView(this).apply{text="Path generation mode"})
+        pathPage.addView(modeSpinner);pathPage.addView(secondarySpinner)
+        modeSpinner.onItemSelectedListener=object:AdapterView.OnItemSelectedListener{
+            override fun onNothingSelected(parent:AdapterView<*>?)=Unit
+            override fun onItemSelected(parent:AdapterView<*>?,v:View?,position:Int,id:Long){
+                val mode=PathMode.entries[position]
+                secondarySpinner.visibility=if(mode==PathMode.HYBRID)View.VISIBLE else View.GONE
+                if(settings.pathMode!=mode){settings.pathMode=mode;rebuildTimeline()}
+            }
+        }
+        secondarySpinner.onItemSelectedListener=object:AdapterView.OnItemSelectedListener{
+            override fun onNothingSelected(parent:AdapterView<*>?)=Unit
+            override fun onItemSelected(parent:AdapterView<*>?,v:View?,position:Int,id:Long){
+                val p=paths[position];if(settings.secondaryPath!=p){settings.secondaryPath=p;rebuildTimeline()}
+            }
+        }
+        val variationLabel=TextView(this).apply{text="Variation: "+settings.pathVariation+"%"}
+        pathPage.addView(variationLabel)
+        pathPage.addView(SeekBar(this).apply{
+            max=100;progress=settings.pathVariation
+            setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
+                override fun onProgressChanged(bar:SeekBar?,value:Int,user:Boolean){variationLabel.text="Variation: "+value+"%";if(user)settings.pathVariation=value}
+                override fun onStartTrackingTouch(bar:SeekBar?)=Unit
+                override fun onStopTrackingTouch(bar:SeekBar?){rebuildTimeline()}
+            })
+        })
+        val seedInput=EditText(this).apply{
+            inputType=InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_SIGNED
+            setText(settings.seed.toString());setSingleLine(true)
+            hint="Layout seed"
+        }
+        pathPage.addView(seedInput)
+        pathPage.addView(CheckBox(this).apply{
+            text="Lock layout seed for future generations";isChecked=settings.pathSeedLocked
+            setOnCheckedChangeListener{_,checked->settings.pathSeedLocked=checked}
+        })
+        pathPage.addView(Button(this).apply{
+            text="Apply layout seed"
+            setOnClickListener{
+                val value=seedInput.text.toString().toLongOrNull()
+                if(value==null)seedInput.error="Enter a valid integer" else {settings.seed=value;rebuildTimeline()}
+            }
+        })
         pathPage.addView(Button(this).apply {
             setText(R.string.new_path)
             setOnClickListener {
-                settings.seed=(settings.seed+1) and 0xffffffffL
+                settings.seed=Random.nextLong()
+                seedInput.setText(settings.seed.toString())
                 rebuildTimeline()
             }
         })
@@ -887,6 +946,7 @@ class MainActivity : AppCompatActivity() {
                 val o=settings.studioOptions
                 settings.studioOptions=o.copy(physicsV2=o.physicsV2.copy(enabled=true,musicFirst=true,musicSync=true,musicMode=MusicMode.COMBINED,advanced=o.physicsV2.advanced || !o.physicsV2.musicFirst,rotary=o.physicsV2.rotary || !o.physicsV2.musicFirst,machines=o.physicsV2.machines || !o.physicsV2.musicFirst))
                 beatView.setStudioOptions(settings.studioOptions)
+                if(!settings.pathSeedLocked && settings.pathMode!=PathMode.PRESET)settings.seed=Random.nextLong()
                 repick()
                 Toast.makeText(this@MainActivity,"${native.style}: ${native.notes.size} exact notes • ${native.bpm} BPM",Toast.LENGTH_LONG).show()
             } catch(e:CancellationException){throw e}
@@ -908,7 +968,9 @@ class MainActivity : AppCompatActivity() {
         clearSource()
         settings.path = path
         pathChoice.setSelection(path.ordinal)
+        if(!settings.pathSeedLocked && settings.pathMode!=PathMode.PRESET)settings.seed=Random.nextLong()
         val initialLayoutSeed = settings.seed
+        val initialDesign=settings.pathDesign
         if (plan != null) {
             // Respect the user's background override (including an applied AI texture).
             // AUTO still follows the generated scene plan.
@@ -926,7 +988,7 @@ class MainActivity : AppCompatActivity() {
                     val context = currentCoroutineContext()
                     val generated = GeneratedScore.create(seconds, sectionSeconds, seed, plan)
                     ScoreAudio.write(generated, file) { context.ensureActive() }
-                    generated to generated.timeline(path)
+                    generated to generated.timeline(path,initialLayoutSeed,initialDesign)
                 }
                 val fileUri = Uri.fromFile(file)
                 player.load(fileUri)
@@ -947,7 +1009,7 @@ class MainActivity : AppCompatActivity() {
                     planInterval = sectionSeconds
                     planSeed = seed
                 }
-                if (settings.path != path || settings.seed != initialLayoutSeed) rebuildTimeline() else sync()
+                if (settings.path != path || settings.seed != initialLayoutSeed || settings.pathDesign!=initialDesign) rebuildTimeline() else sync()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -1300,6 +1362,7 @@ class MainActivity : AppCompatActivity() {
         if (generated == null && (r == null || a == null)) return
         val path = settings.path
         val seed = settings.seed
+        val design=settings.pathDesign
         layoutJob?.cancel()
         player.pause()
         ready = false
@@ -1307,7 +1370,7 @@ class MainActivity : AppCompatActivity() {
         layoutJob = lifecycleScope.launch {
             val timeline = withContext(Dispatchers.Default) {
                 if (generated != null) {
-                    generated.timeline(path, generated.seed xor seed)
+                    generated.timeline(path, seed, design)
                 } else {
                     checkNotNull(r)
                     checkNotNull(a)
@@ -1316,7 +1379,7 @@ class MainActivity : AppCompatActivity() {
                         val frame = ((r.beats[i] - a.windowOffset) / a.hopTime).roundToInt().coerceIn(0, a.flux.lastIndex)
                         (.35 + .65 * kotlin.math.sqrt(a.flux[frame] / peak)).coerceIn(.35, 1.0)
                     }
-                    Timeline(r.beats, path, seed, strengths, music=musical)
+                    Timeline(r.beats, path, seed, strengths, music=musical,pathDesign=design)
                 }
             }
             currentTimeline = timeline
