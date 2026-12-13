@@ -515,7 +515,7 @@ class FilamentStage(
             val floor=if(key.floor)PlanarPhysicsCourse.build(tl,key.radius,options) else null
             val wall=if(!key.floor)MechanicalCourseBuilder.build(tl.beats,key.radius,tl.seed,options,
                 DoubleArray(tl.beats.size){tl.impactAt(it)},tl.music,tl.pathStyle,tl.pathDesign) else null
-            return Triple(wall,floor,floor?.let{PlanarHardware.Cache(it)})
+            return Triple(wall,floor,floor?.takeIf{it.adaptive}?.let{PlanarHardware.Cache(it)})
         }
         fun apply(result:Result<Triple<PhysicsCourse?,PlanarPhysicsCourse?,PlanarHardware.Cache?>>){
             if(revision!=planningRevision)return
@@ -1199,7 +1199,7 @@ class FilamentStage(
         val since = if (bi >= 0) t - timeline.beats[bi] else 9.0
         val lastPhysical=if(lab?.advanced==true) lab.lastContact(t) else null
         val capture=if(lab?.advanced==true) lab.lastCapture(t) else null
-        val musicCue=lab?.lastMusicCue(t)
+        val musicCue=lab?.lastMusicCue(t)?.takeIf{!studioOptions.physicsV2.adaptiveMusic || it.scored}
         val floorHit=floor?.pads?.getOrNull(floor.index(t))?.takeIf{floor.isImpactPad(floor.index(t))}
         val adaptiveQuiet=studioOptions.physicsV2.adaptiveMusic && timeline.music?.let{m->m.frameAt(t)?.quiet==true || m.silence.any{t in it.start..it.end}}==true
         val pulse = if(adaptiveQuiet)0.0 else if(floor!=null) {
