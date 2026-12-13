@@ -9,7 +9,7 @@ import kotlin.math.*
  * contact plane. Powered transfers carry the ball on the same sampled head
  * that is rendered; free flight is ballistic, not a wall rotation. */
 internal class PlanarPhysicsCourse private constructor(
-    val pads:List<Pad>,val transfers:List<Transfer>,val radius:Double,val sourceNotes:Int,val duration:Double
+    val pads:List<Pad>,val transfers:List<Transfer>,val radius:Double,val sourceNotes:Int,val duration:Double,val adaptive:Boolean=false
 ) {
     data class Pad(val time:Double,val x:Double,val y:Double,val strength:Double,val kind:MusicKind)
     enum class Mode { HOP, ROLL, HOLD_HOP, HINGE, ROTARY, ELEVATOR, CONVEYOR, WHEEL, CURVED_ROLL }
@@ -96,7 +96,7 @@ internal class PlanarPhysicsCourse private constructor(
         val f=if(tr.mode==Mode.ROLL || tr.mode==Mode.CURVED_ROLL) tr.progress(t).let{it*it*(3-2*it)} else 0.0
         return Pose(p.x,p.y,p.z,sx[i]+(sx[i+1]-sx[i])*f,sy[i]+(sy[i+1]-sy[i])*f)
     }
-    fun status():String="Planar V2 • ${pads.size}/$sourceNotes music contacts • "+
+    fun status():String="${if(adaptive) "Planar Music Adaptive" else "Planar V2"} • ${pads.size}/$sourceNotes music contacts • "+
         transfers.groupingBy{it.mode}.eachCount().entries.joinToString(" • "){ "${it.key}=${it.value}" }
     companion object {
         fun build(tl:Timeline,radius:Double,options:PhysicsOptions):PlanarPhysicsCourse? {
@@ -203,7 +203,7 @@ internal class PlanarPhysicsCourse private constructor(
                 }
                 pads.add(p)
             }
-            return PlanarPhysicsCourse(pads,transfers,radius,times.size,map?.duration?:times.last())
+            return PlanarPhysicsCourse(pads,transfers,radius,times.size,map?.duration?:times.last(),options.adaptiveMusic)
         }
     }
 }
