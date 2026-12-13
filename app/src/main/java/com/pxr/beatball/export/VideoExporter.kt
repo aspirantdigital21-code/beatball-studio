@@ -321,6 +321,14 @@ object VideoExporter {
     }
 
     private suspend fun prepareAudio(context: Context, uri: Uri, durationSec: Double): PreparedAudio? {
+        if(uri.scheme=="file" && uri.path!=null) {
+            val f=File(requireNotNull(uri.path))
+            if(f.name.startsWith("beatball-pocket-")) {
+                val ctx=currentCoroutineContext()
+                val pcm=com.pxr.beatball.audio.PocketScoreImporter.readWav(f,{ctx.ensureActive()},true)
+                return encodePcm(pcm,durationSec,2)
+            }
+        }
         val maxUs = (durationSec * 1_000_000.0).toLong()
         val extractor = MediaExtractor()
         try {
@@ -360,13 +368,14 @@ object VideoExporter {
         return encodePcm(pcm,durationSec)
     }
 
-    private suspend fun encodePcm(pcm: AudioDecoder.Pcm,durationSec: Double): PreparedAudio? {
-        val maxSamples = min(pcm.samples.size, (durationSec * pcm.sampleRate).toInt())
+    private suspend fun encodePcm(pcm: AudioDecoder.Pcm,durationSec: Double,channels: Int=1): PreparedAudio? {
+        require(channels in 1..2)
+        val maxSamples = min(pcm.samples.size/channels, kotlin.math.round(durationSec * pcm.sampleRate).toInt())
         if (maxSamples <= 0) return null
 
-        val aacFormat = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, pcm.sampleRate, 1).apply {
+        val aacFormat = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, pcm.sampleRate, channels).apply {
             setInteger(MediaFormat.KEY_AAC_PROFILE, MediaCodecInfo.CodecProfileLevel.AACObjectLC)
-            setInteger(MediaFormat.KEY_BIT_RATE, 128_000)
+            setInteger(MediaFormat.KEY_BIT_RATE, if(channels==2) 192_000 else 128_000)
             setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16 * 1024)
         }
         val aac = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
@@ -389,18 +398,18 @@ object VideoExporter {
                     if (inIdx >= 0) {
                         val inBuf = requireNotNull(aac.getInputBuffer(inIdx)).order(ByteOrder.nativeOrder())
                         inBuf.clear()
-                        val count = min(inBuf.capacity() / 2, maxSamples - samplePos)
+                        val count = min(inBuf.capacity() / (2*channels), maxSamples - samplePos)
                         if (count <= 0) {
                             aac.queueInputBuffer(inIdx, 0, 0, (samplePos * 1_000_000L) / pcm.sampleRate, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             inputDone = true
                         } else {
                             val pts = (samplePos * 1_000_000L) / pcm.sampleRate
-                            for (i in 0 until count) {
-                                val s = (pcm.samples[samplePos + i].coerceIn(-1f, 1f) * 32767f).toInt().toShort()
+                            for (i in 0 until count*channels) {
+                                val s = (pcm.samples[samplePos*channels + i].coerceIn(-1f, 1f) * 32767f).toInt().toShort()
                                 inBuf.putShort(s)
                             }
                             samplePos += count
-                            aac.queueInputBuffer(inIdx, 0, count * 2, pts, 0)
+                            aac.queueInputBuffer(inIdx, 0, count * 2 * channels, pts, 0)
                         }
                     }
                 }
