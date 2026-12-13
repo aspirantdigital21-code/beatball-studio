@@ -23,8 +23,9 @@ class AdaptiveStabilityTest {
         val cache=PlanarHardware.Cache(course)
         val rail=course.transfers.indexOfFirst{it.mode==PlanarPhysicsCourse.Mode.ROLL}
         assertTrue(rail>=0)
-        val a=cache.visible(.1,0.0,0.0,10.0).filter{it.id.startsWith("floor:$rail:rail:")}
-        val b=cache.visible(2.1,0.0,0.0,10.0).filter{it.id.startsWith("floor:$rail:curve:")}
+        val prefix="floor:$rail:rail:"
+        val a=cache.visible(.1,0.0,0.0,10.0).filter{it.id.startsWith(prefix)}
+        val b=cache.visible(2.1,0.0,0.0,10.0).filter{it.id.startsWith(prefix)}
         assertTrue(a.isNotEmpty())
         assertEquals(a,b)
         assertSame(a.first(),b.first())
