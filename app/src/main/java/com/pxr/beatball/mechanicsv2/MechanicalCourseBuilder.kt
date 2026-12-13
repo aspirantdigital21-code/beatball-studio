@@ -2,6 +2,7 @@ package com.pxr.beatball.mechanicsv2
 
 import kotlin.math.*
 import com.pxr.beatball.audio.*
+import com.pxr.beatball.engine.*
 
 data class PhysicsOptions(val enabled:Boolean=false,val rails:Boolean=true,val hinges:Boolean=true,val advanced:Boolean=false,val rotary:Boolean=false,val machines:Boolean=false,val steady:Boolean=false,val musicSync:Boolean=false,val compact:Boolean=false,val musicFirst:Boolean=false,val musicMode:MusicMode=MusicMode.COMBINED,val noteSensitivity:Int=75,val manualZoom:Boolean=false)
 
@@ -107,7 +108,7 @@ internal object MechanicalCourseBuilder {
             }
         return false
     }
-    fun build(beats:DoubleArray,radius:Double,seed:Long,options:PhysicsOptions,weights:DoubleArray=DoubleArray(beats.size){1.0},music:MusicMap?=null):PhysicsCourse? {
+    fun build(beats:DoubleArray,radius:Double,seed:Long,options:PhysicsOptions,weights:DoubleArray=DoubleArray(beats.size){1.0},music:MusicMap?=null,path:PathStyle?=null,design:PathDesign=PathDesign()):PhysicsCourse? {
         if(options.musicFirst && options.enabled && music==null) return null
         if(options.musicFirst && options.enabled && music!=null) {
             val selected=music.select(options.musicMode,options.noteSensitivity)
@@ -115,10 +116,10 @@ internal object MechanicalCourseBuilder {
             val times=selected.map{it.time}.toDoubleArray()
             val energy=selected.map{it.strength}.toDoubleArray()
             val tuned=options.copy(musicSync=true,compact=true)
-            val c=attempt(times,radius,seed,tuned,energy,music,true,true)
-                ?: attempt(times,radius,seed,tuned,energy,music,true)
-                ?: attempt(times,radius,seed,tuned,energy,music,false)
-                ?: attempt(times,radius,seed,tuned.copy(compact=false),energy,music,false)
+            val c=attempt(times,radius,seed,tuned,energy,music,true,true,path,design)
+                ?: attempt(times,radius,seed,tuned,energy,music,true,false,path,design)
+                ?: attempt(times,radius,seed,tuned,energy,music,false,false,path,design)
+                ?: attempt(times,radius,seed,tuned.copy(compact=false),energy,music,false,false,path,design)
                 ?: return null
             val matched=c.musicCues.filter{it.scored}.map{it.t}.distinct().size
             val innerPauses=music.silence.filter{it.start>0.05 && it.end<music.duration-.05}
@@ -128,12 +129,12 @@ internal object MechanicalCourseBuilder {
                 c.carriers,c.linear,c.musicCues,c.compactCadence,music,
                 "Music-first: $matched/${times.size} selected cues • BPM ${music.tempoBpm.takeIf{it>0} ?: "?"} • $pauses/${innerPauses.size} internal pauses held • ${c.pads.count{it.sizeScale<1.0}} fast pads")
         }
-        val first=attempt(beats,radius,seed,options,weights)
+        val first=attempt(beats,radius,seed,options,weights,path=path,design=design)
         if(first!=null || !options.musicSync || !options.compact) return first
         // Keep music sync and release timing on; retry the proven physical contact cadence.
-        return attempt(beats,radius,seed,options.copy(compact=false),weights)
+        return attempt(beats,radius,seed,options.copy(compact=false),weights,path=path,design=design)
     }
-    private fun attempt(beats:DoubleArray,radius:Double,seed:Long,options:PhysicsOptions,weights:DoubleArray,music:MusicMap?=null,strictQuiet:Boolean=false,fast:Boolean=false):PhysicsCourse? {
+    private fun attempt(beats:DoubleArray,radius:Double,seed:Long,options:PhysicsOptions,weights:DoubleArray,music:MusicMap?=null,strictQuiet:Boolean=false,fast:Boolean=false,path:PathStyle?=null,design:PathDesign=PathDesign()):PhysicsCourse? {
         if(!options.enabled || beats.size<2 || radius<=0) return null
         val rawEvents=if(options.musicSync && options.compact) MusicContactClock.contacts(beats,weights,radius,fast).map{Event(it.t,it.beat)} else events(beats)
         val events=if(strictQuiet && music!=null) rawEvents.filter{e->e.beat>=0 || music.silence.none{e.t in it.start..it.end}} else rawEvents
@@ -330,6 +331,8 @@ internal object MechanicalCourseBuilder {
                 }
                 if(added) continue
             }
+            val steer=path?.let{GenerativePaths.steer(it,design,seed,i,e.t,music)}
+            val pathTarget=steer?.let{(incoming.p.x+cos(it.angle)*it.intensity*1.15).coerceIn(-2.8,2.8)}
             val aim=if(abs(incoming.p.x)>1.55) -sign(incoming.p.x)
                 else if((i+Math.floorMod(seed,3L).toInt())%4==1) sign(incoming.v.x) else -sign(incoming.v.x)
             var best:Pair<ContactPad,GravityFlight>?=null
@@ -364,7 +367,7 @@ internal object MechanicalCourseBuilder {
                             if(clear(f,listOf(h))) {pad=h;break}
                         }
                     }
-                    val c=abs(next.p.x)*(if(options.compact) .55 else .25)+abs(vx-targetVx)*(if(options.compact) .40 else .18)+abs(vy-targetVy)*(if(options.advanced) .32 else .12)+
+                    val c=abs(next.p.x-(pathTarget?:0.0))*(if(steer!=null) 1.1 else if(options.compact) .55 else .25)+abs(vx-targetVx)*(if(options.compact) .40 else .18)+abs(vy-targetVy)*(if(options.advanced) .32 else .12)+
                         (if(side!=aim) 2.0 else 0.0)+abs(normal.x)*.15+(if(wantPower && !powered) 4.0 else 0.0)
                     if(c<cost) {cost=c;best=pad to f}
                 }
