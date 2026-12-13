@@ -4,7 +4,7 @@ import kotlin.math.*
 import com.pxr.beatball.audio.*
 import com.pxr.beatball.engine.*
 
-data class PhysicsOptions(val enabled:Boolean=false,val rails:Boolean=true,val hinges:Boolean=true,val advanced:Boolean=false,val rotary:Boolean=false,val machines:Boolean=false,val steady:Boolean=false,val musicSync:Boolean=false,val compact:Boolean=false,val musicFirst:Boolean=false,val musicMode:MusicMode=MusicMode.COMBINED,val noteSensitivity:Int=75,val manualZoom:Boolean=false)
+data class PhysicsOptions(val enabled:Boolean=false,val rails:Boolean=true,val hinges:Boolean=true,val advanced:Boolean=false,val rotary:Boolean=false,val machines:Boolean=false,val steady:Boolean=false,val musicSync:Boolean=false,val compact:Boolean=false,val musicFirst:Boolean=false,val musicMode:MusicMode=MusicMode.COMBINED,val noteSensitivity:Int=75,val manualZoom:Boolean=false,val adaptiveMusic:Boolean=false)
 
 internal class PhysicsCourse(
     val travels:List<Travel>,val pads:List<ContactPad>,val rails:List<RollingGuide>,
@@ -109,17 +109,20 @@ internal object MechanicalCourseBuilder {
         return false
     }
     fun build(beats:DoubleArray,radius:Double,seed:Long,options:PhysicsOptions,weights:DoubleArray=DoubleArray(beats.size){1.0},music:MusicMap?=null,path:PathStyle?=null,design:PathDesign=PathDesign()):PhysicsCourse? {
+        if(options.adaptiveMusic && options.enabled && (!options.musicFirst || !options.musicSync || !options.rails || !options.machines || !options.advanced))
+            return build(beats,radius,seed,options.copy(musicFirst=true,musicSync=true,rails=true,machines=true,advanced=true),weights,music,path,design)
         if(options.musicFirst && options.enabled && music==null) return null
         if(options.musicFirst && options.enabled && music!=null) {
-            val selected=music.select(options.musicMode,options.noteSensitivity)
+            val adaptive=if(options.adaptiveMusic)AdaptiveMusicDirector(music) else null
+            val selected=music.select(options.musicMode,options.noteSensitivity).filter{adaptive?.usable(it)!=false}
             if(selected.size<2) return null
             val times=selected.map{it.time}.toDoubleArray()
             val energy=selected.map{it.strength}.toDoubleArray()
             val tuned=options.copy(musicSync=true,compact=true)
             val c=attempt(times,radius,seed,tuned,energy,music,true,true,path,design)
                 ?: attempt(times,radius,seed,tuned,energy,music,true,false,path,design)
-                ?: attempt(times,radius,seed,tuned,energy,music,false,false,path,design)
-                ?: attempt(times,radius,seed,tuned.copy(compact=false),energy,music,false,false,path,design)
+                ?: (if(options.adaptiveMusic) null else attempt(times,radius,seed,tuned,energy,music,false,false,path,design))
+                ?: (if(options.adaptiveMusic) null else attempt(times,radius,seed,tuned.copy(compact=false),energy,music,false,false,path,design))
                 ?: return null
             val matched=c.musicCues.filter{it.scored}.map{it.t}.distinct().size
             val innerPauses=music.silence.filter{it.start>0.05 && it.end<music.duration-.05}
@@ -127,7 +130,7 @@ internal object MechanicalCourseBuilder {
                 m.start+m.brake<=q.start+.18 && m.end>=q.end && m.end-m.launch>=q.end-.20}}
             return PhysicsCourse(c.travels,c.pads,c.rails,c.radius,c.sourceBeats,c.scoredContacts,c.advanced,
                 c.carriers,c.linear,c.musicCues,c.compactCadence,music,
-                "Music-first: $matched/${times.size} selected cues • BPM ${music.tempoBpm.takeIf{it>0} ?: "?"} • $pauses/${innerPauses.size} internal pauses held • ${c.pads.count{it.sizeScale<1.0}} fast pads")
+                "${if(options.adaptiveMusic) "Music Adaptive" else "Music-first"}: $matched/${times.size} selected cues • BPM ${music.tempoBpm.takeIf{it>0} ?: "?"} • $pauses/${innerPauses.size} internal pauses held • ${c.pads.count{it.sizeScale<1.0}} fast pads")
         }
         val first=attempt(beats,radius,seed,options,weights,path=path,design=design)
         if(first!=null || !options.musicSync || !options.compact) return first
@@ -137,7 +140,8 @@ internal object MechanicalCourseBuilder {
     private fun attempt(beats:DoubleArray,radius:Double,seed:Long,options:PhysicsOptions,weights:DoubleArray,music:MusicMap?=null,strictQuiet:Boolean=false,fast:Boolean=false,path:PathStyle?=null,design:PathDesign=PathDesign()):PhysicsCourse? {
         if(!options.enabled || beats.size<2 || radius<=0) return null
         val rawEvents=if(options.musicSync && options.compact) MusicContactClock.contacts(beats,weights,radius,fast).map{Event(it.t,it.beat)} else events(beats)
-        val events=if(strictQuiet && music!=null) rawEvents.filter{e->e.beat>=0 || music.silence.none{e.t in it.start..it.end}} else rawEvents
+        val director=if(options.adaptiveMusic && music!=null)AdaptiveMusicDirector(music) else null
+        val events=if(director!=null) rawEvents.filter{!director.isQuiet(it.t)} else if(strictQuiet && music!=null) rawEvents.filter{e->e.beat>=0 || music.silence.none{e.t in it.start..it.end}} else rawEvents
         if(events.size<2) return null
         val travels=ArrayList<Travel>();val pads=ArrayList<ContactPad>();val rails=ArrayList<RollingGuide>()
         val first=events.first().t
@@ -171,6 +175,7 @@ internal object MechanicalCourseBuilder {
             }
             val note=music?.notes?.asSequence()?.filter{abs(it.time-e.t)<.035}?.maxByOrNull{it.strength+(if(it.kind==MusicKind.DROP) .3 else if(it.kind==MusicKind.PHRASE) .15 else 0.0)}
             val musicalFrame=music?.frameAt(e.t)
+            val decision=director?.at(e.t,end)
             val pause=music?.silence?.firstOrNull{it.start>=e.t-.08 && it.start<=end+.06 && it.end>e.t+.24 && it.end<(music?.duration ?: 0.0)-.04}
             if(pause!=null && e.beat>=0 && options.machines) {
                 var held=false
@@ -196,9 +201,10 @@ internal object MechanicalCourseBuilder {
                 if(strictQuiet && dt>.85) return null
             }
             if(strictQuiet && dt>1.0) return null
-            val musicWantsRail=music==null || (musicalFrame?.tonal ?: 0.0)>.24 ||
-                note?.kind==MusicKind.MELODY
-            val musicWantsMachine=music==null || note?.kind==MusicKind.PHRASE ||
+            if(decision?.feel==AdaptiveMusicDirector.Feel.SILENCE && music?.quietBetween(e.t,end)==true) return null
+            val musicWantsRail=decision?.guide ?: (music==null || (musicalFrame?.tonal ?: 0.0)>.24 ||
+                note?.kind==MusicKind.MELODY)
+            val musicWantsMachine=if(decision!=null) decision.feel==AdaptiveMusicDirector.Feel.SUSTAIN else music==null || note?.kind==MusicKind.PHRASE ||
                 (musicalFrame?.energy ?: 0.0)<.22 || dt>.62
             // Machine mode plans a longer contact interval around a complete powered transfer.
             if((!options.musicSync || e.beat>=0) && musicWantsMachine && options.advanced && options.machines && machineCycle%4!=3 && sinceCarrier>=4 && i+2<events.size) {
@@ -277,7 +283,7 @@ internal object MechanicalCourseBuilder {
                 if(admitted) continue
             }
             // Music mode may reserve an extra beat for a loop or rolling guide.
-            if(options.musicSync && musicWantsRail && options.rails && e.beat>=0 && i<events.lastIndex && sinceRail>=3 &&
+            if(options.musicSync && musicWantsRail && options.rails && e.beat>=0 && i<events.lastIndex && sinceRail>=(if(director!=null) 0 else 3) &&
                 (abs(incoming.p.x)<1.4 || incoming.p.x*incoming.v.x<0)) {
                 var admitted=false
                 val destinations=listOf(i+1,i+2).filter{it<events.size && events[it].beat>=0}
@@ -286,9 +292,9 @@ internal object MechanicalCourseBuilder {
                     val nextDt=if(j+1<events.size) events[j+1].t-landingTime else .48
                     val releases=MusicContactClock.releases(beats,e.t,landingTime,.25,.95,.14,e.t+(landingTime-e.t)*.58)
                     for(release in releases) {
-                        val primary=GuideProfile.entries[nextGuide%GuideProfile.entries.size]
+                        val primary=if(decision?.feel==AdaptiveMusicDirector.Feel.SOFT) GuideProfile.SCOOP else GuideProfile.entries[nextGuide%GuideProfile.entries.size]
                         val guides=if(options.advanced) listOfNotNull(
-                            if(nextGuide%3==2) LoopRail.create(e.t,release,incoming,radius) else null,
+                            if(director==null && nextGuide%3==2) LoopRail.create(e.t,release,incoming,radius) else null,
                             ShapedRail.create(e.t,release,incoming,primary),
                             CurvedRail.create(e.t,release,incoming))
                         else listOfNotNull(CurvedRail.create(e.t,release,incoming))
@@ -331,18 +337,18 @@ internal object MechanicalCourseBuilder {
                 }
                 if(added) continue
             }
-            val steer=path?.let{GenerativePaths.steer(it,design,seed,i,e.t,music)}
+            val steer=(decision?.family ?: path)?.let{GenerativePaths.steer(it,design,seed,i,e.t,music)}
             val pathTarget=steer?.let{(incoming.p.x+cos(it.angle)*it.intensity*1.15).coerceIn(-2.8,2.8)}
             val aim=if(abs(incoming.p.x)>1.55) -sign(incoming.p.x)
                 else if((i+Math.floorMod(seed,3L).toInt())%4==1) sign(incoming.v.x) else -sign(incoming.v.x)
             var best:Pair<ContactPad,GravityFlight>?=null
             var cost=Double.POSITIVE_INFINITY
             val small=fast && (dt<.36 || (i>0 && e.t-events[i-1].t<.36))
-            val wantPower=!small && options.advanced && (if(music!=null) (note?.kind==MusicKind.BASS || note?.kind==MusicKind.PERCUSSION || note?.kind==MusicKind.DROP) && (note?.strength ?: 0.0)>.68 else i%4==2)
+            val wantPower=!small && options.advanced && (decision?.impact!=false) && (if(music!=null) (note?.kind==MusicKind.BASS || note?.kind==MusicKind.PERCUSSION || note?.kind==MusicKind.DROP) && (note?.strength ?: 0.0)>.68 else i%4==2)
             val kinds=if(wantPower) listOf(if(options.musicSync) listOf(ElementKind.SPRING,ElementKind.FLIPPER,ElementKind.SEESAW)[poweredCount%3] else if(poweredCount%2==0) ElementKind.SPRING else ElementKind.FLIPPER,ElementKind.ANGLED_PAD)
                 else listOf(ElementKind.ANGLED_PAD)
-            val targetVx=if(music!=null) (if(note?.kind==MusicKind.MELODY) 1.6 else 1.7+.8*(musicalFrame?.rhythm ?: 0.0)) else if(options.compact) 1.7 else if(options.advanced) doubleArrayOf(1.65,2.4,3.1,2.0,2.8)[i%5] else 2.4
-            val targetVy=if(music!=null && note?.kind==MusicKind.MELODY) .65+(.65*(note?.strength ?: .5)) else if(options.musicSync && e.beat>=0) .65+1.45*weights.getOrElse(e.beat){1.0}.coerceIn(.25,1.0) else if(options.advanced) doubleArrayOf(.60,1.55,2.4,.85,1.8)[i%5] else 1.15
+            val targetVx=if(decision!=null) 1.25+1.3*decision.motion else if(music!=null) (if(note?.kind==MusicKind.MELODY) 1.6 else 1.7+.8*(musicalFrame?.rhythm ?: 0.0)) else if(options.compact) 1.7 else if(options.advanced) doubleArrayOf(1.65,2.4,3.1,2.0,2.8)[i%5] else 2.4
+            val targetVy=if(decision!=null) .40+1.25*decision.motion else if(music!=null && note?.kind==MusicKind.MELODY) .65+(.65*(note?.strength ?: .5)) else if(options.musicSync && e.beat>=0) .65+1.45*weights.getOrElse(e.beat){1.0}.coerceIn(.25,1.0) else if(options.advanced) doubleArrayOf(.60,1.55,2.4,.85,1.8)[i%5] else 1.15
             for(power in kinds) for(side in doubleArrayOf(aim,-aim)) for(vx in doubleArrayOf(2.4,2.0,2.8,1.6,3.2,3.7,1.25)) {
                 for(vy in doubleArrayOf(.75,1.15,.4,1.5,1.9,2.25,2.6,3.0)) {
                     if(vy>PhysicsIntegrator.G*dt*(if(options.advanced) .36 else .29)) continue
