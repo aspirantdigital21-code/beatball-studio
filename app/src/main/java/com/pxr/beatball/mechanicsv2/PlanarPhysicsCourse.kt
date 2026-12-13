@@ -118,8 +118,8 @@ internal class PlanarPhysicsCourse private constructor(
     companion object {
         fun build(tl:Timeline,radius:Double,options:PhysicsOptions):PlanarPhysicsCourse? {
             if(!options.enabled || radius !in .10.. .30)return null
-            if(options.adaptiveMusic && (!options.musicFirst || !options.rails))
-                return build(tl,radius,options.copy(musicFirst=true,rails=true))
+            if(options.adaptiveMusic && !options.musicFirst)
+                return build(tl,radius,options.copy(musicFirst=true))
             val map=tl.music
             val director=if(options.adaptiveMusic && map!=null)AdaptiveMusicDirector(map) else null
             if(options.musicFirst && map==null)return null
@@ -141,15 +141,10 @@ internal class PlanarPhysicsCourse private constructor(
                 val a=raw[cursor];anchors.add(a)
                 // Combine consecutive soft intervals into one physical slider.
                 // Interior notes stay in the soundtrack, not fabricated impacts.
-                if(director!=null && cursor+2<raw.size){
-                    var last=cursor+1
-                    while(last+1<raw.size && director.canJoinGuide(a.t,raw[last+1].t) &&
-                        director.at(raw[last].t,raw[last+1].t).guide)last++
-                    if(last>cursor+1){cursor=last;continue}
-                }
+                // Adaptive Planar retains selected note anchors; no rail phrase merging.
                 val middle=raw.getOrNull(cursor+1);val end=raw.getOrNull(cursor+2)
                 val midKind=middle?.let{selected?.get(it.beat)?.kind}
-                val canReserve=(director==null || (middle!=null && end!=null && director.at(a.t,end.t).feel==AdaptiveMusicDirector.Feel.SUSTAIN)) && options.advanced && options.machines && anchors.size%5==1 && middle!=null && end!=null &&
+                val canReserve=director==null && options.advanced && options.machines && anchors.size%5==1 && middle!=null && end!=null &&
                     end.t-a.t in .85..1.6 && midKind!=MusicKind.DROP && midKind!=MusicKind.PERCUSSION &&
                     weights[middle.beat]<.92 && !quiet(a.t,end.t)
                 cursor+=if(canReserve)2 else 1
@@ -211,8 +206,7 @@ internal class PlanarPhysicsCourse private constructor(
                     val decision=director?.at(prev.time,e.t)
                     var mode=when{
                         decision?.feel==AdaptiveMusicDirector.Feel.SILENCE -> Mode.HOLD_HOP
-                        decision?.guide==true && gap>=.55 && director?.protectedBetween(prev.time,e.t)!=true -> Mode.CURVED_ROLL
-                        decision?.impact==true && gap<=1.0 -> Mode.HOP
+                        director!=null -> if(pause || gap>1.0) Mode.HOLD_HOP else Mode.HOP
                         pause->Mode.HOLD_HOP
                         feasible.isNotEmpty() && (i%2==0 || gap>.9)->{
                             val all=listOf(Mode.ROTARY,Mode.ELEVATOR,Mode.HINGE,Mode.CONVEYOR,Mode.WHEEL)
