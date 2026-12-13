@@ -367,7 +367,7 @@ internal object MechanicalCourseBuilder {
                             if(clear(f,listOf(h))) {pad=h;break}
                         }
                     }
-                    val c=abs(next.p.x-(pathTarget?:0.0))*(if(steer!=null) 1.1 else if(options.compact) .55 else .25)+abs(vx-targetVx)*(if(options.compact) .40 else .18)+abs(vy-targetVy)*(if(options.advanced) .32 else .12)+
+                    val c=abs(next.p.x-(pathTarget?:0.0))*(if(steer!=null) .85 else if(options.compact) .55 else .25)+ (steer?.let{abs(vy-(1.5+.9*sin(it.angle)))*.25}?:0.0)+abs(vx-targetVx)*(if(options.compact) .40 else .18)+abs(vy-targetVy)*(if(options.advanced) .32 else .12)+
                         (if(side!=aim) 2.0 else 0.0)+abs(normal.x)*.15+(if(wantPower && !powered) 4.0 else 0.0)
                     if(c<cost) {cost=c;best=pad to f}
                 }
