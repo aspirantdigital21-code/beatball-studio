@@ -141,7 +141,7 @@ internal object MechanicalCourseBuilder {
                 m.start+m.brake<=q.start+.18 && m.end>=q.end && m.end-m.launch>=q.end-.20}}
             return PhysicsCourse(c.travels,c.pads,c.rails,c.radius,c.sourceBeats,c.scoredContacts,c.advanced,
                 c.carriers,c.linear,c.musicCues,c.compactCadence,music,
-                "${if(options.adaptiveMusic) "Music Adaptive" else "Music-first"}: $matched/${times.size} selected cues • BPM ${music.tempoBpm.takeIf{it>0} ?: "?"} • $pauses/${innerPauses.size} internal pauses held • ${c.pads.count{it.sizeScale<1.0}} fast pads${if(options.adaptiveMusic) " • $recovery" else ""}")
+                "${if(options.adaptiveMusic) "Music Adaptive" else "Music-first"}: $matched/${times.size} selected cues • BPM ${music.tempoBpm.takeIf{it>0} ?: "?"} • $pauses/${innerPauses.size} internal pauses held • ${c.pads.count{it.sizeScale<1.0}} fast pads${if(options.adaptiveMusic) " • rails ${c.rails.size} • carriers ${c.carriers.size+c.linear.size} • $recovery" else ""}")
         }
         val first=attempt(beats,radius,seed,options,weights,path=path,design=design)
         if(first!=null || !options.musicSync || !options.compact) return first
@@ -228,7 +228,7 @@ internal object MechanicalCourseBuilder {
             if(decision?.feel==AdaptiveMusicDirector.Feel.SILENCE && music?.quietBetween(e.t,end)==true) return null
             val musicWantsRail=decision?.guide ?: (music==null || (musicalFrame?.tonal ?: 0.0)>.24 ||
                 note?.kind==MusicKind.MELODY)
-            val musicWantsMachine=if(conservative)false else if(decision!=null) decision.feel==AdaptiveMusicDirector.Feel.SUSTAIN else music==null || note?.kind==MusicKind.PHRASE ||
+            val musicWantsMachine=if(conservative)false else if(decision!=null) decision.feel==AdaptiveMusicDirector.Feel.SUSTAIN && !director!!.protectedBetween(e.t,end) else music==null || note?.kind==MusicKind.PHRASE ||
                 (musicalFrame?.energy ?: 0.0)<.22 || dt>.62
             // Adaptive soft phrases may use a continuous open guide ending
             // exactly at the next scored note, without requiring an extra release cue.
@@ -324,13 +324,16 @@ internal object MechanicalCourseBuilder {
             }
             // Music mode may reserve an extra beat for a loop or rolling guide.
             if(options.musicSync && musicWantsRail && options.rails && e.beat>=0 && i<events.lastIndex && sinceRail>=(if(director!=null) 0 else 3) &&
-                (abs(incoming.p.x)<1.4 || incoming.p.x*incoming.v.x<0)) {
+                (abs(incoming.p.x)<1.4 || incoming.p.x*incoming.v.x<0 || director!=null && abs(incoming.p.x)<2.0)) {
                 var admitted=false
-                val destinations=listOf(i+1,i+2).filter{it<events.size && events[it].beat>=0}
+                val destinations=(if(director!=null)listOf(i+1,i+2,i+3) else listOf(i+1,i+2)).filter{it<events.size && events[it].beat>=0 && (director==null || (director.at(e.t,events[it].t).guide && !director.protectedBetween(e.t,events[it].t)))}
                 for(j in destinations) {
                     val landingTime=events[j].t
                     val nextDt=if(j+1<events.size) events[j+1].t-landingTime else .48
-                    val releases=MusicContactClock.releases(beats,e.t,landingTime,.25,.95,.14,e.t+(landingTime-e.t)*.58)
+                    val scoredReleases=MusicContactClock.releases(beats,e.t,landingTime,.25,.95,.14,e.t+(landingTime-e.t)*.58)
+                    // Release is a mechanical transition, not an invented musical impact.
+                    // Only the destination is a required scored landing.
+                    val releases=if(director!=null) (scoredReleases+listOf(.25,.32,.40,.48,.58,.68).map{e.t+it}.filter{it<=landingTime-.14}).distinct().sortedBy{abs(it-(e.t+(landingTime-e.t)*.58))} else scoredReleases
                     for(release in releases) {
                         val primary=if(decision?.feel==AdaptiveMusicDirector.Feel.SOFT) GuideProfile.SCOOP else GuideProfile.entries[nextGuide%GuideProfile.entries.size]
                         val guides=if(options.advanced) listOfNotNull(
@@ -413,7 +416,9 @@ internal object MechanicalCourseBuilder {
                             if(clear(f,listOf(h))) {pad=h;break}
                         }
                     }
-                    val c=abs(next.p.x-(pathTarget?:0.0))*(if(steer!=null) .85 else if(options.compact) .55 else .25)+ (steer?.let{abs(vy-(1.5+.9*sin(it.angle)))*.25}?:0.0)+abs(vx-targetVx)*(if(options.compact) .40 else .18)+abs(vy-targetVy)*(if(options.advanced) .32 else .12)+
+                    val nextGuide=if(director!=null && i+2<events.size) director.at(end,events[i+2].t).guide else false
+                    val railEntryPenalty=if(nextGuide) abs(next.p.x)*.25+ (if(abs(next.v.x)<.7) 2.0 else 0.0) else 0.0
+                    val c=railEntryPenalty+abs(next.p.x-(pathTarget?:0.0))*(if(steer!=null) .85 else if(options.compact) .55 else .25)+ (steer?.let{abs(vy-(1.5+.9*sin(it.angle)))*.25}?:0.0)+abs(vx-targetVx)*(if(options.compact) .40 else .18)+abs(vy-targetVy)*(if(options.advanced) .32 else .12)+
                         (if(side!=aim) 2.0 else 0.0)+abs(normal.x)*.15+(if(wantPower && !powered) 4.0 else 0.0)
                     if(c<cost) {cost=c;best=pad to f}
                 }
