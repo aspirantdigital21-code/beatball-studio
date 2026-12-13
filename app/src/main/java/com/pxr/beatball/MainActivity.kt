@@ -1386,9 +1386,9 @@ class MainActivity : AppCompatActivity() {
             savedRun = savedRun?.copy(path=path)
             player.reset()
             beatView.setTimeline(timeline)
-            ready = timeline.beats.size >= 2 || (settings.studioOptions.physicsV2.musicFirst && (timeline.music?.notes?.size ?: 0)>=2)
+            ready = timeline.beats.size >= 2 || ((settings.studioOptions.physicsV2.musicFirst || settings.studioOptions.physicsV2.adaptiveMusic) && (timeline.music?.notes?.size ?: 0)>=2)
             if (r != null) {
-                info.text = if (settings.studioOptions.physicsV2.enabled && settings.studioOptions.physicsV2.musicFirst) beatView.physicsV2Status()
+                info.text = if (settings.studioOptions.physicsV2.enabled && (settings.studioOptions.physicsV2.musicFirst || settings.studioOptions.physicsV2.adaptiveMusic)) beatView.physicsV2Status()
                 else if (ready) getString(R.string.stats, r.beats.size, r.bpm) else getString(R.string.not_enough)
             }
             sync()
@@ -1515,7 +1515,7 @@ class MainActivity : AppCompatActivity() {
         val bgOverride = BackgroundId.values().firstOrNull { it.name == settings.backgroundId }
         val scoreDur = score?.seconds?.toDouble() ?: 0.0
         val beatDur = (currentTimeline.beats.lastOrNull() ?: 0.0) + 1.5
-        val exact=settings.studioOptions.physicsV2.enabled && settings.studioOptions.physicsV2.musicFirst
+        val exact=settings.studioOptions.physicsV2.enabled && (settings.studioOptions.physicsV2.musicFirst || settings.studioOptions.physicsV2.adaptiveMusic)
         val dur = if(exact && currentAudioUri!=null && currentDurationSec>0.0) currentDurationSec
             else maxOf(scoreDur, if(score==null) currentDurationSec.coerceAtMost(BeatDetector.MAX_ANALYSIS_SECONDS.toDouble()) else currentDurationSec, beatDur).coerceAtLeast(2.0)
         val req = VideoExporter.Request(
