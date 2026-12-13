@@ -206,6 +206,22 @@ internal object MechanicalCourseBuilder {
                 note?.kind==MusicKind.MELODY)
             val musicWantsMachine=if(decision!=null) decision.feel==AdaptiveMusicDirector.Feel.SUSTAIN else music==null || note?.kind==MusicKind.PHRASE ||
                 (musicalFrame?.energy ?: 0.0)<.22 || dt>.62
+            // Adaptive soft phrases may use a continuous open guide ending
+            // exactly at the next scored note, without requiring an extra release cue.
+            if(decision?.guide==true && i<events.lastIndex && e.beat>=0 && events[i+1].beat>=0 && dt in .25.. .85){
+                val nextDt=if(i+2<events.size)events[i+2].t-end else .48
+                val guides=listOfNotNull(ShapedRail.create(e.t,end,incoming,GuideProfile.SCOOP),
+                    ShapedRail.create(e.t,end,incoming,GuideProfile.S_BEND),CurvedRail.create(e.t,end,incoming))
+                val chosen=guides.firstOrNull{r->
+                    val landing=r.at(end)
+                    abs(landing.p.x)<4.6 && landing.p.y<incoming.p.y-.35 &&
+                        clear(r,nearby) && canLand(landing,r,nextDt,nearby,radius)
+                }
+                if(chosen!=null){
+                    travels.add(chosen);rails.add(chosen);incoming=chosen.at(end)
+                    sinceRail=0;sinceCarrier++;nextGuide++;continue
+                }
+            }
             // Machine mode plans a longer contact interval around a complete powered transfer.
             if((!options.musicSync || e.beat>=0) && musicWantsMachine && options.advanced && options.machines && machineCycle%4!=3 && sinceCarrier>=4 && i+2<events.size) {
                 val desired=TransferKind.entries[machineCycle%4]
