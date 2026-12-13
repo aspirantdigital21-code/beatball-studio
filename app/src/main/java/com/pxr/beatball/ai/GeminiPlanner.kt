@@ -172,7 +172,15 @@ internal object GeminiPlanner {
                     code == 400 -> Failure.RESPONSE
                     else -> Failure.SERVICE
                 }
-                throw RequestError(failure, code, reason)
+                val message=runCatching {
+                    val error=JSONObject(bodyText).getJSONObject("error")
+                    val status=error.optString("status")
+                    val detail=error.optString("message").replace(key,"[redacted]")
+                        .replace(Regex("[\\r\\n\\t]+")," ").take(420)
+                    listOf(status,detail).filter{it.isNotBlank()}.joinToString(": ")
+                }.getOrDefault("")
+                throw RequestError(failure,code,listOfNotNull(reason,message.takeIf{it.isNotBlank()})
+                    .distinct().joinToString(" • ").takeIf{it.isNotBlank()})
             }
             val raw = connection.inputStream.bufferedReader().use { reader ->
                 val buffer = CharArray(4096)
