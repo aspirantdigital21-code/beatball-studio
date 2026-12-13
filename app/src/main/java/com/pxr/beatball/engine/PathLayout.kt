@@ -17,6 +17,7 @@ internal object PathLayout {
     private const val TILT = .6
 
     fun build(beats: DoubleArray, mode: PathStyle, initialSeed: Long, score: GeneratedScore? = null): Array<Timeline.Pad> {
+        if (mode.ordinal>=30) return GenerativePaths.layout(beats,mode,initialSeed,PathDesign(),null)
         if (DirectionalPaths.supports(mode)) return DirectionalPaths.build(beats, mode, initialSeed)
         if (mode == PathStyle.CIRCULAR || mode == PathStyle.SPIRAL || mode == PathStyle.SQUARE)
             return PlanarPatterns.build(beats.size,mode,initialSeed)
