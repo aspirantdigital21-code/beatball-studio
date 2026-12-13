@@ -971,7 +971,7 @@ class FilamentStage(
     internal fun mechanicalEvents(offset: Double): List<MechanicalAudio.Event> {
         if(floorRequested) return floorCourse?.let { course ->
             val director=if(studioOptions.physicsV2.adaptiveMusic)timeline.music?.let{AdaptiveMusicDirector(it)} else null
-            course.pads.filter{director?.isQuiet(it.time)!=true && course.isImpactPad(course.index(it.time))}.map { p ->
+            course.pads.filter{director?.isQuiet(it.time)!=true && (director==null || course.isScoredImpact(course.index(it.time)))}.map { p ->
                 val incoming=course.transfers.getOrNull(course.index(p.time)-1)
                 val kind=when(incoming?.mode){
                     PlanarPhysicsCourse.Mode.ROLL,PlanarPhysicsCourse.Mode.CURVED_ROLL,PlanarPhysicsCourse.Mode.CONVEYOR -> MechanicalAudio.Kind.ROLL
@@ -1200,7 +1200,7 @@ class FilamentStage(
         val lastPhysical=if(lab?.advanced==true) lab.lastContact(t) else null
         val capture=if(lab?.advanced==true) lab.lastCapture(t) else null
         val musicCue=lab?.lastMusicCue(t)?.takeIf{!studioOptions.physicsV2.adaptiveMusic || it.scored}
-        val floorHit=floor?.pads?.getOrNull(floor.index(t))?.takeIf{floor.isImpactPad(floor.index(t))}
+        val floorHit=floor?.pads?.getOrNull(floor.index(t))?.takeIf{!floor.adaptive || floor.isScoredImpact(floor.index(t))}
         val adaptiveQuiet=studioOptions.physicsV2.adaptiveMusic && timeline.music?.let{m->m.frameAt(t)?.quiet==true || m.silence.any{t in it.start..it.end}}==true
         val pulse = if(adaptiveQuiet)0.0 else if(floor!=null) {
             if(timeline.music?.frameAt(t)?.quiet==true)0.0
@@ -1687,8 +1687,9 @@ class FilamentStage(
             val x=p.x.toFloat();val y=p.y.toFloat()
             val color=palette[Math.floorMod(course.index(p.time),palette.size)]
             val age=t-p.time
-            val flash=if(age in 0.0.. .22 && timeline.music?.frameAt(t)?.quiet!=true && !(studioOptions.physicsV2.adaptiveMusic && timeline.music?.silence?.any{t in it.start..it.end}==true)) exp(-age*12).toFloat() else 0f
-            setTransform(slot.padEntity,x,y,Z_PAD_FRONT-PlanarContact.frontHeight(PadShape.DRUM_DISC),0f,0f,0f,.34f,.34f,.12f)
+            val flash=if((!course.adaptive || course.isScoredImpact(course.index(p.time))) && age in 0.0.. .22 && timeline.music?.frameAt(t)?.quiet!=true && !(studioOptions.physicsV2.adaptiveMusic && timeline.music?.silence?.any{t in it.start..it.end}==true)) exp(-age*12).toFloat() else 0f
+            val padRadius=if(course.adaptive) .25f else .34f
+            setTransform(slot.padEntity,x,y,Z_PAD_FRONT-PlanarContact.frontHeight(PadShape.DRUM_DISC),0f,0f,0f,padRadius,padRadius,.12f)
             placeMountingPair(slot,x,y,0f,0f,Z_PAD_FRONT-.12f,false)
             val preset=padPreset
             slot.padMat.setLit(color,preset?.colors?.getOrElse(1){color}?:color,preset?.edgeColor?:accent,
