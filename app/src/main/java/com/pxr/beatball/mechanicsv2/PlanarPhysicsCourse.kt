@@ -105,6 +105,7 @@ internal class PlanarPhysicsCourse private constructor(
     }
     // A rolling docking point is not a striking pad. Keep actual bounce
     // and retaining-gate supports; avoid discs at guide-to-guide joints.
+    fun isScoredImpact(i:Int):Boolean = i in pads.indices && (i==0 || transfers[i-1].mode in listOf(Mode.HOP,Mode.HOLD_HOP))
     fun isImpactPad(i:Int):Boolean {
         if(!adaptive)return true
         if(i<=0 || i>=pads.lastIndex)return true
@@ -113,7 +114,7 @@ internal class PlanarPhysicsCourse private constructor(
         return before!=Mode.CURVED_ROLL || after!=Mode.CURVED_ROLL || transfers[i-1].exitSpeed<=0.0
     }
     fun status():String="${if(adaptive) "Planar Music Adaptive" else "Planar V2"} • ${pads.size}/$sourceNotes music contacts • "+
-        (if(adaptive) "${pads.indices.count{isImpactPad(it)}} impact/dock pads • " else "") + transfers.groupingBy{it.mode}.eachCount().entries.joinToString(" • "){ "${it.key}=${it.value}" }
+        (if(adaptive) "${pads.indices.count{isScoredImpact(it)}} landings • ${pads.indices.count{isImpactPad(it)}} impact/dock pads • " else "") + transfers.groupingBy{it.mode}.eachCount().entries.joinToString(" • "){ "${it.key}=${it.value}" }
     companion object {
         fun build(tl:Timeline,radius:Double,options:PhysicsOptions):PlanarPhysicsCourse? {
             if(!options.enabled || radius !in .10.. .30)return null
@@ -168,11 +169,16 @@ internal class PlanarPhysicsCourse private constructor(
                         val pause=prev!=null && (quiet(prev.t,e.t) || (gap>.9 && (!options.advanced || map==null || map.frameAt((prev.t+e.t)/2)?.quiet==true)))
                         val span=if(pause)min(.55,gap) else gap
                         val decision=prev?.let{director?.at(it.t,e.t)}
-                        val steer=GenerativePaths.steer(decision?.family ?: tl.pathStyle,tl.pathDesign,tl.seed,i,e.t,map)
+                        val steer=GenerativePaths.steer(decision?.family ?: tl.pathStyle,if(decision?.guide==true) com.pxr.beatball.engine.PathDesign() else tl.pathDesign,tl.seed,i,e.t,map)
                         val step=max(.76,min(if(decision?.guide==true) 2.4 else 1.6,span*1.55*steer.intensity*(decision?.motion ?: 1.0)))
+                        val heading=if(decision?.guide==true && points.size>=2){
+                            val last=points.last();val before=points[points.lastIndex-1]
+                            val old=atan2(last.y-before.y,last.x-before.x)
+                            old+atan2(sin(steer.angle-old),cos(steer.angle-old)).coerceIn(-.45,.45)
+                        } else steer.angle
                         val corridor=-PI/2+.42*sin(steer.angle)+.16*cos(i*.47)
-                        val delta=atan2(sin(corridor-steer.angle),cos(corridor-steer.angle))
-                        val q=GenerativePaths.next(points,steer.angle+blend*delta,step,minClearance,max(1.7,span*4.0))
+                        val delta=atan2(sin(corridor-heading),cos(corridor-heading))
+                        val q=GenerativePaths.next(points,heading+blend*delta,step,minClearance,max(1.7,span*4.0))
                         if(!q.x.isFinite())break
                         points.add(q)
                     }
@@ -205,7 +211,7 @@ internal class PlanarPhysicsCourse private constructor(
                     val decision=director?.at(prev.time,e.t)
                     var mode=when{
                         decision?.feel==AdaptiveMusicDirector.Feel.SILENCE -> Mode.HOLD_HOP
-                        decision?.guide==true && gap>=.55 -> Mode.CURVED_ROLL
+                        decision?.guide==true && gap>=.55 && director?.protectedBetween(prev.time,e.t)!=true -> Mode.CURVED_ROLL
                         decision?.impact==true && gap<=1.0 -> Mode.HOP
                         pause->Mode.HOLD_HOP
                         feasible.isNotEmpty() && (i%2==0 || gap>.9)->{
@@ -222,7 +228,7 @@ internal class PlanarPhysicsCourse private constructor(
                     // Reject swept powered excursions near other contact pads.
                     if((tr.powered || tr.mode==Mode.CURVED_ROLL) && (1..39).any{k->
                         val h=tr.center(tr.launch+(p.time-tr.launch)*k/40)
-                        pads.dropLast(1).any{old->hypot(h.x-old.x,h.y-old.y)<minClearance}
+                        if(director!=null) route.indices.any{j->j!=i-1 && j!=i && hypot(h.x-route[j].x,h.y-route[j].y)<minClearance} else pads.dropLast(1).any{old->hypot(h.x-old.x,h.y-old.y)<minClearance}
                     }) {
                         mode=if(gap>1.0)Mode.HOLD_HOP else Mode.HOP
                         tr=Transfer(prev,p,mode,if(mode==Mode.HOLD_HOP)max(prev.time,e.t-.55) else launch)
