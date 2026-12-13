@@ -94,7 +94,17 @@ internal class PlanarPhysicsCourse private constructor(
         }
         val tr=transfers[i];val p=tr.center(t)
         val f=if(tr.mode==Mode.ROLL || tr.mode==Mode.CURVED_ROLL) tr.progress(t).let{it*it*(3-2*it)} else 0.0
+        if(tr.mode==Mode.CURVED_ROLL)return Pose(p.x,p.y,p.z,sx[i]-(p.y-tr.a.y)/radius,sy[i]+(p.x-tr.a.x)/radius)
         return Pose(p.x,p.y,p.z,sx[i]+(sx[i+1]-sx[i])*f,sy[i]+(sy[i+1]-sy[i])*f)
+    }
+    // A rolling docking point is not a striking pad. Keep actual bounce
+    // and retaining-gate supports; avoid discs at guide-to-guide joints.
+    fun isImpactPad(i:Int):Boolean {
+        if(!adaptive)return true
+        if(i<=0 || i>=pads.lastIndex)return true
+        val before=transfers[i-1].mode
+        val after=transfers[i].mode
+        return before!=Mode.CURVED_ROLL || after!=Mode.CURVED_ROLL
     }
     fun status():String="${if(adaptive) "Planar Music Adaptive" else "Planar V2"} • ${pads.size}/$sourceNotes music contacts • "+
         transfers.groupingBy{it.mode}.eachCount().entries.joinToString(" • "){ "${it.key}=${it.value}" }
@@ -120,6 +130,14 @@ internal class PlanarPhysicsCourse private constructor(
             var cursor=0
             while(cursor<raw.size){
                 val a=raw[cursor];anchors.add(a)
+                // Combine consecutive soft intervals into one physical slider.
+                // Interior notes stay in the soundtrack, not fabricated impacts.
+                if(director!=null && cursor+2<raw.size){
+                    var last=cursor+1
+                    while(last+1<raw.size && director.canJoinGuide(a.t,raw[last+1].t) &&
+                        director.at(raw[last].t,raw[last+1].t).guide)last++
+                    if(last>cursor+1){cursor=last;continue}
+                }
                 val middle=raw.getOrNull(cursor+1);val end=raw.getOrNull(cursor+2)
                 val midKind=middle?.let{selected?.get(it.beat)?.kind}
                 val canReserve=(director==null || (middle!=null && end!=null && director.at(a.t,end.t).feel==AdaptiveMusicDirector.Feel.SUSTAIN)) && options.advanced && options.machines && anchors.size%5==1 && middle!=null && end!=null &&
@@ -142,7 +160,7 @@ internal class PlanarPhysicsCourse private constructor(
                         val span=if(pause)min(.55,gap) else gap
                         val decision=prev?.let{director?.at(it.t,e.t)}
                         val steer=GenerativePaths.steer(decision?.family ?: tl.pathStyle,tl.pathDesign,tl.seed,i,e.t,map)
-                        val step=max(.76,min(1.6,span*1.55*steer.intensity*(decision?.motion ?: 1.0)))
+                        val step=max(.76,min(if(decision?.guide==true) 2.4 else 1.6,span*1.55*steer.intensity*(decision?.motion ?: 1.0)))
                         val corridor=-PI/2+.42*sin(steer.angle)+.16*cos(i*.47)
                         val delta=atan2(sin(corridor-steer.angle),cos(corridor-steer.angle))
                         val q=GenerativePaths.next(points,steer.angle+blend*delta,step,minClearance,max(1.7,span*4.0))
@@ -190,7 +208,7 @@ internal class PlanarPhysicsCourse private constructor(
                         gap>1.0->Mode.HOLD_HOP
                         else->Mode.HOP
                     }
-                    var tr=Transfer(prev,p,mode,if(mode==Mode.HOLD_HOP)max(prev.time,e.t-.55) else launch)
+                    var tr=Transfer(prev,p,mode,if(mode==Mode.HOLD_HOP)max(prev.time,e.t-.55) else launch,if(mode==Mode.CURVED_ROLL) min(.32,length*.18) else .12)
                     // Reject swept powered excursions near other contact pads.
                     if((tr.powered || tr.mode==Mode.CURVED_ROLL) && (1..39).any{k->
                         val h=tr.center(tr.launch+(p.time-tr.launch)*k/40)
