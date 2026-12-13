@@ -496,6 +496,9 @@ class FilamentStage(
     var onCourseStateChanged:(()->Unit)?=null
     private data class CourseKey(val timeline:Timeline,val floor:Boolean,val radius:Double,val options:PhysicsOptions)
     private var courseKey:CourseKey?=null
+    private data class PlannedCourse(val wall:PhysicsCourse?,val floor:PlanarPhysicsCourse?,val hardware:PlanarHardware.Cache?,val fallback:Boolean=false)
+    private val courseCache=LinkedHashMap<CourseKey,PlannedCourse>(4,.75f,true)
+    private var adaptiveFallback=false
     private fun cancelPlanning(){
         planningRevision++
         planningTask?.cancel(true);planningTask=null;planning=false
@@ -508,19 +511,28 @@ class FilamentStage(
         courseKey=key
         clearPersistentHardware()
         physicsCourse=null;floorCourse=null;persistentHardware=null;floorHardware=null
-        planningError=null
+        planningError=null;adaptiveFallback=false
         if(tl.beats.size<2 && (tl.music?.notes?.size?:0)<2)return
         val revision=planningRevision
-        fun calculate():Triple<PhysicsCourse?,PlanarPhysicsCourse?,PlanarHardware.Cache?> {
+        fun calculate():PlannedCourse {
             val floor=if(key.floor)PlanarPhysicsCourse.build(tl,key.radius,options) else null
-            val wall=if(!key.floor)MechanicalCourseBuilder.build(tl.beats,key.radius,tl.seed,options,
-                DoubleArray(tl.beats.size){tl.impactAt(it)},tl.music,tl.pathStyle,tl.pathDesign) else null
-            return Triple(wall,floor,floor?.takeIf{it.adaptive}?.let{PlanarHardware.Cache(it)})
+            val weights=DoubleArray(tl.beats.size){tl.impactAt(it)}
+            fun wall(o:PhysicsOptions)=MechanicalCourseBuilder.build(tl.beats,key.radius,tl.seed,o,weights,tl.music,tl.pathStyle,tl.pathDesign)
+            val primary=if(!key.floor)wall(options) else null
+            val fallback=!key.floor && options.adaptiveMusic && primary==null
+            val recovered=if(fallback)wall(options.copy(adaptiveMusic=false,musicFirst=true,musicSync=true)) else primary
+            return PlannedCourse(recovered,floor,floor?.takeIf{it.adaptive}?.let{PlanarHardware.Cache(it)},fallback && recovered!=null)
         }
-        fun apply(result:Result<Triple<PhysicsCourse?,PlanarPhysicsCourse?,PlanarHardware.Cache?>>){
+        fun apply(result:Result<PlannedCourse>){
             if(revision!=planningRevision)return
             planning=false
-            result.onSuccess{(wall,floor,hardware)->
+            result.onSuccess{plan->
+                val (wall,floor,hardware)=plan
+                adaptiveFallback=plan.fallback
+                if(wall!=null || floor!=null){
+                    courseCache[key]=plan
+                    while(courseCache.size>4)courseCache.remove(courseCache.keys.first())
+                }
                 physicsCourse=wall;floorCourse=floor;floorHardware=hardware
                 persistentHardware=if(options.musicFirst || options.adaptiveMusic)wall?.let{PersistentHardware(it)} else null
             }.onFailure{error->
@@ -531,6 +543,7 @@ class FilamentStage(
             android.util.Log.i("BeatBallPhysicsV2",physicsV2Status())
             onCourseStateChanged?.invoke()
         }
+        courseCache[key]?.let{apply(Result.success(it));return}
         if(planningExecutor!=null && options.adaptiveMusic){
             planning=true
             onCourseStateChanged?.invoke()
@@ -555,6 +568,7 @@ class FilamentStage(
         floorRequested -> floorCourse?.status() ?: "Planar Physics V2 • load music or choose more contact cues"
         timeline.beats.size<2 && (timeline.music?.notes?.size ?: 0)<2 -> "Physics V2 enabled • load a song"
         physicsCourse==null -> if(studioOptions.physicsV2.adaptiveMusic) "Music Adaptive could not fit a safe wall course; try Planar or turn Adaptive off" else "Physics V2 could not fit a safe course; choose Original or change beat detection"
+        adaptiveFallback -> "Wall: standard Music First fallback • Adaptive unavailable • "+physicsCourse!!.status()
         else -> physicsCourse!!.status()
     }
     private var customPropChoices = emptyList<com.pxr.beatball.theme.styles.PropPreset>()
@@ -2428,7 +2442,7 @@ class FilamentStage(
     private fun srgb(v: Int): Float = linearColors[v.coerceIn(0,255)]
 
     fun destroy() {
-        cancelPlanning();planningExecutor?.shutdownNow();onCourseStateChanged=null
+        cancelPlanning();planningExecutor?.shutdownNow();onCourseStateChanged=null;courseCache.clear()
         clearPersistentHardware()
         detachSurface()
         val em = EntityManager.get()
