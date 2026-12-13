@@ -25,7 +25,9 @@ internal class AdaptiveMusicDirector(private val map:MusicMap) {
         if(quiet)return Decision(Feel.SILENCE,PathStyle.WAVE,.25)
         val k=times.binarySearch(a-.035)
         val start=if(k>=0)k else -k-1
-        val local=notes.asSequence().drop(start).takeWhile{it.time<=end+.035}.toList()
+        val local=ArrayList<MusicalNote>()
+        var i=start
+        while(i<notes.size && notes[i].time<=end+.035){local.add(notes[i]);i++}
         val strong=local.filter{it.strength>=.62 && it.kind in listOf(MusicKind.BASS,MusicKind.PERCUSSION,MusicKind.ATTACK,MusicKind.DROP)}
         val attackRate=local.count{it.kind!=MusicKind.PHRASE && it.strength>=.50}/max(.30,end-a+.10)
         val rhythm=if(frames.isEmpty()) 0.0 else frames.map{it.rhythm}.average()
@@ -42,11 +44,18 @@ internal class AdaptiveMusicDirector(private val map:MusicMap) {
     }
     // Reserve a continuous guide only across a soft phrase with no protected
     // accent or silence. Musical notes remain in the audio and source map.
+    fun priority(n:MusicalNote):Double = n.strength + when(n.kind){
+        MusicKind.DROP -> .8
+        MusicKind.PERCUSSION,MusicKind.BASS -> .45
+        MusicKind.ATTACK -> .25
+        else -> 0.0
+    }
     fun canJoinGuide(a:Double,b:Double):Boolean {
         if(b-a>2.4 || b<=a || map.silence.any{it.start<b-.025 && it.end>a+.025})return false
         if(!at(a,b).guide)return false
         return notes.none{it.time>a+.035 && it.time<b-.035 &&
             (it.kind==MusicKind.PHRASE || it.kind==MusicKind.DROP ||
+            (map.frames.isNotEmpty() && it.kind==MusicKind.MELODY && it.strength>=.72 && (map.frameAt(it.time)?.energy?:0.0)>.25) ||
             it.strength>=.62 && it.kind in listOf(MusicKind.BASS,MusicKind.PERCUSSION,MusicKind.ATTACK))}
     }
     fun isQuiet(t:Double)=map.frameAt(t)?.quiet==true || map.silence.any{t>it.start+.025 && t<it.end-.025}
