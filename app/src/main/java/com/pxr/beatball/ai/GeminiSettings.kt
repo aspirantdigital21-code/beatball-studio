@@ -61,7 +61,7 @@ internal class GeminiSettings(context: Context) {
     private fun keyStore() = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
 
     companion object {
-        const val DEFAULT_MODEL = "gemini-2.5-flash"
+        const val DEFAULT_MODEL = "gemini-3.5-flash-lite"
         fun normalizeKey(value: String): String = value
             .filterNot { it.isWhitespace() || it in '\u200B'..'\u200F' || it == '\uFEFF' }
             .removeSurrounding("\"").removeSurrounding("'")
