@@ -356,6 +356,11 @@ class MainActivity : AppCompatActivity() {
         }
         createPage.addView(generate, LinearLayout.LayoutParams(-1, -2))
         createPage.addView(MaterialButton(this).apply {
+            text="Music Studio • Offline / Gemini"
+            cornerRadius=dp(12);tinted.add(this)
+            setOnClickListener { showNativeMusicStudio() }
+        }, LinearLayout.LayoutParams(-1,-2))
+        createPage.addView(MaterialButton(this).apply {
             text="Import Pocket Music (WAV + JSON)"
             cornerRadius=dp(12);tinted.add(this)
             setOnClickListener {
@@ -780,6 +785,78 @@ class MainActivity : AppCompatActivity() {
         beatView.totalDuration = currentDurationSec
         beatView.setTimeline(currentTimeline)
         sync()
+    }
+
+    private fun showNativeMusicStudio() {
+        if(ExportController.isRunning) return
+        val profiles=NativeMusicComposer.profiles
+        val panel=LinearLayout(this).apply {orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(8),dp(16),dp(8))}
+        fun field(label:String,value:String,number:Boolean=false):EditText {
+            panel.addView(TextView(this).apply{text=label})
+            return EditText(this).apply {
+                setText(value);inputType=if(number) InputType.TYPE_CLASS_NUMBER else InputType.TYPE_CLASS_TEXT
+                panel.addView(this)
+            }
+        }
+        val style=Spinner(this).apply {
+            adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,profiles.map{it.name})
+            panel.addView(this)
+        }
+        val bpm=field("BPM (50–180)","120",true)
+        val length=field("Duration (8–90 seconds)","30",true)
+        val seed=field("Music seed",Random.nextInt(1,Int.MAX_VALUE).toString(),true)
+        val prompt=field("Gemini music brief (instrumental only)","Original melodic instrumental with breathing room and rhythmic variations")
+        style.onItemSelectedListener=object:AdapterView.OnItemSelectedListener{
+            override fun onItemSelected(parent:AdapterView<*>?,view:View?,position:Int,id:Long){bpm.setText(profiles[position].bpm.toString())}
+            override fun onNothingSelected(parent:AdapterView<*>?)=Unit
+        }
+        fun submit(ai:Boolean){
+            val b=bpm.text.toString().toIntOrNull();val d=length.text.toString().toIntOrNull();val k=seed.text.toString().toLongOrNull()
+            if(b==null || b !in 50..180 || d==null || d !in 8..90 || k==null){
+                Toast.makeText(this,"Check BPM, duration and seed",Toast.LENGTH_LONG).show();return
+            }
+            if(ai&&!gemini.hasKey){Toast.makeText(this,R.string.ai_key_missing,Toast.LENGTH_LONG).show();return}
+            generateNativeMusic(profiles[style.selectedItemPosition],b,d,k,if(ai)prompt.text.toString() else null)
+        }
+        val scroll=ScrollView(this).apply{addView(panel)}
+        val dialog=AlertDialog.Builder(this).setTitle("Music Studio • instrumental")
+            .setView(scroll).setPositiveButton("Offline",null).setNeutralButton("Gemini + Native",null)
+            .setNegativeButton("Cancel",null).create()
+        dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{submit(false);dialog.dismiss()}
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener{submit(true);dialog.dismiss()}
+    }
+    private fun generateNativeMusic(profile:NativeMusicComposer.Profile,bpm:Int,seconds:Int,seed:Long,brief:String?) {
+        clearSource()
+        info.text=if(brief==null)"Composing instrumental…" else "Gemini composing musical score…"
+        job=lifecycleScope.launch {
+            var file:File?=null
+            try {
+                val target=File.createTempFile("beatball-pocket-native-",".wav",cacheDir);file=target
+                val (native,detected,hybrid)=withContext(Dispatchers.IO) {
+                    val ctx=currentCoroutineContext()
+                    val plan=if(brief!=null) GeminiPlanner.plan(
+                        gemini.readKey() ?: throw GeminiPlanner.RequestError(GeminiPlanner.Failure.MISSING),
+                        gemini.model,"Instrumental ONLY, no vocals. Genre: ${profile.name}; target tempo: $bpm BPM. $brief",
+                        seconds,((seconds+7)/8).coerceAtLeast(1),null) else null
+                    ctx.ensureActive()
+                    val native=NativeMusicComposer.compose(profile,bpm,seconds,seed,plan)
+                    val pcm=NativeMusicComposer.render(native,target){ctx.ensureActive()}
+                    val map=MusicIntelligence.analyze(pcm.samples,pcm.sampleRate){ctx.ensureActive()}
+                    Triple(native,BeatDetector.analyze(pcm.samples,pcm.sampleRate),HybridMusicMapBuilder.build(native,map))
+                }
+                val uri=Uri.fromFile(target);player.load(uri);generatedAudio=target
+                currentAudioUri=uri;currentDurationSec=hybrid.duration;beatView.totalDuration=currentDurationSec
+                analysis=detected;musicMap=hybrid
+                val o=settings.studioOptions
+                settings.studioOptions=o.copy(physicsV2=o.physicsV2.copy(enabled=true,musicFirst=true,musicSync=true,musicMode=MusicMode.COMBINED))
+                beatView.setStudioOptions(settings.studioOptions)
+                repick()
+                Toast.makeText(this@MainActivity,"${native.style}: ${native.notes.size} exact notes • ${native.bpm} BPM",Toast.LENGTH_LONG).show()
+            } catch(e:CancellationException){throw e}
+            catch(e:Exception){ready=false;player.release();info.text="Music generation failed: "+(e.message ?: "Unknown error");sync()}
+            finally{if(file!=generatedAudio)file?.delete()}
+        }
     }
 
     private fun generateRun(
