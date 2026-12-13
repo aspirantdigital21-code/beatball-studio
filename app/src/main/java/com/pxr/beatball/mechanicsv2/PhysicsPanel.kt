@@ -9,7 +9,7 @@ import com.pxr.beatball.ui.SettingsStore
 object PhysicsPanel {
     fun attach(context:Context,parent:LinearLayout,store:SettingsStore,onChange:()->Unit) {
         val button=Button(context).apply {isAllCaps=false}
-        fun refresh(){button.text=if(store.studioOptions.physicsV2.enabled) (if(store.studioOptions.physicsV2.advanced) "Course engine • Advanced mechanics" else "Course engine • Physics V2") else "Course engine • Original"}
+        fun refresh(){button.text=if(store.studioOptions.physicsV2.enabled) (if(store.studioOptions.physicsV2.adaptiveMusic) "Course engine • Music Adaptive" else if(store.studioOptions.physicsV2.advanced) "Course engine • Advanced mechanics" else "Course engine • Physics V2") else "Course engine • Original"}
         refresh();parent.addView(button,LinearLayout.LayoutParams(-1,-2))
         button.setOnClickListener {
             val o=store.studioOptions.physicsV2
@@ -37,6 +37,10 @@ object PhysicsPanel {
             root.addView(music);root.addView(compact)
             val first=CheckBox(context).apply {text="Music First • melody, rhythm, pauses & phrase planning";isChecked=o.musicFirst}
             root.addView(first)
+            val adaptive=CheckBox(context).apply {text="Music Adaptive Choreography (experimental)";isChecked=o.adaptiveMusic}
+            root.addView(adaptive)
+            adaptive.setOnCheckedChangeListener{_,checked->if(checked)modes.check(v2.id)}
+            root.addView(TextView(context).apply{text="Optional: quiet holds, soft curved guides, beat pads and music-driven path changes. Uses the existing physics engine. Turn off to return to your previous V2 settings."})
             val manual=CheckBox(context).apply {text="Manual zoom only • no automatic zoom";isChecked=o.manualZoom || o.musicFirst}
             root.addView(manual)
             first.setOnCheckedChangeListener {_,checked->if(checked) { music.isChecked=true;advanced.isChecked=true;machines.isChecked=true;rotary.isChecked=true;steady.isChecked=true;manual.isChecked=true }}
@@ -54,7 +58,7 @@ object PhysicsPanel {
             }
             AlertDialog.Builder(context).setTitle("Independent physics engine").setView(ScrollView(context).apply {addView(root)})
                 .setNegativeButton("Cancel",null).setPositiveButton("Apply"){_,_->
-                    save(PhysicsOptions(modes.checkedRadioButtonId==v2.id,rails.isChecked,hinges.isChecked,advanced.isChecked,advanced.isChecked && rotary.isChecked,advanced.isChecked && machines.isChecked,steady.isChecked,music.isChecked || first.isChecked,compact.isChecked,first.isChecked,o.musicMode,o.noteSensitivity,manual.isChecked || first.isChecked))
+                    save(PhysicsOptions(modes.checkedRadioButtonId==v2.id,rails.isChecked,hinges.isChecked,advanced.isChecked,advanced.isChecked && rotary.isChecked,advanced.isChecked && machines.isChecked,steady.isChecked,music.isChecked || first.isChecked,compact.isChecked,first.isChecked,o.musicMode,o.noteSensitivity,manual.isChecked || first.isChecked,adaptive.isChecked))
                 }.show()
         }
     }
