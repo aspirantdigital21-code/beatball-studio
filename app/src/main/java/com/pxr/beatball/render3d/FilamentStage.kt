@@ -46,7 +46,8 @@ import kotlin.math.*
 class FilamentStage(
     private val context: Context,
     headlessWidth: Int = 0,
-    headlessHeight: Int = 0
+    headlessHeight: Int = 0,
+    private val asyncPlanning:Boolean=false
 ) {
     companion object {
         @Volatile private var filamentInited = false
@@ -485,6 +486,60 @@ class FilamentStage(
     private var studioOptions = StudioOptions()
     private var physicsCourse:PhysicsCourse?=null
     private var floorCourse:PlanarPhysicsCourse?=null
+    private var floorHardware:PlanarHardware.Cache?=null
+    private val planningExecutor=if(asyncPlanning) java.util.concurrent.Executors.newSingleThreadExecutor() else null
+    private val planningHandler=if(asyncPlanning) android.os.Handler(android.os.Looper.getMainLooper()) else null
+    private var planningTask:java.util.concurrent.Future<*>?=null
+    private var planningRevision=0L
+    private var planning=false
+    private var planningError:String?=null
+    var onCourseStateChanged:(()->Unit)?=null
+    private data class CourseKey(val timeline:Timeline,val floor:Boolean,val radius:Double,val options:PhysicsOptions)
+    private var courseKey:CourseKey?=null
+    private fun cancelPlanning(){
+        planningRevision++
+        planningTask?.cancel(true);planningTask=null;planning=false
+    }
+    private fun planV2(tl:Timeline){
+        val options=studioOptions.physicsV2
+        val key=CourseKey(tl,planarCourse,stableGuideRadius().toDouble(),options.copy(manualZoom=false))
+        if(courseKey==key && (planning || physicsCourse!=null || floorCourse!=null))return
+        cancelPlanning()
+        courseKey=key
+        clearPersistentHardware()
+        physicsCourse=null;floorCourse=null;persistentHardware=null;floorHardware=null
+        planningError=null
+        if(tl.beats.size<2 && (tl.music?.notes?.size?:0)<2)return
+        val revision=planningRevision
+        fun calculate():Triple<PhysicsCourse?,PlanarPhysicsCourse?,PlanarHardware.Cache?> {
+            val floor=if(key.floor)PlanarPhysicsCourse.build(tl,key.radius,options) else null
+            val wall=if(!key.floor)MechanicalCourseBuilder.build(tl.beats,key.radius,tl.seed,options,
+                DoubleArray(tl.beats.size){tl.impactAt(it)},tl.music,tl.pathStyle,tl.pathDesign) else null
+            return Triple(wall,floor,floor?.let{PlanarHardware.Cache(it)})
+        }
+        fun apply(result:Result<Triple<PhysicsCourse?,PlanarPhysicsCourse?,PlanarHardware.Cache?>>){
+            if(revision!=planningRevision)return
+            planning=false
+            result.onSuccess{(wall,floor,hardware)->
+                physicsCourse=wall;floorCourse=floor;floorHardware=hardware
+                persistentHardware=if(options.musicFirst || options.adaptiveMusic)wall?.let{PersistentHardware(it)} else null
+            }.onFailure{error->
+                planningError="Course planning failed: "+(error.message?:error.javaClass.simpleName).take(140)
+                android.util.Log.e("BeatBallPhysicsV2","Course planning failed",error)
+            }
+            decorDirty=true
+            android.util.Log.i("BeatBallPhysicsV2",physicsV2Status())
+            onCourseStateChanged?.invoke()
+        }
+        if(planningExecutor!=null && options.adaptiveMusic){
+            planning=true
+            onCourseStateChanged?.invoke()
+            planningTask=planningExecutor.submit{
+                val result=runCatching{calculate()}
+                if(!Thread.currentThread().isInterrupted)planningHandler?.post{apply(result)}
+            }
+        } else apply(runCatching{calculate()})
+    }
     private var persistentHardware:PersistentHardware?=null
     private val worldHardware=LinkedHashMap<String,Int>()
     private var physicsHardwareDistance=16.0
@@ -495,6 +550,8 @@ class FilamentStage(
     fun physicsV2Ready()=!studioOptions.physicsV2.enabled || if(planarCourse) floorCourse!=null else physicsCourse!=null
     fun physicsV2Status():String=when {
         !studioOptions.physicsV2.enabled -> "Original engine"
+        planning -> "Planning music course…"
+        planningError!=null -> planningError!!
         floorRequested -> floorCourse?.status() ?: "Planar Physics V2 • load music or choose more contact cues"
         timeline.beats.size<2 && (timeline.music?.notes?.size ?: 0)<2 -> "Physics V2 enabled • load a song"
         physicsCourse==null -> if(studioOptions.physicsV2.adaptiveMusic) "Music Adaptive could not fit a safe wall course; try Planar or turn Adaptive off" else "Physics V2 could not fit a safe course; choose Original or change beat detection"
@@ -536,25 +593,13 @@ class FilamentStage(
      */
     private fun buildWallLayout(tl: Timeline) {
         decorDirty=true
+        if(floorRequested || physicsRequested){
+            planV2(tl)
+            return
+        }
+        cancelPlanning();courseKey=null;planningError=null
         clearPersistentHardware()
-        physicsCourse=null
-        floorCourse=null
-        persistentHardware=null
-        if(floorRequested) {
-            floorCourse=PlanarPhysicsCourse.build(tl,stableGuideRadius().toDouble(),studioOptions.physicsV2)
-            android.util.Log.i("BeatBallPhysicsV2",physicsV2Status())
-            return
-        }
-        if(physicsRequested) {
-            // Independent branch: no original path coordinates, guides, or spline planner.
-            wallPadsX=FloatArray(0);wallPadsY=FloatArray(0);wallTilts=FloatArray(0)
-            wallContacts=emptyArray();wallFlights=emptyArray();wallGuides=emptyArray()
-            realisticGuides=emptyArray();realisticSpins=emptyArray()
-            physicsCourse=MechanicalCourseBuilder.build(tl.beats,stableGuideRadius().toDouble(),tl.seed,studioOptions.physicsV2,DoubleArray(tl.beats.size){tl.impactAt(it)},tl.music,tl.pathStyle,tl.pathDesign)
-            if(studioOptions.physicsV2.musicFirst || studioOptions.physicsV2.adaptiveMusic) persistentHardware=physicsCourse?.let{PersistentHardware(it)}
-            android.util.Log.i("BeatBallPhysicsV2",physicsV2Status())
-            return
-        }
+        physicsCourse=null;floorCourse=null;persistentHardware=null;floorHardware=null
         val startedNs=System.nanoTime()
         val n=tl.beats.size
         geometricWall=DirectionalPaths.supports(tl.pathStyle) || GenerativePaths.custom(tl.pathStyle,tl.pathDesign)
@@ -1662,7 +1707,7 @@ class FilamentStage(
     }
 
     private fun renderFloorHardware(course:PlanarPhysicsCourse,t:Double,cx:Float,cy:Float) {
-        val pieces=PlanarHardware.visible(course,t,cx.toDouble(),cy.toDouble(),physicsHardwareDistance)
+        val pieces=floorHardware?.visible(t,cx.toDouble(),cy.toDouble(),physicsHardwareDistance) ?: PlanarHardware.visible(course,t,cx.toDouble(),cy.toDouble(),physicsHardwareDistance)
         val keys=pieces.mapTo(HashSet<String>()){it.id}
         val iterator=worldHardware.entries.iterator()
         while(iterator.hasNext()){
@@ -1674,7 +1719,7 @@ class FilamentStage(
         }
         for(p in pieces){
             val e=worldHardware.getOrPut(p.id){
-                createRenderable(meshCyl,if(p.metal) metalRodMat else chromeRailMat,true,true).also{scene.addEntity(it)}
+                createRenderable(meshCyl,if(p.metal) metalRodMat else chromeRailMat,!course.adaptive,true).also{scene.addEntity(it)}
             }
             val ax=p.a.x.toFloat();val ay=p.a.y.toFloat();val az=Z_PAD_FRONT+p.a.z.toFloat()
             val bx=p.b.x.toFloat();val by=p.b.y.toFloat();val bz=Z_PAD_FRONT+p.b.z.toFloat()
@@ -2380,6 +2425,7 @@ class FilamentStage(
     private fun srgb(v: Int): Float = linearColors[v.coerceIn(0,255)]
 
     fun destroy() {
+        cancelPlanning();planningExecutor?.shutdownNow();onCourseStateChanged=null
         clearPersistentHardware()
         detachSurface()
         val em = EntityManager.get()
