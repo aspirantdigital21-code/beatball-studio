@@ -135,6 +135,7 @@ internal class PlanarPhysicsCourse private constructor(
             val anchors=ArrayList<MusicContactClock.Note>()
             var cursor=0
             while(cursor<raw.size){
+                if(Thread.currentThread().isInterrupted)throw java.util.concurrent.CancellationException()
                 val a=raw[cursor];anchors.add(a)
                 // Combine consecutive soft intervals into one physical slider.
                 // Interior notes stay in the soundtrack, not fabricated impacts.
@@ -160,6 +161,7 @@ internal class PlanarPhysicsCourse private constructor(
                 for(blend in doubleArrayOf(0.0,.20,.40,.60,.80,1.0)){
                     val points=ArrayList<GenerativePaths.Point>()
                     for((i,e) in anchors.withIndex()){
+                        if(Thread.currentThread().isInterrupted)throw java.util.concurrent.CancellationException()
                         val prev=anchors.getOrNull(i-1)
                         val gap=if(prev==null)0.0 else e.t-prev.t
                         val pause=prev!=null && (quiet(prev.t,e.t) || (gap>.9 && (!options.advanced || map==null || map.frameAt((prev.t+e.t)/2)?.quiet==true)))
@@ -180,6 +182,7 @@ internal class PlanarPhysicsCourse private constructor(
             val route=planRoute()?:return null
             var machineIndex=0
             for((i,e) in anchors.withIndex()){
+                if(Thread.currentThread().isInterrupted)throw java.util.concurrent.CancellationException()
                 val prev=pads.lastOrNull()
                 val gap=if(prev==null)0.0 else e.t-prev.time
                 val kind=selected?.get(e.beat)?.kind?:MusicKind.ATTACK
@@ -237,6 +240,7 @@ internal class PlanarPhysicsCourse private constructor(
                         hypot(p.x-pads[j].x,p.y-pads[j].y)>=minClearance}
                 }
                 for(i in 1 until transfers.size){
+                    if(Thread.currentThread().isInterrupted)throw java.util.concurrent.CancellationException()
                     val left=transfers[i-1];val right=transfers[i]
                     if(left.mode!=Mode.CURVED_ROLL || right.mode!=Mode.CURVED_ROLL)continue
                     val a=atan2(left.b.y-left.a.y,left.b.x-left.a.x)
