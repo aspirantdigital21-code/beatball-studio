@@ -110,7 +110,7 @@ object VideoExporter {
         req: Request,
         onProgress: (Float) -> Unit
     ): Uri {
-        val safeDuration = if(req.studioOptions.physicsV2.enabled && req.studioOptions.physicsV2.musicFirst && req.audioUri!=null) req.durationSec.coerceAtLeast(1.0/req.fps)
+        val safeDuration = if(req.studioOptions.physicsV2.enabled && (req.studioOptions.physicsV2.musicFirst || req.studioOptions.physicsV2.adaptiveMusic) && req.audioUri!=null) req.durationSec.coerceAtLeast(1.0/req.fps)
             else max(2.0, req.durationSec)
         val totalFrames = ceil(safeDuration * req.fps).toInt().coerceAtLeast(1)
 
