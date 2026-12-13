@@ -74,7 +74,7 @@ object NativeMusicComposer {
             val b=bar*4.0
             val sec=sections.firstOrNull { PocketScoreImporter.sample(b,bpm,RATE)<it.endSample }?.name
             val power=when(sec){"Intro","Outro"->.65;"Verse"->.82;"Drop"->1.0;else->.92}
-            val scene=plan?.scenes?.getOrNull((bar*(plan.scenes.size)/bars).coerceAtMost(plan.scenes.lastIndex))
+            val scene=plan?.let { p -> p.scenes.getOrNull((bar*p.scenes.size/bars).coerceAtMost(p.scenes.lastIndex)) }
             val progression=intArrayOf(0,3,4,0)
             val chord=scene?.chords?.takeIf{it.isNotEmpty()}?.let{it[bar%it.size]} ?: degree(progression[bar%4])
             val lead=profile.lead
@@ -121,7 +121,7 @@ object NativeMusicComposer {
                 val release=if(i<duration)1.0 else max(0.0,1.0-(i-duration)/(RATE/15.0))
                 val y=when(n.instrument){
                     "kick","dhol_low" -> sin(2*PI*(52*t+2.5*(1-exp(-35*t))))*exp(-18*t)
-                    "hat","snare","rim","tabla" -> ((rng.nextDouble()*2-1)*.56+sin(2*PI*180*t)*.44)*exp(-if(n.instrument=="hat")55*t else 20*t)
+                    "hat","snare","rim","tabla" -> ((rng.nextDouble()*2-1)*.56+sin(2*PI*180*t)*.44)*exp(-(if(n.instrument=="hat")55*t else 20*t))
                     "pad","strings","bansuri" -> (sin(phase)+.22*sin(2*phase)+.06*sin(3*phase))*.75
                     "bass" -> (sin(phase)+.25*sin(2*phase))*.8
                     "synth","chip","reed","brass","harmonium" -> (sin(phase)+.32*sin(3*phase)+.15*sin(5*phase))*.68
