@@ -101,6 +101,8 @@ internal object GeminiMusicComposer {
             previous.notes.filterNot{allowed(part,it.role)}
         }
         val chunks=(total+chunk-1)/chunk
+        var chosen=model
+        var structured=true
         for(index in 0 until chunks){
             check();progress(index+1,chunks)
             val offset=index*chunk;val end=min(total,offset+chunk);val ticks=end-offset
@@ -119,8 +121,6 @@ internal object GeminiMusicComposer {
                 if(generated.isNotEmpty()) appendLine("Prior section tail (role/instrument: relativeTick,pitch,duration,velocity): "+context(generated,max(0L,from-RATE*4L),from,bpm,65))
                 if(fixed.isNotEmpty())appendLine("Unchanged accompaniment in this section (relative ticks): "+context(fixed,from,to,bpm,150))
             }
-            var chosen=model
-            var structured=true
             val response=run {
                 var result:JSONObject?=null
                 var last:GeminiPlanner.RequestError?=null
