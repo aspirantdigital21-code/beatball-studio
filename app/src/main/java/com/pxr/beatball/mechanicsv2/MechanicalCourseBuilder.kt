@@ -150,8 +150,12 @@ internal object MechanicalCourseBuilder {
     }
     private fun attempt(beats:DoubleArray,radius:Double,seed:Long,options:PhysicsOptions,weights:DoubleArray,music:MusicMap?=null,strictQuiet:Boolean=false,fast:Boolean=false,path:PathStyle?=null,design:PathDesign=PathDesign(),conservative:Boolean=false):PhysicsCourse? {
         if(!options.enabled || beats.size<2 || radius<=0) return null
-        val rawEvents=if(options.musicSync && options.compact) MusicContactClock.contacts(beats,weights,radius,fast).map{Event(it.t,it.beat)} else events(beats)
         val director=if(options.adaptiveMusic && music!=null)AdaptiveMusicDirector(music) else null
+        val priorities=if(director!=null && music!=null){
+            val byTime=music.notes.groupBy{it.time}
+            DoubleArray(beats.size){i->byTime[beats[i]]?.maxOfOrNull{director.priority(it)} ?: weights.getOrElse(i){1.0}}
+        } else weights
+        val rawEvents=if(options.musicSync && options.compact) MusicContactClock.contacts(beats,priorities,radius,fast).map{Event(it.t,it.beat)} else events(beats)
         val events=if(director!=null) rawEvents.filter{!director.isQuiet(it.t)} else if(strictQuiet && music!=null) rawEvents.filter{e->e.beat>=0 || music.silence.none{e.t in it.start..it.end}} else rawEvents
         if(events.size<2) return null
         val travels=ArrayList<Travel>();val pads=ArrayList<ContactPad>();val rails=ArrayList<RollingGuide>()
