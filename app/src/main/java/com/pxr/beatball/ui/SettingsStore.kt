@@ -2,6 +2,8 @@ package com.pxr.beatball.ui
 
 import android.content.Context
 import com.pxr.beatball.engine.PathStyle
+import com.pxr.beatball.engine.PathMode
+import com.pxr.beatball.engine.PathDesign
 import com.pxr.beatball.theme.styles.*
 import com.pxr.beatball.audio.BeatDetector.HitMode
 import com.pxr.beatball.render.SceneFilter
@@ -70,6 +72,19 @@ class SettingsStore(context: Context) {
         set(value) { prefs.edit().putInt("studioTab",value.coerceIn(0,7)).apply() }
     fun studioScroll(tab:Int)=prefs.getInt("studioScrollV2_$tab",0).coerceAtLeast(0)
     fun saveStudioScroll(tab:Int,y:Int) { prefs.edit().putInt("studioScrollV2_$tab",y.coerceAtLeast(0)).apply() }
+    var pathMode:PathMode
+        get()=option("pathMode",PathMode.PRESET)
+        set(value){prefs.edit().putString("pathMode",value.name).apply()}
+    var pathVariation:Int
+        get()=prefs.getInt("pathVariation",65).coerceIn(0,100)
+        set(value){prefs.edit().putInt("pathVariation",value.coerceIn(0,100)).apply()}
+    var secondaryPath:PathStyle
+        get()=option("secondaryPath",PathStyle.WAVE)
+        set(value){prefs.edit().putString("secondaryPath",value.name).apply()}
+    var pathSeedLocked:Boolean
+        get()=prefs.getBoolean("pathSeedLocked",false)
+        set(value){prefs.edit().putBoolean("pathSeedLocked",value).apply()}
+    val pathDesign get()=PathDesign(pathMode,pathVariation,secondaryPath)
     var pathStyle: PathStyle
         get() = path
         set(value) { path = value }
