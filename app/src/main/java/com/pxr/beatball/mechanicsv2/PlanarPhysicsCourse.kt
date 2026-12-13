@@ -21,8 +21,9 @@ internal class PlanarPhysicsCourse private constructor(
         val i=index(t)
         if(i<0) {
             val a=pads.first()
-            val dt=(a.time-t).coerceIn(0.0,.45)
-            return Pose(a.x,a.y,4.9*dt*dt,0.0,0.0)
+            val remaining=(a.time-t).coerceIn(0.0,.45)
+            val elapsed=.45-remaining
+            return Pose(a.x,a.y,4.9*(.45*.45-elapsed*elapsed),-a.y/radius,a.x/radius)
         }
         if(i>=transfers.size) {
             val a=pads.last()
@@ -43,7 +44,7 @@ internal class PlanarPhysicsCourse private constructor(
             if(!options.enabled || radius<=0)return null
             val map=tl.music
             if(options.musicFirst && map==null)return null
-            val music=if(options.musicFirst)map?.select(options.musicMode,options.noteSensitivity) else null
+            val music=if(options.musicFirst)map?.let { m -> m.select(options.musicMode,options.noteSensitivity).filter{n->m.silence.none{n.time>it.start+.04 && n.time<it.end-.04}} } else null
             val times=music?.map{it.time}?.toDoubleArray()?:tl.beats
             val weights=music?.map{it.strength}?.toDoubleArray()?:DoubleArray(times.size){tl.impactAt(it)}
             if(times.size<2)return null
