@@ -38,10 +38,14 @@ internal object PlanarHardware {
                 val len=hypot(dx,dy).coerceAtLeast(1e-9)
                 return Point(p.x-dy/len*side*sign,p.y+dx/len*side*sign,z)
             }
-            val segments=if(adaptive) ceil(tr.length*8).toInt().coerceIn(8,20) else 24
+            val segments=if(adaptive) ceil(tr.length*10).toInt().coerceIn(10,24) else 24
             for(sign in listOf(-1,1))for(k in 0 until segments){
                 val p=wire(k.toDouble()/segments,sign);val q=wire((k+1.0)/segments,sign)
-                rod("curve:$sign:$k",p,q,rr)
+                if(adaptive){
+                    val dx=q.x-p.x;val dy=q.y-p.y;val len=hypot(dx,dy).coerceAtLeast(1e-9)
+                    val overlap=.008
+                    rod("curve:$sign:$k",p.copy(x=p.x-dx/len*overlap,y=p.y-dy/len*overlap),q.copy(x=q.x+dx/len*overlap,y=q.y+dy/len*overlap),rr)
+                } else rod("curve:$sign:$k",p,q,rr)
                 if(k%8==0)rod("curve:$sign:foot:$k",p.copy(z=baseZ),p,.024,true)
             }
             return out
