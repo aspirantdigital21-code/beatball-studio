@@ -25,10 +25,10 @@ internal class PlanarPhysicsCourse private constructor(
             val dt=b.time-launch
             return when(mode){
                 Mode.HINGE -> {
-                    // Rigid rocker about a fixed transverse pivot, +/- 30 degrees.
+                    // Horizontal hinged swing arm about a fixed floor pivot.
                     val angle=(q-.5)*PI/3
-                    val d=length*sin(angle)
-                    Point(midX+dx/length*d,midY+dy/length*d,length*(cos(angle)-cos(PI/6)))
+                    val d=length*sin(angle);val side=length*(cos(angle)-cos(PI/6))
+                    Point(midX+dx/length*d-dy/length*side,midY+dy/length*d+dx/length*side,0.0)
                 }
                 Mode.ROTARY -> {
                     // Raised half-turn wheel in the vertical travel plane.
@@ -36,12 +36,12 @@ internal class PlanarPhysicsCourse private constructor(
                     Point(midX-dx*.5*cos(angle),midY-dy*.5*cos(angle),half*sin(angle))
                 }
                 Mode.WHEEL -> {
-                    // A complete turn followed by a half-turn transfer. Keep the
-                    // circular path above the floor using an elevated support.
+                    // Floor-parallel wheel: one full turn plus a half turn,
+                    // with a raised retaining cup during its circuit.
                     val angle=3*PI*q
                     val ramp=sin(PI*q).pow(2)
-                    Point(midX-dx*.5*cos(angle),midY-dy*.5*cos(angle),
-                        max(0.0,half*abs(sin(angle))+.18*ramp))
+                    Point(midX-dx*.5*cos(angle)-dy*.5*sin(angle),
+                        midY-dy*.5*cos(angle)+dx*.5*sin(angle),.22*ramp)
                 }
                 Mode.ELEVATOR -> {
                     // Lift, translate on the raised shuttle, then lower to dock.
