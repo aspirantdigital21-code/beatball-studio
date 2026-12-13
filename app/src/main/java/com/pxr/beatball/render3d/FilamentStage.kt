@@ -926,7 +926,7 @@ class FilamentStage(
     internal fun mechanicalEvents(offset: Double): List<MechanicalAudio.Event> {
         if(floorRequested) return floorCourse?.let { course ->
             val director=if(studioOptions.physicsV2.adaptiveMusic)timeline.music?.let{AdaptiveMusicDirector(it)} else null
-            course.pads.filter{director?.isQuiet(it.time)!=true}.map { p ->
+            course.pads.filter{director?.isQuiet(it.time)!=true && course.isImpactPad(course.index(it.time))}.map { p ->
                 val incoming=course.transfers.getOrNull(course.index(p.time)-1)
                 val kind=when(incoming?.mode){
                     PlanarPhysicsCourse.Mode.ROLL,PlanarPhysicsCourse.Mode.CURVED_ROLL,PlanarPhysicsCourse.Mode.CONVEYOR -> MechanicalAudio.Kind.ROLL
@@ -1155,7 +1155,7 @@ class FilamentStage(
         val lastPhysical=if(lab?.advanced==true) lab.lastContact(t) else null
         val capture=if(lab?.advanced==true) lab.lastCapture(t) else null
         val musicCue=lab?.lastMusicCue(t)
-        val floorHit=floor?.pads?.getOrNull(floor.index(t))
+        val floorHit=floor?.pads?.getOrNull(floor.index(t))?.takeIf{floor.isImpactPad(floor.index(t))}
         val adaptiveQuiet=studioOptions.physicsV2.adaptiveMusic && timeline.music?.let{m->m.frameAt(t)?.quiet==true || m.silence.any{t in it.start..it.end}}==true
         val pulse = if(adaptiveQuiet)0.0 else if(floor!=null) {
             if(timeline.music?.frameAt(t)?.quiet==true)0.0
@@ -1631,7 +1631,7 @@ class FilamentStage(
 
     private fun renderFloorPhysics(course:PlanarPhysicsCourse,t:Double,cx:Float,cy:Float,accent:Int) {
         val palette=padPreset?.colors ?: theme.pad.colors
-        val visible=course.pads.filter{abs(it.x-cx)<9 && abs(it.y-cy)<13}
+        val visible=course.pads.filter{course.isImpactPad(course.index(it.time)) && abs(it.x-cx)<9 && abs(it.y-cy)<13}
             .sortedBy{hypot(it.x-cx,it.y-cy)}.take(PAD_POOL).sortedBy{it.time}
         val lm=engine.lightManager;val hit=lm.getInstance(hitLightEntity)
         if(hit!=0)lm.setIntensity(hit,0f)
