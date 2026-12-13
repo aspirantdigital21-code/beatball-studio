@@ -130,7 +130,7 @@ internal class PlanarPhysicsCourse private constructor(
                 val steer=GenerativePaths.steer(tl.pathStyle,tl.pathDesign,tl.seed,i,e.t,map)
                 val minClearance=max(.62,radius*2+.20)
                 val step=max(.76,min(1.6,span*1.55*steer.intensity))
-                val q=GenerativePaths.next(route,steer.angle,step,minClearance)
+                val q=GenerativePaths.next(route,steer.angle,step,minClearance,max(1.7,span*4.0))
                 if(!q.x.isFinite())return null
                 if(prev!=null && hypot(q.x-prev.x,q.y-prev.y)>max(1.7,span*4.0))return null
                 route.add(q)
