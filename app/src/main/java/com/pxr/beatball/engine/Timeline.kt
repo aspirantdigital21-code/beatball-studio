@@ -2,7 +2,7 @@ package com.pxr.beatball.engine
 
 import kotlin.math.*
 
-class Timeline(input: DoubleArray, val pathStyle: PathStyle = PathStyle.CLASSIC, val seed: Long = 12345L, strengths: DoubleArray? = null, val score: GeneratedScore? = null, val music: com.pxr.beatball.audio.MusicMap? = null) {
+class Timeline(input: DoubleArray, val pathStyle: PathStyle = PathStyle.CLASSIC, val seed: Long = 12345L, strengths: DoubleArray? = null, val score: GeneratedScore? = null, val music: com.pxr.beatball.audio.MusicMap? = null, val pathDesign: PathDesign = PathDesign()) {
     val beats = input.copyOf()
     data class Pad(val x: Double, val y: Double, val rotation: Double, val colorIndex: Int)
     class Position(var x: Double = 0.0, var y: Double = 0.0, var z: Double = 0.0)
@@ -11,11 +11,11 @@ class Timeline(input: DoubleArray, val pathStyle: PathStyle = PathStyle.CLASSIC,
     init {
         require(beats.all { it.isFinite() })
         require((1 until beats.size).all { beats[it] > beats[it - 1] })
-        pads = PathLayout.build(beats, pathStyle, seed, score)
+        pads = if(GenerativePaths.custom(pathStyle,pathDesign)) GenerativePaths.layout(beats,pathStyle,seed,pathDesign,music) else PathLayout.build(beats, pathStyle, seed, score)
     }
 
     fun motionAfter(index: Int): Motion {
-        if (DirectionalPaths.supports(pathStyle)) return Motion.BOUNCE
+        if (DirectionalPaths.supports(pathStyle) || GenerativePaths.custom(pathStyle,pathDesign)) return Motion.BOUNCE
         val hits = score?.hits
         if (hits == null) {
             if (pathStyle != PathStyle.CLASSIC && index in 0 until beats.lastIndex) {
