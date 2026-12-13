@@ -27,6 +27,24 @@ internal object PlanarHardware {
         val u=(outside/.14).coerceIn(0.0,1.0)
         val dock=head.copy(z=head.z-.15*u*u*(3-2*u))
         val baseZ=-.24
+        if(tr.mode==Mode.CURVED_ROLL){
+            val rr=.035;val side=r*.66
+            val z=r-sqrt((r+rr)*(r+rr)-side*side)
+            fun wire(q:Double,sign:Int):Point {
+                val p=tr.curveAt(q)
+                val before=tr.curveAt((q-.001).coerceAtLeast(0.0))
+                val after=tr.curveAt((q+.001).coerceAtMost(1.0))
+                val dx=after.x-before.x;val dy=after.y-before.y
+                val len=hypot(dx,dy).coerceAtLeast(1e-9)
+                return Point(p.x-dy/len*side*sign,p.y+dx/len*side*sign,z)
+            }
+            for(sign in listOf(-1,1))for(k in 0 until 24){
+                val p=wire(k/24.0,sign);val q=wire((k+1)/24.0,sign)
+                rod("curve:$sign:$k",p,q,rr)
+                if(k%8==0)rod("curve:$sign:foot:$k",p.copy(z=baseZ),p,.024,true)
+            }
+            return out
+        }
         if(tr.mode==Mode.ROLL){
             val rr=.035;val side=r*.66
             val z=r-sqrt((r+rr)*(r+rr)-side*side)
