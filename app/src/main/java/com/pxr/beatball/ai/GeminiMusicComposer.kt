@@ -45,15 +45,22 @@ internal object GeminiMusicComposer {
         require(result.size in 1..1600){"Invalid section density"}
         return result.sortedBy{it.startSample}
     }
-    private fun schema():JSONObject {
+    /** Keep the constrained-decoding grammar small. All bounds and instrument
+     * allowlists are enforced by decodeTracks, not the remote grammar. */
+    internal fun schema():JSONObject {
         fun type(t:String)=JSONObject().put("type",t)
         fun obj(vararg fields:Pair<String,JSONObject>)=type("OBJECT").put("properties",JSONObject(fields.toMap()))
             .put("required",JSONArray(fields.map{it.first}))
-        fun arr(item:JSONObject,min:Int,max:Int)=type("ARRAY").put("items",item).put("minItems",min).put("maxItems",max)
-        val event=arr(type("INTEGER"),6,6)
-        val track=obj("instrument" to type("STRING").put("enum",JSONArray((pitched+drums).sorted())),
-            "role" to type("STRING").put("enum",JSONArray(roles)), "notes" to arr(event,1,600))
-        return obj("tracks" to arr(track,1,16))
+        fun arr(item:JSONObject)=type("ARRAY").put("items",item)
+        val event=arr(type("INTEGER"))
+        val track=obj("instrument" to type("STRING"),"role" to type("STRING"),"notes" to arr(event))
+        return obj("tracks" to arr(track))
+    }
+    internal fun requestBody(prompt:String,structured:Boolean):JSONObject {
+        val cfg=JSONObject().put("responseMimeType","application/json").put("maxOutputTokens",16384)
+        if(structured)cfg.put("responseSchema",schema())
+        return JSONObject().put("contents",JSONArray().put(JSONObject().put("parts",JSONArray().put(JSONObject().put("text",prompt)))))
+            .put("generationConfig",cfg)
     }
     private fun parse(response:JSONObject):List<Track> {
         val candidate=response.getJSONArray("candidates").getJSONObject(0)
@@ -105,23 +112,36 @@ internal object GeminiMusicComposer {
                 appendLine("Genre: $style. BPM is fixed at $bpm. Duration: $seconds seconds. Variation seed: $seed. Complexity: $complexity.")
                 appendLine("Section ${index+1}/$chunks ($name), starts at absolute tick $offset. Return only this section, with local ticks 0 through ${ticks-1}. 96 ticks per beat, 384 per 4/4 bar. Do not quantize to eighth notes: use musical subdivisions and deliberate microtiming.")
                 appendLine("Each track has instrument, role and notes. Every note is [localStartTick,durationTicks,MIDIpitch,velocity,panPercent,bendCents]. Duration 1..1536, pitch 0..127, velocity 1..127, pan -100..100, bend -200..200. Rests are gaps, not notes. Use supported instrument IDs exactly. Pitched instruments: ${pitched.sorted().joinToString()}. Percussion: ${drums.sorted().joinToString()}.")
+                appendLine("""Return exactly one JSON object in this format: {"tracks":[{"instrument":"kalimba","role":"MELODY","notes":[[0,48,67,90,0,0]]}]}. This is a format example, not a melody to copy. Every event must have exactly six integer values. No Markdown or commentary.""")
                 appendLine("Write varied exact note events for all requested layers, not pattern names. Build recognizable hooks, contrast, deliberate silences and natural dynamics. Do not fill every instant. Keep total section below 450 events and each track below 200 events. End phrases naturally. Maintain coherence across sections.")
                 appendLine("Requested layers: "+when(part){Part.FULL->"MELODY, HARMONY, BASS, PERCUSSION as musically appropriate";Part.MELODY->"MELODY and HARMONY only";Part.RHYTHM->"BASS and PERCUSSION only"})
                 appendLine("User brief: $brief")
                 if(generated.isNotEmpty()) appendLine("Prior section tail (role/instrument: relativeTick,pitch,duration,velocity): "+context(generated,max(0L,from-RATE*4L),from,bpm,65))
                 if(fixed.isNotEmpty())appendLine("Unchanged accompaniment in this section (relative ticks): "+context(fixed,from,to,bpm,150))
             }
-            val body=JSONObject().put("contents",JSONArray().put(JSONObject().put("parts",JSONArray().put(JSONObject().put("text",prompt)))))
-                .put("generationConfig",JSONObject().put("responseMimeType","application/json")
-                    .put("responseSchema",schema()).put("maxOutputTokens",16384).put("temperature",.8))
             var chosen=model
-            val response=try { GeminiPlanner.request(key,chosen,"POST",body,maxChars=700000,readTimeoutMs=120000) }
-                catch(e:GeminiPlanner.RequestError){
-                    // Only retry when the selected model is unavailable, not for quota, billing or invalid keys.
-                    if(e.failure!=GeminiPlanner.Failure.MODEL || chosen==GeminiSettings.DEFAULT_MODEL)throw e
-                    chosen=GeminiSettings.DEFAULT_MODEL
-                    GeminiPlanner.request(key,chosen,"POST",body,maxChars=700000,readTimeoutMs=120000)
+            var structured=true
+            val response=run {
+                var result:JSONObject?=null
+                var last:GeminiPlanner.RequestError?=null
+                repeat(3){
+                    if(result==null){
+                        check()
+                        try{
+                            result=GeminiPlanner.request(key,chosen,"POST",requestBody(prompt,structured),
+                                maxChars=700000,readTimeoutMs=120000)
+                        }catch(e:GeminiPlanner.RequestError){
+                            last=e
+                            when {
+                                e.httpStatus==400 && structured -> structured=false
+                                e.failure==GeminiPlanner.Failure.MODEL && chosen!=GeminiSettings.DEFAULT_MODEL -> chosen=GeminiSettings.DEFAULT_MODEL
+                                else -> throw e
+                            }
+                        }
+                    }
                 }
+                result ?: throw requireNotNull(last)
+            }
             check()
             val parsed=try {decodeTracks(parse(response),offset,ticks,bpm,count,part)}
                 catch(e:GeminiPlanner.RequestError){throw e}
