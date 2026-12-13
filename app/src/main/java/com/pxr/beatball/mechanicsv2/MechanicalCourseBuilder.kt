@@ -123,12 +123,14 @@ internal object MechanicalCourseBuilder {
             val c=attempt(times,radius,seed,tuned,energy,music,true,true,path,design)
                 ?: attempt(times,radius,seed,tuned,energy,music,true,false,path,design)
                 ?: (if(options.adaptiveMusic) {
-                    recovery="conservative cadence"
-                    attempt(times,radius,seed,tuned.copy(rotary=false,hinges=false),energy,music,true,false,path,design,true)
+                    recovery="adaptive alternate layout"
+                    sequenceOf(seed xor 1L,seed+17L).mapNotNull{candidate->
+                        attempt(times,radius,candidate,tuned,energy,music,true,false,path,design)
+                    }.firstOrNull()
                 } else attempt(times,radius,seed,tuned,energy,music,false,false,path,design))
                 ?: (if(options.adaptiveMusic) {
-                    recovery="alternate wall layout"
-                    sequenceOf(seed xor 1L,seed+17L,seed+41L).mapNotNull{candidate->
+                    recovery="reduced-complexity adaptive layout"
+                    sequenceOf(seed,seed+41L).mapNotNull{candidate->
                         attempt(times,radius,candidate,tuned.copy(rotary=false,hinges=false),energy,music,true,false,path,design,true)
                     }.firstOrNull()
                 } else attempt(times,radius,seed,tuned.copy(compact=false),energy,music,false,false,path,design))
@@ -169,6 +171,7 @@ internal object MechanicalCourseBuilder {
         var nextGuide=0
         var poweredCount=0
         for(i in events.indices) {
+            if(Thread.currentThread().isInterrupted)throw java.util.concurrent.CancellationException()
             if(i<skipBefore) continue
             val e=events[i]
             val dt=if(i<events.lastIndex) events[i+1].t-e.t else .48
@@ -225,7 +228,7 @@ internal object MechanicalCourseBuilder {
                 (musicalFrame?.energy ?: 0.0)<.22 || dt>.62
             // Adaptive soft phrases may use a continuous open guide ending
             // exactly at the next scored note, without requiring an extra release cue.
-            if(!conservative && decision?.guide==true && i<events.lastIndex && e.beat>=0 && events[i+1].beat>=0 && dt in .25.. .85){
+            if(decision?.guide==true && i<events.lastIndex && e.beat>=0 && events[i+1].beat>=0 && dt in .25.. .85){
                 val nextDt=if(i+2<events.size)events[i+2].t-end else .48
                 val guides=listOfNotNull(ShapedRail.create(e.t,end,incoming,GuideProfile.SCOOP),
                     ShapedRail.create(e.t,end,incoming,GuideProfile.S_BEND),CurvedRail.create(e.t,end,incoming))
@@ -316,7 +319,7 @@ internal object MechanicalCourseBuilder {
                 if(admitted) continue
             }
             // Music mode may reserve an extra beat for a loop or rolling guide.
-            if(!conservative && options.musicSync && musicWantsRail && options.rails && e.beat>=0 && i<events.lastIndex && sinceRail>=(if(director!=null) 0 else 3) &&
+            if(options.musicSync && musicWantsRail && options.rails && e.beat>=0 && i<events.lastIndex && sinceRail>=(if(director!=null) 0 else 3) &&
                 (abs(incoming.p.x)<1.4 || incoming.p.x*incoming.v.x<0)) {
                 var admitted=false
                 val destinations=listOf(i+1,i+2).filter{it<events.size && events[it].beat>=0}
