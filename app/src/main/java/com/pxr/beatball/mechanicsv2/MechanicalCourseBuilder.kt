@@ -392,6 +392,7 @@ internal object MechanicalCourseBuilder {
                 else listOf(ElementKind.ANGLED_PAD)
             val targetVx=if(decision!=null) 1.25+1.3*decision.motion else if(music!=null) (if(note?.kind==MusicKind.MELODY) 1.6 else 1.7+.8*(musicalFrame?.rhythm ?: 0.0)) else if(options.compact) 1.7 else if(options.advanced) doubleArrayOf(1.65,2.4,3.1,2.0,2.8)[i%5] else 2.4
             val targetVy=if(decision!=null) .40+1.25*decision.motion else if(music!=null && note?.kind==MusicKind.MELODY) .65+(.65*(note?.strength ?: .5)) else if(options.musicSync && e.beat>=0) .65+1.45*weights.getOrElse(e.beat){1.0}.coerceIn(.25,1.0) else if(options.advanced) doubleArrayOf(.60,1.55,2.4,.85,1.8)[i%5] else 1.15
+            val upcomingGuide=director!=null && i+2<events.size && director.at(end,events[i+2].t).guide
             for(power in kinds) for(side in doubleArrayOf(aim,-aim)) for(vx in doubleArrayOf(2.4,2.0,2.8,1.6,3.2,3.7,1.25)) {
                 for(vy in doubleArrayOf(.75,1.15,.4,1.5,1.9,2.25,2.6,3.0)) {
                     if(vy>PhysicsIntegrator.G*dt*(if(options.advanced) .36 else .29)) continue
@@ -416,8 +417,7 @@ internal object MechanicalCourseBuilder {
                             if(clear(f,listOf(h))) {pad=h;break}
                         }
                     }
-                    val nextGuide=if(director!=null && i+2<events.size) director.at(end,events[i+2].t).guide else false
-                    val railEntryPenalty=if(nextGuide) abs(next.p.x)*.25+ (if(abs(next.v.x)<.7) 2.0 else 0.0) else 0.0
+                    val railEntryPenalty=if(upcomingGuide) abs(next.p.x)*.25+ (if(abs(next.v.x)<.7) 2.0 else 0.0) else 0.0
                     val c=railEntryPenalty+abs(next.p.x-(pathTarget?:0.0))*(if(steer!=null) .85 else if(options.compact) .55 else .25)+ (steer?.let{abs(vy-(1.5+.9*sin(it.angle)))*.25}?:0.0)+abs(vx-targetVx)*(if(options.compact) .40 else .18)+abs(vy-targetVy)*(if(options.advanced) .32 else .12)+
                         (if(side!=aim) 2.0 else 0.0)+abs(normal.x)*.15+(if(wantPower && !powered) 4.0 else 0.0)
                     if(c<cost) {cost=c;best=pad to f}
