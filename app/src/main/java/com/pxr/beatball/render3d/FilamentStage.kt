@@ -497,7 +497,7 @@ class FilamentStage(
         !studioOptions.physicsV2.enabled -> "Original engine"
         floorRequested -> floorCourse?.status() ?: "Planar Physics V2 • load music or choose more contact cues"
         timeline.beats.size<2 && (timeline.music?.notes?.size ?: 0)<2 -> "Physics V2 enabled • load a song"
-        physicsCourse==null -> "Physics V2 could not fit a safe course; choose Original or change beat detection"
+        physicsCourse==null -> if(studioOptions.physicsV2.adaptiveMusic) "Music Adaptive could not fit a safe wall course; try Planar or turn Adaptive off" else "Physics V2 could not fit a safe course; choose Original or change beat detection"
         else -> physicsCourse!!.status()
     }
     private var customPropChoices = emptyList<com.pxr.beatball.theme.styles.PropPreset>()
@@ -1156,7 +1156,8 @@ class FilamentStage(
         val capture=if(lab?.advanced==true) lab.lastCapture(t) else null
         val musicCue=lab?.lastMusicCue(t)
         val floorHit=floor?.pads?.getOrNull(floor.index(t))
-        val pulse = if(floor!=null) {
+        val adaptiveQuiet=studioOptions.physicsV2.adaptiveMusic && timeline.music?.let{m->m.frameAt(t)?.quiet==true || m.silence.any{t in it.start..it.end}}==true
+        val pulse = if(adaptiveQuiet)0.0 else if(floor!=null) {
             if(timeline.music?.frameAt(t)?.quiet==true)0.0
             else floorHit?.let{it.strength*exp(-(t-it.time).coerceAtLeast(0.0)*12.0)}?:0.0
         } else if(lab?.musicalMap?.frameAt(t)?.quiet==true) 0.0 else if(musicCue!=null) musicCue.strength*exp(-(t-musicCue.t).coerceAtLeast(0.0)*12.0) else if(lab?.advanced==true) max(lastPhysical?.let { exp(-(t-it.time).coerceAtLeast(0.0)*7.0)*(if(it.beat>=0) timeline.impactAt(it.beat) else .65) } ?: 0.0,
@@ -1639,7 +1640,7 @@ class FilamentStage(
             val x=p.x.toFloat();val y=p.y.toFloat()
             val color=palette[Math.floorMod(course.index(p.time),palette.size)]
             val age=t-p.time
-            val flash=if(age in 0.0.. .22 && timeline.music?.frameAt(t)?.quiet!=true) exp(-age*12).toFloat() else 0f
+            val flash=if(age in 0.0.. .22 && timeline.music?.frameAt(t)?.quiet!=true && !(studioOptions.physicsV2.adaptiveMusic && timeline.music?.silence?.any{t in it.start..it.end}==true)) exp(-age*12).toFloat() else 0f
             setTransform(slot.padEntity,x,y,Z_PAD_FRONT-PlanarContact.frontHeight(PadShape.DRUM_DISC),0f,0f,0f,.34f,.34f,.12f)
             placeMountingPair(slot,x,y,0f,0f,Z_PAD_FRONT-.12f,false)
             val preset=padPreset
@@ -1700,7 +1701,7 @@ class FilamentStage(
             val x=position.x.toFloat();val y=position.y.toFloat()
             val angle=Math.toDegrees(p.angleAt(t)).toFloat()
             val age=t-p.time
-            val flash=if(age in 0.0.. .22) exp(-age*12).toFloat() else 0f
+            val flash=if(age in 0.0.. .22 && (!studioOptions.physicsV2.adaptiveMusic || (p.beat>=0 && timeline.music?.frameAt(t)?.quiet!=true && timeline.music?.silence?.none{t in it.start..it.end}!=false))) exp(-age*12).toFloat() else 0f
             val col=palette[Math.floorMod(if(p.beat>=0) p.beat else i,palette.size)]
             setTransform(slot.padEntity,x,y,Z_PAD_FRONT,0f,0f,angle,.60f*p.sizeScale.toFloat(),.82f*p.sizeScale.toFloat(),.92f)
             // Single fixed pivot for hinged paddles; ordinary pads use two fixed rods.
