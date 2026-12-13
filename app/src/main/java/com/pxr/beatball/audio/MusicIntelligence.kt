@@ -18,18 +18,22 @@ data class MusicMap(val duration:Double,val notes:List<MusicalNote>,val frames:L
         if(frames.isEmpty()) return notes
         val threshold=.16+(100-sensitivity.coerceIn(0,100))*.0045
         val result=notes.filter { n ->
-            n.kind==MusicKind.PHRASE || (n.strength>=threshold && when(mode) {
+            val deepSilence=pocketScore!=null && silence.any { n.time>it.start+.04 && n.time<it.end-.04 }
+            !deepSilence && (n.kind==MusicKind.PHRASE || (n.strength>=threshold && when(mode) {
                 MusicMode.COMBINED -> true
                 MusicMode.MELODY -> n.kind==MusicKind.MELODY
                 MusicMode.RHYTHM -> n.kind==MusicKind.BASS || n.kind==MusicKind.PERCUSSION || n.kind==MusicKind.DROP
                 MusicMode.INSTRUMENTAL -> pocketScore!=null || n.kind!=MusicKind.MELODY
-            })
+            }))
+        }
+        fun priority(n:MusicalNote):Double = n.strength + if(pocketScore==null) 0.0 else when(n.kind) {
+            MusicKind.DROP -> .25; MusicKind.BASS,MusicKind.PERCUSSION -> .12; MusicKind.MELODY -> .09; else -> 0.0
         }
         val merged=ArrayList<MusicalNote>()
         for(n in result.sortedBy{it.time}) {
             val p=merged.lastOrNull()
             if(p!=null && n.time-p.time<.045) {
-                if(n.kind==MusicKind.PHRASE || (p.kind!=MusicKind.PHRASE && n.strength>p.strength)) merged[merged.lastIndex]=n
+                if(n.kind==MusicKind.PHRASE || (p.kind!=MusicKind.PHRASE && priority(n)>priority(p))) merged[merged.lastIndex]=n
             } else merged.add(n)
         }
         return merged
