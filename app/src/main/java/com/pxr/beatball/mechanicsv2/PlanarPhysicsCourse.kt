@@ -12,11 +12,16 @@ internal class PlanarPhysicsCourse private constructor(
     val pads:List<Pad>,val transfers:List<Transfer>,val radius:Double,val sourceNotes:Int,val duration:Double
 ) {
     data class Pad(val time:Double,val x:Double,val y:Double,val strength:Double,val kind:MusicKind)
-    enum class Mode { HOP, ROLL, HOLD_HOP, HINGE, ROTARY, ELEVATOR, CONVEYOR, WHEEL }
-    data class Transfer(val a:Pad,val b:Pad,val mode:Mode,val launch:Double) {
+    enum class Mode { HOP, ROLL, HOLD_HOP, HINGE, ROTARY, ELEVATOR, CONVEYOR, WHEEL, CURVED_ROLL }
+    data class Transfer(val a:Pad,val b:Pad,val mode:Mode,val launch:Double,val bend:Double=.12) {
         val length get()=hypot(b.x-a.x,b.y-a.y)
         val powered get()=mode in setOf(Mode.HINGE,Mode.ROTARY,Mode.ELEVATOR,Mode.CONVEYOR,Mode.WHEEL)
         fun progress(t:Double)=((t-launch)/(b.time-launch)).coerceIn(0.0,1.0)
+        fun curveAt(q:Double):Point {
+            val dx=b.x-a.x;val dy=b.y-a.y
+            val side=bend*sin(PI*q).pow(2)
+            return Point(a.x+dx*q-dy/length*side,a.y+dy*q+dx/length*side,0.0)
+        }
         fun center(t:Double):Point {
             val u=progress(t)
             val q=u*u*(3-2*u)
@@ -52,6 +57,7 @@ internal class PlanarPhysicsCourse private constructor(
                     val lift=h*min(ease(u/.25),ease((1-u)/.25))
                     Point(a.x+dx*travel,a.y+dy*travel,lift)
                 }
+                Mode.CURVED_ROLL -> curveAt(q)
                 Mode.CONVEYOR,Mode.ROLL -> Point(a.x+dx*q,a.y+dy*q,0.0)
                 else -> Point(a.x+dx*u,a.y+dy*u,4.9*(u*dt)*(dt-u*dt))
             }
@@ -65,7 +71,7 @@ internal class PlanarPhysicsCourse private constructor(
     private val sy=DoubleArray(pads.size)
     init {
         for(i in transfers.indices){
-            val tr=transfers[i];val rolling=tr.mode==Mode.ROLL
+            val tr=transfers[i];val rolling=tr.mode==Mode.ROLL || tr.mode==Mode.CURVED_ROLL
             sx[i+1]=sx[i]+if(rolling) -(tr.b.y-tr.a.y)/radius else 0.0
             sy[i+1]=sy[i]+if(rolling) (tr.b.x-tr.a.x)/radius else 0.0
         }
@@ -87,7 +93,7 @@ internal class PlanarPhysicsCourse private constructor(
             return Pose(a.x,a.y,0.0,sx.last(),sy.last())
         }
         val tr=transfers[i];val p=tr.center(t)
-        val f=if(tr.mode==Mode.ROLL) tr.progress(t).let{it*it*(3-2*it)} else 0.0
+        val f=if(tr.mode==Mode.ROLL || tr.mode==Mode.CURVED_ROLL) tr.progress(t).let{it*it*(3-2*it)} else 0.0
         return Pose(p.x,p.y,p.z,sx[i]+(sx[i+1]-sx[i])*f,sy[i]+(sy[i+1]-sy[i])*f)
     }
     fun status():String="Planar V2 • ${pads.size}/$sourceNotes music contacts • "+
@@ -95,11 +101,15 @@ internal class PlanarPhysicsCourse private constructor(
     companion object {
         fun build(tl:Timeline,radius:Double,options:PhysicsOptions):PlanarPhysicsCourse? {
             if(!options.enabled || radius !in .10.. .30)return null
+            if(options.adaptiveMusic && (!options.musicFirst || !options.rails))
+                return build(tl,radius,options.copy(musicFirst=true,rails=true))
             val map=tl.music
+            val director=if(options.adaptiveMusic && map!=null)AdaptiveMusicDirector(map) else null
             if(options.musicFirst && map==null)return null
             val music=if(options.musicFirst)map?.let { m -> m.select(options.musicMode,options.noteSensitivity).filter{n->m.silence.none{n.time>it.start+.04 && n.time<it.end-.04}} } else null
-            val times=music?.map{it.time}?.toDoubleArray()?:tl.beats
-            val weights=music?.map{it.strength}?.toDoubleArray()?:DoubleArray(times.size){tl.impactAt(it)}
+            val selected=music?.filter{director?.usable(it)!=false}
+            val times=selected?.map{it.time}?.toDoubleArray()?:tl.beats
+            val weights=selected?.map{it.strength}?.toDoubleArray()?:DoubleArray(times.size){tl.impactAt(it)}
             if(times.size<2)return null
             val raw=MusicContactClock.contacts(times,weights,radius,options.compact||options.musicFirst).filter{it.beat>=0}
             if(raw.size<2)return null
@@ -111,8 +121,8 @@ internal class PlanarPhysicsCourse private constructor(
             while(cursor<raw.size){
                 val a=raw[cursor];anchors.add(a)
                 val middle=raw.getOrNull(cursor+1);val end=raw.getOrNull(cursor+2)
-                val midKind=middle?.let{music?.get(it.beat)?.kind}
-                val canReserve=options.advanced && options.machines && anchors.size%5==1 && middle!=null && end!=null &&
+                val midKind=middle?.let{selected?.get(it.beat)?.kind}
+                val canReserve=(director==null || (middle!=null && end!=null && director.at(a.t,end.t).feel==AdaptiveMusicDirector.Feel.SUSTAIN)) && options.advanced && options.machines && anchors.size%5==1 && middle!=null && end!=null &&
                     end.t-a.t in .85..1.6 && midKind!=MusicKind.DROP && midKind!=MusicKind.PERCUSSION &&
                     weights[middle.beat]<.92 && !quiet(a.t,end.t)
                 cursor+=if(canReserve)2 else 1
@@ -130,8 +140,9 @@ internal class PlanarPhysicsCourse private constructor(
                         val gap=if(prev==null)0.0 else e.t-prev.t
                         val pause=prev!=null && (quiet(prev.t,e.t) || (gap>.9 && (!options.advanced || map==null || map.frameAt((prev.t+e.t)/2)?.quiet==true)))
                         val span=if(pause)min(.55,gap) else gap
-                        val steer=GenerativePaths.steer(tl.pathStyle,tl.pathDesign,tl.seed,i,e.t,map)
-                        val step=max(.76,min(1.6,span*1.55*steer.intensity))
+                        val decision=prev?.let{director?.at(it.t,e.t)}
+                        val steer=GenerativePaths.steer(decision?.family ?: tl.pathStyle,tl.pathDesign,tl.seed,i,e.t,map)
+                        val step=max(.76,min(1.6,span*1.55*steer.intensity*(decision?.motion ?: 1.0)))
                         val corridor=-PI/2+.42*sin(steer.angle)+.16*cos(i*.47)
                         val delta=atan2(sin(corridor-steer.angle),cos(corridor-steer.angle))
                         val q=GenerativePaths.next(points,steer.angle+blend*delta,step,minClearance,max(1.7,span*4.0))
@@ -147,7 +158,7 @@ internal class PlanarPhysicsCourse private constructor(
             for((i,e) in anchors.withIndex()){
                 val prev=pads.lastOrNull()
                 val gap=if(prev==null)0.0 else e.t-prev.time
-                val kind=music?.get(e.beat)?.kind?:MusicKind.ATTACK
+                val kind=selected?.get(e.beat)?.kind?:MusicKind.ATTACK
                 val pause=prev!=null && (quiet(prev.time,e.t) || (gap>.9 && (!options.advanced || map==null || (map.frameAt((prev.time+e.t)/2)?.quiet==true))))
                 val launch=if(prev==null)e.t else if(pause)max(prev.time,e.t-.55) else prev.time
                 val span=e.t-launch
@@ -163,7 +174,11 @@ internal class PlanarPhysicsCourse private constructor(
                     if(options.advanced && options.machines && gap>=.95 && length/gap<2.0)feasible.add(Mode.ELEVATOR)
                     if(options.advanced && options.machines && gap>=.48 && length/gap<2.8)feasible.add(Mode.CONVEYOR)
                     if(options.advanced && options.rotary && options.machines && gap>=2.8 && length/gap<.65)feasible.add(Mode.WHEEL)
+                    val decision=director?.at(prev.time,e.t)
                     var mode=when{
+                        decision?.feel==AdaptiveMusicDirector.Feel.SILENCE -> Mode.HOLD_HOP
+                        decision?.guide==true && gap>=.32 -> Mode.CURVED_ROLL
+                        decision?.impact==true && gap<=1.0 -> Mode.HOP
                         pause->Mode.HOLD_HOP
                         feasible.isNotEmpty() && (i%2==0 || gap>.9)->{
                             val all=listOf(Mode.ROTARY,Mode.ELEVATOR,Mode.HINGE,Mode.CONVEYOR,Mode.WHEEL)
@@ -177,7 +192,7 @@ internal class PlanarPhysicsCourse private constructor(
                     }
                     var tr=Transfer(prev,p,mode,if(mode==Mode.HOLD_HOP)max(prev.time,e.t-.55) else launch)
                     // Reject swept powered excursions near other contact pads.
-                    if(tr.powered && (1..39).any{k->
+                    if((tr.powered || tr.mode==Mode.CURVED_ROLL) && (1..39).any{k->
                         val h=tr.center(tr.launch+(p.time-tr.launch)*k/40)
                         pads.dropLast(1).any{old->hypot(h.x-old.x,h.y-old.y)<minClearance}
                     }) {
