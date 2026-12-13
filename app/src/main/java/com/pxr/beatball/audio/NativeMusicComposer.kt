@@ -112,21 +112,16 @@ object NativeMusicComposer {
             check()
             val duration=(n.endSample-n.startSample).toInt()
             val len=min(count-n.startSample.toInt(),duration+if(n.role==PocketRole.PERCUSSION)0 else RATE/15)
-            val freq=440.0*2.0.pow((n.pitch-69)/12.0)
+            val freq=440.0*2.0.pow((n.pitch-69+n.bendCents/100.0)/12.0)
             val gain=n.velocity/127.0*when(n.role){PocketRole.MELODY->.35;PocketRole.BASS->.22;PocketRole.PERCUSSION->.24;else->.12}
-            val gl=gain*sqrt((1-n.pan)/2); val gr=gain*sqrt((1+n.pan)/2)
+            val gl=gain*sqrt((1-n.pan)/2);val gr=gain*sqrt((1+n.pan)/2)
+            val attackTime=InstrumentVoices.attack(n.instrument,n.role)
             for(i in 0 until len){
+                if(i%8192==0)check()
                 val t=i.toDouble()/RATE;val phase=2*PI*freq*t
-                val attack=min(1.0,t/(if(n.role==PocketRole.HARMONY).04 else .004))
-                val release=if(i<duration)1.0 else max(0.0,1.0-(i-duration)/(RATE/15.0))
-                val y=when(n.instrument){
-                    "kick","dhol_low" -> sin(2*PI*(52*t+2.5*(1-exp(-35*t))))*exp(-18*t)
-                    "hat","snare","rim","tabla" -> ((rng.nextDouble()*2-1)*.56+sin(2*PI*180*t)*.44)*exp(-(if(n.instrument=="hat")55*t else 20*t))
-                    "pad","strings","bansuri" -> (sin(phase)+.22*sin(2*phase)+.06*sin(3*phase))*.75
-                    "bass" -> (sin(phase)+.25*sin(2*phase))*.8
-                    "synth","chip","reed","brass","harmonium" -> (sin(phase)+.32*sin(3*phase)+.15*sin(5*phase))*.68
-                    else -> (sin(phase)+.24*sin(2.01*phase)*exp(-9*t)+.10*sin(3.7*phase)*exp(-18*t))*exp(-3.8*t)
-                }*attack*release
+                val attack=min(1.0,t/attackTime)
+                val release=if(i<duration) min(1.0,(duration-i)/(RATE*.008)) else 0.0
+                val y=InstrumentVoices.sample(n.instrument,phase,t,rng.nextDouble()*2-1)*attack*release
                 val k=n.startSample.toInt()+i
                 left[k]+=(y*gl).toFloat();right[k]+=(y*gr).toFloat()
             }
