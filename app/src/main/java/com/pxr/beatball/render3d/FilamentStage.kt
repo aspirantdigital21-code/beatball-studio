@@ -551,7 +551,7 @@ class FilamentStage(
             wallContacts=emptyArray();wallFlights=emptyArray();wallGuides=emptyArray()
             realisticGuides=emptyArray();realisticSpins=emptyArray()
             physicsCourse=MechanicalCourseBuilder.build(tl.beats,stableGuideRadius().toDouble(),tl.seed,studioOptions.physicsV2,DoubleArray(tl.beats.size){tl.impactAt(it)},tl.music,tl.pathStyle,tl.pathDesign)
-            if(studioOptions.physicsV2.musicFirst) persistentHardware=physicsCourse?.let{PersistentHardware(it)}
+            if(studioOptions.physicsV2.musicFirst || studioOptions.physicsV2.adaptiveMusic) persistentHardware=physicsCourse?.let{PersistentHardware(it)}
             android.util.Log.i("BeatBallPhysicsV2",physicsV2Status())
             return
         }
@@ -925,10 +925,11 @@ class FilamentStage(
     /** Foley events from the retained wall guides, not the requested guides that may have been rejected. */
     internal fun mechanicalEvents(offset: Double): List<MechanicalAudio.Event> {
         if(floorRequested) return floorCourse?.let { course ->
-            course.pads.map { p ->
+            val director=if(studioOptions.physicsV2.adaptiveMusic)timeline.music?.let{AdaptiveMusicDirector(it)} else null
+            course.pads.filter{director?.isQuiet(it.time)!=true}.map { p ->
                 val incoming=course.transfers.getOrNull(course.index(p.time)-1)
                 val kind=when(incoming?.mode){
-                    PlanarPhysicsCourse.Mode.ROLL,PlanarPhysicsCourse.Mode.CONVEYOR -> MechanicalAudio.Kind.ROLL
+                    PlanarPhysicsCourse.Mode.ROLL,PlanarPhysicsCourse.Mode.CURVED_ROLL,PlanarPhysicsCourse.Mode.CONVEYOR -> MechanicalAudio.Kind.ROLL
                     PlanarPhysicsCourse.Mode.ROTARY,PlanarPhysicsCourse.Mode.WHEEL,PlanarPhysicsCourse.Mode.ELEVATOR -> MechanicalAudio.Kind.TUBE
                     else -> MechanicalAudio.Kind.METAL
                 }
@@ -936,7 +937,8 @@ class FilamentStage(
             }
         }.orEmpty()
         if (physicsRequested) return physicsCourse?.let { course ->
-            if(course.musicCues.isNotEmpty()) return course.musicCues.filter { it.scored || course.musicalMap?.frameAt(it.t)?.quiet!=true }.map {
+            val director=if(studioOptions.physicsV2.adaptiveMusic)course.musicalMap?.let{AdaptiveMusicDirector(it)} else null
+            if(course.musicCues.isNotEmpty()) return course.musicCues.filter { if(director!=null)it.scored && !director.isQuiet(it.t) else it.scored || course.musicalMap?.frameAt(it.t)?.quiet!=true }.map {
                 val kind=when(it.kind) {
                     "rail entry" -> MechanicalAudio.Kind.TUBE
                     "rail exit" -> MechanicalAudio.Kind.ROLL
