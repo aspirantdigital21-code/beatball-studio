@@ -266,6 +266,11 @@ class MainActivity : AppCompatActivity() {
         settings=SettingsStore(this); sensitivity=settings.sensitivity*.05
         player=PlayerController(this){sync()}
         val root=FrameLayout(this); beatView=BeatView(this,{player.time},{player.playing},{player.started}); root.addView(beatView,FrameLayout.LayoutParams(-1,-1))
+        beatView.onCourseStateChanged={
+            if(!beatView.physicsV2Ready())player.pause()
+            if(::info.isInitialized && settings.studioOptions.physicsV2.enabled)info.text=beatView.physicsV2Status()
+            sync()
+        }
         beatView.offset=settings.syncOffsetMs/1000.0; beatView.zoom=if(settings.studioOptions.physicsV2.manualZoom) settings.manualZoomPercent/100f else .75f+settings.zoom*.01f; beatView.trailLength=settings.trail
         beatView.overlayConfig = OverlayConfig(title = settings.overlayTitle, showProgress=false, showCounter=false)
         beatView.setTheme(ThemeRegistry.find(settings.themeId))
@@ -302,7 +307,7 @@ class MainActivity : AppCompatActivity() {
             for(s in sliders){s.thumbTintList=ColorStateList.valueOf(color);s.progressTintList=ColorStateList.valueOf(color)}
         }
         fun button(label: Int,action: ()->Unit): Button = MaterialButton(this).apply { cornerRadius=dp(14);tinted.add(this);setText(label); setOnClickListener{action()}; row.addView(this,LinearLayout.LayoutParams(0,-2,1f).apply { if (row.childCount > 0) marginStart=dp(6) }) }
-        button(R.string.pick_song){picker.launch(arrayOf("audio/*", "audio/midi", "audio/x-midi", "application/octet-stream"))}; play=button(R.string.play){if(ready)player.toggle()}; restart=button(R.string.restart){if(ready)player.restart()}
+        button(R.string.pick_song){picker.launch(arrayOf("audio/*", "audio/midi", "audio/x-midi", "application/octet-stream"))}; play=button(R.string.play){if(ready && beatView.physicsV2Ready())player.toggle()}; restart=button(R.string.restart){if(ready && beatView.physicsV2Ready())player.restart()}
         val tabs=TabLayout(this).apply {
             tabMode=TabLayout.MODE_SCROLLABLE
             tabGravity=TabLayout.GRAVITY_START
@@ -1543,7 +1548,7 @@ class MainActivity : AppCompatActivity() {
         ExportController.startMp4Export(this, req, targetUri, label)
     }
 
-    private fun sync(){ if(!::play.isInitialized)return; play.setText(if(player.playing)R.string.pause else R.string.play); play.isEnabled=ready && player.isReady && !exporting; if (::exportButton.isInitialized) exportButton.isEnabled = ready && !exporting; if (::exportMp4Button.isInitialized) exportMp4Button.isEnabled = ready && !exporting; restart.isEnabled=play.isEnabled; if(player.playing || exporting)window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); beatView.invalidate() }
+    private fun sync(){ if(!::play.isInitialized)return; play.setText(if(player.playing)R.string.pause else R.string.play); play.isEnabled=ready && player.isReady && !exporting && beatView.physicsV2Ready(); if (::exportButton.isInitialized) exportButton.isEnabled = ready && !exporting; if (::exportMp4Button.isInitialized) exportMp4Button.isEnabled = ready && !exporting && beatView.physicsV2Ready(); restart.isEnabled=play.isEnabled; if(player.playing || exporting)window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON); beatView.invalidate() }
     private fun dp(n:Int)=(n*resources.displayMetrics.density+.5f).toInt()
     override fun onStop(){super.onStop(); if (!settings.backgroundAudio) player.pause()}
     override fun onDestroy(){
