@@ -32,7 +32,7 @@ class AdaptiveMusicTest {
         val original=requireNotNull(PlanarPhysicsCourse.build(tl,.17,old))
         assertFalse(original.transfers.any{it.mode==Mode.CURVED_ROLL})
         val course=requireNotNull(PlanarPhysicsCourse.build(tl,.17,old.copy(adaptiveMusic=true)))
-        assertTrue(course.transfers.any{it.mode==Mode.CURVED_ROLL})
+        assertTrue(course.transfers.all{it.mode==Mode.HOP || it.mode==Mode.HOLD_HOP})
         assertTrue(course.transfers.any{it.mode==Mode.HOLD_HOP})
         assertTrue(course.transfers.any{it.mode==Mode.HOP && it.a.time>=4.6})
         assertFalse(course.pads.any{it.time in 2.8..4.0})
@@ -42,9 +42,8 @@ class AdaptiveMusicTest {
             assertEquals(p.x,pose.x,1e-8);assertEquals(p.y,pose.y,1e-8)
             assertEquals(0.0,pose.lift,1e-8)
         }
-        val rail=course.transfers.first{it.mode==Mode.CURVED_ROLL}
-        assertTrue(PlanarHardware.pieces(rail,1,rail.a.time,.17).size>=48)
-        assertEquals(0.0,rail.center((rail.a.time+rail.b.time)*.5).z,1e-8)
+        assertTrue(course.pads.indices.all{course.isScoredImpact(it)})
+        assertEquals(times.count{it !in 2.8..4.0},course.pads.size)
         assertEquals(original.pads,requireNotNull(PlanarPhysicsCourse.build(tl,.17,old)).pads)
     }
 }
