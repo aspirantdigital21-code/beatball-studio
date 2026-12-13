@@ -159,6 +159,52 @@ class MainActivity : AppCompatActivity() {
     private var sensitivity = 1.1
     private var result: BeatDetector.Result? = null
     private var ready = false
+    private var pocketWavUri: Uri? = null
+    private val pocketWavPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        pocketWavUri = uri
+        if(uri != null) pocketJsonPicker.launch(arrayOf("application/json","text/plain","application/octet-stream"))
+    }
+    private val pocketJsonPicker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        val wav = pocketWavUri
+        pocketWavUri = null
+        if(wav != null && uri != null) importPocket(wav,uri)
+    }
+    private fun importPocket(wav: Uri,json: Uri) {
+        if(ExportController.isRunning) return
+        clearSource()
+        info.text = "Verifying Pocket WAV and score…"
+        job = lifecycleScope.launch {
+            var file: File? = null
+            try {
+                val target = File.createTempFile("beatball-pocket-",".wav",cacheDir)
+                file = target
+                val (imported,detected,hybrid) = withContext(Dispatchers.IO) {
+                    val ctx=currentCoroutineContext()
+                    val source=PocketScoreImporter.load(this@MainActivity,wav,json,target){ctx.ensureActive()}
+                    val pcm=source.pcm
+                    val map=MusicIntelligence.analyze(pcm.samples,pcm.sampleRate){ctx.ensureActive()}
+                    Triple(source,BeatDetector.analyze(pcm.samples,pcm.sampleRate),HybridMusicMapBuilder.build(source.score,map))
+                }
+                val uri=Uri.fromFile(target)
+                player.load(uri)
+                generatedAudio=target
+                currentAudioUri=uri
+                currentDurationSec=hybrid.duration
+                beatView.totalDuration=currentDurationSec
+                analysis=detected; musicMap=hybrid
+                val o=settings.studioOptions
+                settings.studioOptions=o.copy(physicsV2=o.physicsV2.copy(enabled=true,musicFirst=true,musicSync=true,musicMode=MusicMode.COMBINED))
+                beatView.setStudioOptions(settings.studioOptions)
+                repick()
+                Toast.makeText(this@MainActivity,"Verified ${imported.score.style}: ${imported.score.notes.size} notes, ${imported.score.bpm} BPM",Toast.LENGTH_LONG).show()
+            } catch(e: CancellationException) { throw e }
+            catch(e: Exception) {
+                ready=false;player.release()
+                info.text="Pocket import failed: "+(e.message ?: "Invalid music package")
+                sync()
+            } finally { if(file != generatedAudio) file?.delete() }
+        }
+    }
     private val picker = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) {
             clearSource()
@@ -309,6 +355,13 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { generateRun() }
         }
         createPage.addView(generate, LinearLayout.LayoutParams(-1, -2))
+        createPage.addView(MaterialButton(this).apply {
+            text="Import Pocket Music (WAV + JSON)"
+            cornerRadius=dp(12);tinted.add(this)
+            setOnClickListener {
+                if(!ExportController.isRunning) pocketWavPicker.launch(arrayOf("audio/wav","audio/x-wav","audio/*","application/octet-stream"))
+            }
+        }, LinearLayout.LayoutParams(-1,-2))
         val files = LinearLayout(this)
         exportMp4Button = MaterialButton(this).apply {
             setText(R.string.export_mp4)
