@@ -115,17 +115,18 @@ internal object GenerativePaths {
 
     /** Incremental route with conservative separation and segment avoidance.
      * Failed headings are adjusted, never accepted through an old pad. */
-    fun next(previous:List<Point>,angle:Double,step:Double,clearance:Double):Point {
+    fun next(previous:List<Point>,angle:Double,step:Double,clearance:Double,maxStep:Double=Double.POSITIVE_INFINITY):Point {
         if(previous.isEmpty())return Point(0.0,0.0)
         val p=previous.last()
         val d=max(step,clearance*1.22)
         for(ring in 0..7) for(j in 0..32){
             val delta=if(j==0)0.0 else ((j+1)/2)*PI/16*(if(j%2==1)1 else -1)
             val len=d+ring*clearance*.55
+            if(len>maxStep)continue
             val q=Point(p.x+cos(angle+delta)*len,p.y+sin(angle+delta)*len)
             if(previous.any{hypot(q.x-it.x,q.y-it.y)<clearance})continue
             val dx=q.x-p.x;val dy=q.y-p.y
-            if(previous.dropLast(1).any{old->
+            if((0 until previous.lastIndex).any{idx->val old=previous[idx];
                 val u=(((old.x-p.x)*dx+(old.y-p.y)*dy)/(len*len)).coerceIn(0.0,1.0)
                 hypot(old.x-p.x-u*dx,old.y-p.y-u*dy)<clearance*.85
             })continue
@@ -143,8 +144,9 @@ internal object GenerativePaths {
             // Legacy authored layout has no velocity solver. Prefer a clear
             // outward continuation rather than overlap if a route is crowded.
             if(q.x.isFinite())points.add(q) else {
-                val x=(points.maxOfOrNull{it.x}?:0.0)+180
-                points.add(Point(x,points.lastOrNull()?.y?:0.0))
+                // A deterministic, separated extension is preferred over a non-finite coordinate.
+                val edge=points.maxOfOrNull{it.x}?:0.0
+                points.add(Point(edge+180,(points.maxOfOrNull{it.y}?:0.0)+180))
             }
         }
         return Array(points.size){i->
