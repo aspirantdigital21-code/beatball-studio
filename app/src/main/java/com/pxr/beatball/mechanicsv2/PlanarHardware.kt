@@ -9,7 +9,7 @@ import com.pxr.beatball.mechanicsv2.PlanarPhysicsCourse.Transfer
  * surface; all support heads use the same pose function as the marble. */
 internal object PlanarHardware {
     data class Piece(val id:String,val a:Point,val b:Point,val radius:Double,val metal:Boolean=false)
-    fun pieces(tr:Transfer,index:Int,t:Double,r:Double):List<Piece> {
+    fun pieces(tr:Transfer,index:Int,t:Double,r:Double,adaptive:Boolean=false):List<Piece> {
         val a=tr.a;val b=tr.b;val d=tr.length
         val ux=(b.x-a.x)/d;val uy=(b.y-a.y)/d
         val vx=-uy;val vy=ux
@@ -38,8 +38,9 @@ internal object PlanarHardware {
                 val len=hypot(dx,dy).coerceAtLeast(1e-9)
                 return Point(p.x-dy/len*side*sign,p.y+dx/len*side*sign,z)
             }
-            for(sign in listOf(-1,1))for(k in 0 until 24){
-                val p=wire(k/24.0,sign);val q=wire((k+1)/24.0,sign)
+            val segments=if(adaptive) ceil(tr.length*8).toInt().coerceIn(8,20) else 24
+            for(sign in listOf(-1,1))for(k in 0 until segments){
+                val p=wire(k.toDouble()/segments,sign);val q=wire((k+1.0)/segments,sign)
                 rod("curve:$sign:$k",p,q,rr)
                 if(k%8==0)rod("curve:$sign:foot:$k",p.copy(z=baseZ),p,.024,true)
             }
@@ -134,6 +135,32 @@ internal object PlanarHardware {
             else->Unit
         }
         return out
+    }
+    /** Build static rail meshes once. Moving machines are sampled only
+     * while visible, and parked geometry is reused outside active time. */
+    class Cache(private val course:PlanarPhysicsCourse) {
+        private data class Entry(val index:Int,val tr:Transfer,val parkedBefore:List<Piece>,val parkedAfter:List<Piece>,val static:Boolean)
+        private val entries=course.transfers.mapIndexed{i,tr->
+            if(Thread.currentThread().isInterrupted)throw java.util.concurrent.CancellationException()
+            val fixed=tr.mode==Mode.ROLL || tr.mode==Mode.CURVED_ROLL || tr.mode==Mode.HOP
+            val before=pieces(tr,i,tr.a.time-1,course.radius,course.adaptive)
+            Entry(i,tr,before,if(fixed)before else pieces(tr,i,tr.b.time+1,course.radius,course.adaptive),fixed)
+        }
+        fun visible(t:Double,cx:Double,cy:Double,distance:Double):List<Piece> {
+            val rx=max(5.5,distance*.65+2);val ry=max(7.0,distance*.75+2)
+            val result=ArrayList<Piece>()
+            for(e in entries){
+                val tr=e.tr
+                if(abs((tr.a.x+tr.b.x)*.5-cx)>rx+tr.length ||
+                    abs((tr.a.y+tr.b.y)*.5-cy)>ry+tr.length)continue
+                result.addAll(when{
+                    e.static || t<tr.a.time-.3->e.parkedBefore
+                    t>tr.b.time+.3->e.parkedAfter
+                    else->pieces(tr,e.index,t,course.radius,course.adaptive)
+                })
+            }
+            return result
+        }
     }
     fun visible(course:PlanarPhysicsCourse,t:Double,cx:Double,cy:Double,distance:Double):List<Piece> {
         val rx=max(7.0,distance*.7+3);val ry=max(9.0,distance*.8+3)
