@@ -90,6 +90,34 @@ class MainActivity : AppCompatActivity() {
     private var currentAudioUri: Uri? = null
     private var currentTimeline: Timeline = Timeline(doubleArrayOf())
     private var currentDurationSec = 0.0
+    // Retain the audio and already decoded analysis across Android activity
+    // recreation (e.g. configuration changes), not across process death.
+    private data class MusicSession(
+        val uri:Uri,val file:File?,val duration:Double,val timeline:Timeline,
+        val analysis:BeatDetector.Analysis?,val map:MusicMap?,val result:BeatDetector.Result?,
+        val score:GeneratedScore?,val run:SavedRun?
+    )
+    override fun onRetainCustomNonConfigurationInstance():Any? {
+        val uri=currentAudioUri?:return null
+        if(currentTimeline.beats.size<2 && (currentTimeline.music?.notes?.size?:0)<2)return null
+        return MusicSession(uri,generatedAudio,currentDurationSec,currentTimeline,analysis,musicMap,result,score,savedRun)
+    }
+    private fun restoreMusicSession(){
+        val session=lastCustomNonConfigurationInstance as? MusicSession ?: return
+        if(session.file!=null && !session.file.isFile){info.text="Previous audio file is unavailable; import music again";return}
+        try{
+            player.load(session.uri)
+            generatedAudio=session.file;currentAudioUri=session.uri;currentDurationSec=session.duration
+            currentTimeline=session.timeline;analysis=session.analysis;musicMap=session.map
+            result=session.result;score=session.score;savedRun=session.run
+            ready=true
+            beatView.totalDuration=session.duration;beatView.setTimeline(currentTimeline)
+            info.text="Music retained • "+beatView.physicsV2Status()
+        }catch(e:Exception){
+            ready=false
+            info.text="Could not reopen retained music: "+(e.message?:e.javaClass.simpleName)
+        }
+    }
     private var exportJob: Job? = null
     private var exporting = false
     private var mechanicalAudioExport = false
@@ -828,6 +856,7 @@ class MainActivity : AppCompatActivity() {
         val restore=settings.studioTab.coerceIn(0,pages.lastIndex)
         if(restore!=0) tabs.selectTab(tabs.getTabAt(restore)) else restorePage(0)
         root.post { resizePanel() }
+        restoreMusicSession()
         sync()
     }
     private fun clearSource() {
@@ -1389,12 +1418,11 @@ class MainActivity : AppCompatActivity() {
             }
             currentTimeline = timeline
             savedRun = savedRun?.copy(path=path)
-            player.reset()
             beatView.setTimeline(timeline)
             ready = timeline.beats.size >= 2 || ((settings.studioOptions.physicsV2.musicFirst || settings.studioOptions.physicsV2.adaptiveMusic) && (timeline.music?.notes?.size ?: 0)>=2)
-            if (r != null) {
+            if (r != null || generated != null) {
                 info.text = if (settings.studioOptions.physicsV2.enabled && (settings.studioOptions.physicsV2.musicFirst || settings.studioOptions.physicsV2.adaptiveMusic)) beatView.physicsV2Status()
-                else if (ready) getString(R.string.stats, r.beats.size, r.bpm) else getString(R.string.not_enough)
+                else if (ready) getString(R.string.stats, r?.beats?.size ?: timeline.beats.size, r?.bpm ?: generated?.bpm ?: 0) else getString(R.string.not_enough)
             }
             sync()
         }
@@ -1554,7 +1582,7 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy(){
         ExportController.removeListener(exportListener)
         aiBackgroundJob?.cancel(); aiJob?.cancel(); job?.cancel(); exportJob?.cancel(); layoutJob?.cancel(); player.release()
-        if (!ExportController.isRunning) generatedAudio?.delete()
+        if (!isChangingConfigurations && !ExportController.isRunning) generatedAudio?.delete()
         super.onDestroy()
     }
 }
