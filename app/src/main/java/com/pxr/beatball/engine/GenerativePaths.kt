@@ -115,7 +115,7 @@ internal object GenerativePaths {
 
     /** Incremental route with conservative separation and segment avoidance.
      * Failed headings are adjusted, never accepted through an old pad. */
-    fun next(previous:List<Point>,angle:Double,step:Double,clearance:Double,maxStep:Double=Double.POSITIVE_INFINITY):Point {
+    fun next(previous:List<Point>,angle:Double,step:Double,clearance:Double,maxStep:Double=Double.POSITIVE_INFINITY,projected:Boolean=false):Point {
         if(previous.isEmpty())return Point(0.0,0.0)
         val p=previous.last()
         val d=max(step,clearance*1.22)
@@ -125,6 +125,10 @@ internal object GenerativePaths {
             if(len>maxStep)continue
             val q=Point(p.x+cos(angle+delta)*len,p.y+sin(angle+delta)*len)
             if(previous.any{hypot(q.x-it.x,q.y-it.y)<clearance})continue
+            if(projected && previous.indices.any { k ->
+                val old=previous[k]
+                hypot(q.x-old.x,.6*(q.y-old.y)) < if(k==previous.lastIndex)90.0 else 116.0
+            })continue
             val dx=q.x-p.x;val dy=q.y-p.y
             if((0 until previous.lastIndex).any{idx->val old=previous[idx];
                 val u=(((old.x-p.x)*dx+(old.y-p.y)*dy)/(len*len)).coerceIn(0.0,1.0)
@@ -140,13 +144,13 @@ internal object GenerativePaths {
         for(i in beats.indices){
             val st=steer(style,design,seed,i,beats[i],music)
             val step=if(i==0)160.0 else ((beats[i]-beats[i-1])*285*st.intensity).coerceIn(145.0,315.0)
-            val q=next(points,st.angle,step,145.0)
+            val q=next(points,st.angle,step,145.0,projected=true)
             // Legacy authored layout has no velocity solver. Prefer a clear
             // outward continuation rather than overlap if a route is crowded.
             if(q.x.isFinite())points.add(q) else {
                 // A deterministic, separated extension is preferred over a non-finite coordinate.
                 val edge=points.maxOfOrNull{it.x}?:0.0
-                points.add(Point(edge+180,(points.maxOfOrNull{it.y}?:0.0)+180))
+                points.add(Point(edge+180,(points.maxOfOrNull{it.y}?:0.0)+200))
             }
         }
         return Array(points.size){i->
