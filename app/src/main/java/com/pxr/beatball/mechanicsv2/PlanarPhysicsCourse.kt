@@ -1,6 +1,7 @@
 package com.pxr.beatball.mechanicsv2
 
 import com.pxr.beatball.engine.Timeline
+import com.pxr.beatball.engine.GenerativePaths
 import com.pxr.beatball.audio.MusicKind
 import kotlin.math.*
 
@@ -117,9 +118,8 @@ internal class PlanarPhysicsCourse private constructor(
                 cursor+=if(canReserve)2 else 1
             }
             val pads=ArrayList<Pad>();val transfers=ArrayList<Transfer>()
-            val sign=if(tl.seed and 1L==0L)1 else -1
-            val path=tl.pathStyle.name
-            var y=0.0;var machineIndex=0
+            val route=ArrayList<GenerativePaths.Point>()
+            var machineIndex=0
             for((i,e) in anchors.withIndex()){
                 val prev=pads.lastOrNull()
                 val gap=if(prev==null)0.0 else e.t-prev.time
@@ -127,16 +127,14 @@ internal class PlanarPhysicsCourse private constructor(
                 val pause=prev!=null && (quiet(prev.time,e.t) || (gap>.9 && (!options.advanced || map==null || (map.frameAt((prev.time+e.t)/2)?.quiet==true))))
                 val launch=if(prev==null)e.t else if(pause)max(prev.time,e.t-.55) else prev.time
                 val span=e.t-launch
-                if(prev!=null)y-=max(.75,min(1.6,span*1.55))
-                val desired=sign*when {
-                    path.contains("STRAIGHT") -> 0.0
-                    path.contains("WAVE") || path.contains("SNAKE") -> 1.15*sin(i*.65)
-                    path.contains("ZIG") || path.contains("PINBALL") -> if(i%2==0)-.65 else .65
-                    else -> .85*sin(i*.88)
-                }
-                // Limit horizontal displacement at dense contacts.
-                val x=if(prev==null)desired else desired.coerceIn(prev.x-min(.65,span*2),prev.x+min(.65,span*2))
-                val p=Pad(e.t,x,y,weights.getOrElse(e.beat){1.0},kind)
+                val steer=GenerativePaths.steer(tl.pathStyle,tl.pathDesign,tl.seed,i,e.t,map)
+                val minClearance=max(.62,radius*2+.20)
+                val step=max(.76,min(1.6,span*1.55*steer.intensity))
+                val q=GenerativePaths.next(route,steer.angle,step,minClearance)
+                if(!q.x.isFinite())return null
+                if(prev!=null && hypot(q.x-prev.x,q.y-prev.y)>max(1.7,span*4.0))return null
+                route.add(q)
+                val p=Pad(e.t,q.x,q.y,weights.getOrElse(e.beat){1.0},kind)
                 if(prev!=null){
                     val length=hypot(p.x-prev.x,p.y-prev.y)
                     val rolling=!pause && options.rails && gap>=.38 &&
@@ -147,7 +145,7 @@ internal class PlanarPhysicsCourse private constructor(
                     if(options.advanced && options.machines && gap>=.95 && length/gap<2.0)feasible.add(Mode.ELEVATOR)
                     if(options.advanced && options.machines && gap>=.48 && length/gap<2.8)feasible.add(Mode.CONVEYOR)
                     if(options.advanced && options.rotary && options.machines && gap>=2.8 && length/gap<.65)feasible.add(Mode.WHEEL)
-                    val mode=when{
+                    var mode=when{
                         pause->Mode.HOLD_HOP
                         feasible.isNotEmpty() && (i%2==0 || gap>.9)->{
                             val all=listOf(Mode.ROTARY,Mode.ELEVATOR,Mode.HINGE,Mode.CONVEYOR,Mode.WHEEL)
@@ -159,7 +157,16 @@ internal class PlanarPhysicsCourse private constructor(
                         gap>1.0->Mode.HOLD_HOP
                         else->Mode.HOP
                     }
-                    transfers.add(Transfer(prev,p,mode,if(mode==Mode.HOLD_HOP)max(prev.time,e.t-.55) else launch))
+                    var tr=Transfer(prev,p,mode,if(mode==Mode.HOLD_HOP)max(prev.time,e.t-.55) else launch)
+                    // Reject swept powered excursions near other contact pads.
+                    if(tr.powered && (1..39).any{k->
+                        val h=tr.center(tr.launch+(p.time-tr.launch)*k/40)
+                        pads.dropLast(1).any{old->hypot(h.x-old.x,h.y-old.y)<minClearance}
+                    }) {
+                        mode=if(gap>1.0)Mode.HOLD_HOP else Mode.HOP
+                        tr=Transfer(prev,p,mode,if(mode==Mode.HOLD_HOP)max(prev.time,e.t-.55) else launch)
+                    }
+                    transfers.add(tr)
                 }
                 pads.add(p)
             }
