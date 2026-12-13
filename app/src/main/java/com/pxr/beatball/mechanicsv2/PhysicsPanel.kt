@@ -19,7 +19,7 @@ object PhysicsPanel {
             }
             val modes=RadioGroup(context)
             val original=RadioButton(context).apply {id=android.view.View.generateViewId();text="Original (Build 89)"}
-            val v2=RadioButton(context).apply {id=android.view.View.generateViewId();text="Independent gravity course (V2)"}
+            val v2=RadioButton(context).apply {id=android.view.View.generateViewId();text="Independent gravity course (V2 • Wall / Planar)"}
             modes.addView(original);modes.addView(v2);modes.check(if(o.enabled) v2.id else original.id)
             root.addView(modes)
             val rails=CheckBox(context).apply {text="Curved rolling rails";isChecked=o.rails}
@@ -46,13 +46,9 @@ object PhysicsPanel {
             rotary.isEnabled=advanced.isChecked
             advanced.setOnCheckedChangeListener {_,checked->rotary.isEnabled=checked;machines.isEnabled=checked }
             root.addView(TextView(context).apply {
-                text="V2 builds its own descending wall course. Path presets and pad shapes apply to Original mode; V2 retains selected colors/materials. Advanced uses the same gravity solver with additional powered contacts and track shapes. Rotary is optional and may occupy more than one beat interval. Disable New machines and Steady for Build 94 behavior. Disable Rotary for Build 93; disable Advanced for Build 92. Steady fixes the automatic lens distance and holds the initial background; manual angles remain available. Music Sync uses detected note times for machine releases and impact cues. Dense notes still share a feasible contact cadence. Audio is unchanged. Music First analyzes melody proxies, rhythmic attacks, energy transitions and pauses before planning. It tries faster compact contacts, with safe fallback. Music settings are in Sync; manual zoom is in Camera. Vocal separation is not provided."
+                text="V2 builds independent courses for Wall and Planar. Planar currently supports floor-normal gravity hops, rolling rails and timed holds; powered rotary, hinge and lift hardware remain Wall-only. Path presets and pad shapes apply to Original mode; V2 retains selected colors/materials. Advanced uses the same gravity solver with additional powered contacts and track shapes. Rotary is optional and may occupy more than one beat interval. Disable New machines and Steady for Build 94 behavior. Disable Rotary for Build 93; disable Advanced for Build 92. Steady fixes the automatic lens distance and holds the initial background; manual angles remain available. Music Sync uses detected note times for machine releases and impact cues. Dense notes still share a feasible contact cadence. Audio is unchanged. Music First analyzes melody proxies, rhythmic attacks, energy transitions and pauses before planning. It tries faster compact contacts, with safe fallback. Music settings are in Sync; manual zoom is in Camera. Vocal separation is not provided."
             })
             fun save(value:PhysicsOptions) {
-                if(value.enabled && store.planarCourse) {
-                    Toast.makeText(context,"Choose Wall course geometry first",Toast.LENGTH_LONG).show()
-                    return
-                }
                 store.studioOptions=store.studioOptions.copy(physicsV2=value)
                 onChange();refresh()
             }
