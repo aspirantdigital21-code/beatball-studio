@@ -484,16 +484,18 @@ class FilamentStage(
 
     private var studioOptions = StudioOptions()
     private var physicsCourse:PhysicsCourse?=null
+    private var floorCourse:PlanarPhysicsCourse?=null
     private var persistentHardware:PersistentHardware?=null
     private val worldHardware=LinkedHashMap<String,Int>()
     private var physicsHardwareDistance=16.0
     private val physicsCamera=CinematicFraming.Planner()
     private val steadyPhysicsCamera=SteadyPhysicsCamera()
     private val physicsRequested get()=studioOptions.physicsV2.enabled && !planarCourse
-    fun physicsV2Ready()=!studioOptions.physicsV2.enabled || (!planarCourse && physicsCourse!=null)
+    private val floorRequested get()=studioOptions.physicsV2.enabled && planarCourse
+    fun physicsV2Ready()=!studioOptions.physicsV2.enabled || if(planarCourse) floorCourse!=null else physicsCourse!=null
     fun physicsV2Status():String=when {
         !studioOptions.physicsV2.enabled -> "Original engine"
-        planarCourse -> "Physics V2 requires Wall course geometry"
+        floorRequested -> floorCourse?.status() ?: "Planar Physics V2 • load music or choose more contact cues"
         timeline.beats.size<2 && (timeline.music?.notes?.size ?: 0)<2 -> "Physics V2 enabled • load a song"
         physicsCourse==null -> "Physics V2 could not fit a safe course; choose Original or change beat detection"
         else -> physicsCourse!!.status()
@@ -536,7 +538,13 @@ class FilamentStage(
         decorDirty=true
         clearPersistentHardware()
         physicsCourse=null
+        floorCourse=null
         persistentHardware=null
+        if(floorRequested) {
+            floorCourse=PlanarPhysicsCourse.build(tl,stableGuideRadius().toDouble(),studioOptions.physicsV2)
+            android.util.Log.i("BeatBallPhysicsV2",physicsV2Status())
+            return
+        }
         if(physicsRequested) {
             // Independent branch: no original path coordinates, guides, or spline planner.
             wallPadsX=FloatArray(0);wallPadsY=FloatArray(0);wallTilts=FloatArray(0)
@@ -916,6 +924,7 @@ class FilamentStage(
 
     /** Foley events from the retained wall guides, not the requested guides that may have been rejected. */
     internal fun mechanicalEvents(offset: Double): List<MechanicalAudio.Event> {
+        if(floorRequested) return floorCourse?.pads?.map { MechanicalAudio.Event(it.time-offset,MechanicalAudio.Kind.METAL,(it.strength*.68).toFloat()) }.orEmpty()
         if (physicsRequested) return physicsCourse?.let { course ->
             if(course.musicCues.isNotEmpty()) return course.musicCues.filter { it.scored || course.musicalMap?.frameAt(it.t)?.quiet!=true }.map {
                 val kind=when(it.kind) {
@@ -1086,7 +1095,9 @@ class FilamentStage(
         }
         val score = timeline.score
         val lab=if(physicsRequested) physicsCourse else null
-        val hasBeats = if(physicsRequested) lab!=null else timeline.beats.size>=2
+        val floor=if(floorRequested) floorCourse else null
+        val floorPose=floor?.at(t)
+        val hasBeats = if(floorRequested) floor!=null else if(physicsRequested) lab!=null else timeline.beats.size>=2
         val bi = if (hasBeats) timeline.beatIndex(t) else -1
         val section = if(lab!=null && studioOptions.physicsV2.steady) score?.hits?.firstOrNull()?.section ?: 0
             else if (score != null && hasBeats) score.hits[max(0, bi)].section else BackgroundSequence.section(bi)
@@ -1132,7 +1143,11 @@ class FilamentStage(
         val lastPhysical=if(lab?.advanced==true) lab.lastContact(t) else null
         val capture=if(lab?.advanced==true) lab.lastCapture(t) else null
         val musicCue=lab?.lastMusicCue(t)
-        val pulse = if(lab?.musicalMap?.frameAt(t)?.quiet==true) 0.0 else if(musicCue!=null) musicCue.strength*exp(-(t-musicCue.t).coerceAtLeast(0.0)*12.0) else if(lab?.advanced==true) max(lastPhysical?.let { exp(-(t-it.time).coerceAtLeast(0.0)*7.0)*(if(it.beat>=0) timeline.impactAt(it.beat) else .65) } ?: 0.0,
+        val floorHit=floor?.pads?.getOrNull(floor.index(t))
+        val pulse = if(floor!=null) {
+            if(timeline.music?.frameAt(t)?.quiet==true)0.0
+            else floorHit?.let{it.strength*exp(-(t-it.time).coerceAtLeast(0.0)*12.0)}?:0.0
+        } else if(lab?.musicalMap?.frameAt(t)?.quiet==true) 0.0 else if(musicCue!=null) musicCue.strength*exp(-(t-musicCue.t).coerceAtLeast(0.0)*12.0) else if(lab?.advanced==true) max(lastPhysical?.let { exp(-(t-it.time).coerceAtLeast(0.0)*7.0)*(if(it.beat>=0) timeline.impactAt(it.beat) else .65) } ?: 0.0,
             capture?.let { .58*exp(-(t-it.start).coerceAtLeast(0.0)*7.0) } ?: 0.0)
             else exp(-since * 7.0) * timeline.impactAt(bi)
         val compression = timeline.compressionAt(bi, since)
@@ -1157,7 +1172,9 @@ class FilamentStage(
         val bx: Float
         val by: Float
         val bz: Float
-        if (wallBounce && (lab!=null || wallPadsX.size == timeline.beats.size)) {
+        if(floorPose!=null) {
+            bx=floorPose.x.toFloat();by=floorPose.y.toFloat();bz=Z_PAD_FRONT+floorPose.lift.toFloat()
+        } else if (wallBounce && (lab!=null || wallPadsX.size == timeline.beats.size)) {
             wallBallAt(t, wallBall)
             bx = wallBall[0]; by = wallBall[1]; bz = wallBall[2]
         } else {
@@ -1169,7 +1186,14 @@ class FilamentStage(
         // Buttery-smooth C2 Hann-filtered dolly camera: zero horizontal zigzag jerk, zero vertical stop-start lurch!
         val cx: Float
         val cy: Float
-        if(lab!=null) {
+        if(floor!=null) {
+            var sx=0.0;var sy=0.0;var total=0.0
+            for(k in 1 until 20) {
+                val u=k/20.0;val w=.5-.5*cos(2*PI*u);val p=floor.at(t-.45+.9*u)
+                sx+=p.x*w;sy+=p.y*w;total+=w
+            }
+            cx=(sx/total).toFloat();cy=(sy/total).toFloat()
+        } else if(lab!=null) {
             val pose=physicsCamera.at(t,1f,1f,viewportW.toDouble()/viewportH.coerceAtLeast(1),stableGuideRadius(),::wallBallAt)
             cx=pose.x.toFloat();cy=pose.y.toFloat()
         } else if (wallBounce && wallPadsX.size == timeline.beats.size) {
@@ -1201,7 +1225,13 @@ class FilamentStage(
         val eyeY = cy + if (isCeramicFloor) -4.4f else 3.35f
         val eyeZ = dist * if (isCeramicFloor) 1.0f else 0.96f
         var decorX=cx;var decorY=cy
-        if(lab!=null && studioOptions.physicsV2.manualZoom) {
+        if(floor!=null) {
+            // Floor coordinate +Z is height; use a stable oblique view along the direction of travel.
+            val d=7.1/zoom.coerceIn(.5f,3f)
+            val targetZ=Z_PAD_FRONT.toDouble()
+            camera.lookAt(cx.toDouble()+.55*d,cy.toDouble()-.52*d,targetZ+.78*d,
+                cx.toDouble(),cy.toDouble(),targetZ,0.0,1.0,0.0)
+        } else if(lab!=null && studioOptions.physicsV2.manualZoom) {
             val pose=ManualPhysicsCamera.at(lab,t,zoom,StableWallCamera.TARGET_Z)
             physicsHardwareDistance=pose.distance
             val p=StudioCamera.pose(studioOptions.camera.copy(autoFrame=false,zoom=100,distance=100),pose.x,pose.y,pose.z,pose.distance,viewportW.toDouble()/viewportH.coerceAtLeast(1),0.0,0.0,0.0,1.0,1.5)
@@ -1310,7 +1340,8 @@ class FilamentStage(
             setTransform(
                 chosenBall,
                 bx, by, bz + ballRadius * squash,
-                ((by * 42f) % 360f), ((-bx * 42f) % 360f), 0f,
+                floorPose?.let{Math.toDegrees(it.spinX).toFloat()%360f} ?: ((by * 42f) % 360f),
+                floorPose?.let{Math.toDegrees(it.spinY).toFloat()%360f} ?: ((-bx * 42f) % 360f), 0f,
                 ballRadius * stretch, ballRadius * stretch, ballRadius * squash
             )
         }
@@ -1379,6 +1410,13 @@ class FilamentStage(
             )
         }
 
+        if(floor!=null) {
+            renderFloorPhysics(floor,t,decorX,decorY,accent)
+            for(slot in propSlots) setPropInScene(slot,false)
+            if(studioOptions.props.mode!=PropMode.AUTO) updateStudioProps(decorX,decorY,pulse) else hideStudioProps()
+            updateTrailAndParticles3D(t,-1,started,accent,false,scaleX,scaleY,ySign)
+            return
+        }
         if(lab!=null) {
             renderPhysicsV2(lab,t,decorX,decorY,accent)
             for(slot in propSlots) setPropInScene(slot,false)
@@ -1575,6 +1613,52 @@ class FilamentStage(
 
         // Update 3D Glowing Trail & 3D Impact Particles
         updateTrailAndParticles3D(t, bi, started, accent, wallBounce, scaleX, scaleY, ySign)
+    }
+
+    private fun renderFloorPhysics(course:PlanarPhysicsCourse,t:Double,cx:Float,cy:Float,accent:Int) {
+        val palette=padPreset?.colors ?: theme.pad.colors
+        val visible=course.pads.filter{abs(it.x-cx)<9 && abs(it.y-cy)<13}
+            .sortedBy{hypot(it.x-cx,it.y-cy)}.take(PAD_POOL).sortedBy{it.time}
+        val lm=engine.lightManager;val hit=lm.getInstance(hitLightEntity)
+        if(hit!=0)lm.setIntensity(hit,0f)
+        for((i,p) in visible.withIndex()){
+            val slot=padSlots[i];ensurePadMesh(slot,PadShape.DRUM_DISC)
+            val x=p.x.toFloat();val y=p.y.toFloat()
+            val color=palette[Math.floorMod(course.index(p.time),palette.size)]
+            val age=t-p.time
+            val flash=if(age in 0.0.. .22 && timeline.music?.frameAt(t)?.quiet!=true) exp(-age*12).toFloat() else 0f
+            setTransform(slot.padEntity,x,y,Z_PAD_FRONT-PlanarContact.frontHeight(PadShape.DRUM_DISC),0f,0f,0f,.34f,.34f,.12f)
+            placeMountingPair(slot,x,y,0f,0f,Z_PAD_FRONT-.12f,false)
+            val preset=padPreset
+            slot.padMat.setLit(color,preset?.colors?.getOrElse(1){color}?:color,preset?.edgeColor?:accent,
+                metallic=preset?.metallic?:.45f,roughness=preset?.roughness?:.24f,clearCoat=preset?.clearCoat?:.65f,
+                emissiveColor=color,emissiveStrength=flash*.65f,patternMode=preset?.patternMode?:0f,
+                patternScale=preset?.patternScale?:1f,flash=flash*.20f)
+            if(flash>.5f && hit!=0){
+                setTransform(hitLightEntity,x,y,Z_PAD_FRONT+.4f,0f,0f,0f,1f,1f,1f)
+                lm.setColor(hit,srgb(Color.red(color)),srgb(Color.green(color)),srgb(Color.blue(color)))
+                lm.setIntensity(hit,9000f*flash)
+            }
+            setSlotInScene(slot,true)
+        }
+        for(i in visible.size until PAD_POOL)setSlotInScene(padSlots[i],false)
+        var slot=0
+        val rr=.035
+        val side=course.radius*.66
+        val z=(Z_PAD_FRONT+course.radius-sqrt(course.radius*course.radius-side*side)-rr).toFloat()
+        for(tr in course.transfers){
+            if(tr.mode!=PlanarPhysicsCourse.Mode.ROLL || slot+2>RAIL_SEG_POOL)continue
+            if(abs((tr.a.y+tr.b.y)*.5-cy)>14)continue
+            val dx=tr.b.x-tr.a.x;val dy=tr.b.y-tr.a.y
+            val length=hypot(dx,dy);if(length<.01)continue
+            for(sign in listOf(-1,1)){
+                val ox=(-dy/length*side*sign).toFloat();val oy=(dx/length*side*sign).toFloat()
+                placeTubeSegment(slot++,tr.a.x.toFloat()+ox,tr.a.y.toFloat()+oy,z,
+                    tr.b.x.toFloat()+ox,tr.b.y.toFloat()+oy,z,rr.toFloat(),false)
+            }
+        }
+        for(i in slot until RAIL_SEG_POOL)if(railSegInScene[i]){scene.removeEntity(railSegEntities[i]);railSegInScene[i]=false}
+        for(i in 0 until RAIL_PIN_POOL)if(railPinInScene[i]){scene.removeEntity(railPinEntities[i]);railPinInScene[i]=false}
     }
 
     private fun renderPhysicsV2(course:PhysicsCourse,t:Double,cx:Float,cy:Float,accent:Int) {
@@ -1880,7 +1964,7 @@ class FilamentStage(
         if(!decorDirty) return
         decorDirty=false
         val n=timeline.pads.size
-        val points=physicsCourse?.pads?.map { StudioDecorLayout.Point(it.anchor.x.toFloat(),it.anchor.y.toFloat()) } ?: List(n) { i ->
+        val points=floorCourse?.pads?.map { StudioDecorLayout.Point(it.x.toFloat(),it.y.toFloat()) } ?: physicsCourse?.pads?.map { StudioDecorLayout.Point(it.anchor.x.toFloat(),it.anchor.y.toFloat()) } ?: List(n) { i ->
             val p=timeline.pads[i]
             StudioDecorLayout.Point(
                 if(!planarCourse && wallPadsX.size==n) wallPadsX[i] else (p.x*WORLD_SCALE).toFloat(),
@@ -1890,7 +1974,10 @@ class FilamentStage(
             val out=ArrayList<StudioDecorLayout.Point>()
             for(i in 0 until n-1) for(k in 0..5) {
                 val st=timeline.beats[i]+(timeline.beats[i+1]-timeline.beats[i])*k/5
-                if(!planarCourse && (physicsCourse!=null || wallPadsX.size==n)) {
+                if(floorCourse!=null) {
+                    val p=floorCourse!!.at(st)
+                    out.add(StudioDecorLayout.Point(p.x.toFloat(),p.y.toFloat()))
+                } else if(!planarCourse && (physicsCourse!=null || wallPadsX.size==n)) {
                     wallBallAt(st,studioCameraSample)
                     out.add(StudioDecorLayout.Point(studioCameraSample[0],studioCameraSample[1]))
                 } else {
@@ -2094,7 +2181,10 @@ class FilamentStage(
                 val st = (t - (k + 2) * 0.016).coerceAtLeast(0.0)
                 val f = 1f - k.toFloat() / count
                 val sx: Float; val sy: Float; val sz: Float
-                if (wallBounce) {
+                if(floorCourse!=null && floorRequested){
+                    val p=floorCourse!!.at(st)
+                    sx=p.x.toFloat();sy=p.y.toFloat();sz=Z_PAD_FRONT+p.lift.toFloat()+stableGuideRadius()
+                } else if (wallBounce) {
                     wallBallAt(st, wallTrail)
                     sx = wallTrail[0]; sy = wallTrail[1]; sz = wallTrail[2] - 0.06f
                 } else {
