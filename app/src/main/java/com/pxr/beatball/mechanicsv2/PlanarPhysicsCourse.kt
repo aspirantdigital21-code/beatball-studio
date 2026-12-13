@@ -118,7 +118,31 @@ internal class PlanarPhysicsCourse private constructor(
                 cursor+=if(canReserve)2 else 1
             }
             val pads=ArrayList<Pad>();val transfers=ArrayList<Transfer>()
-            val route=ArrayList<GenerativePaths.Point>()
+            val minClearance=max(.62,radius*2+.20)
+            fun planRoute():List<GenerativePaths.Point>? {
+                // Try the actual family first. If a closed loop traps the route,
+                // progressively open its headings towards a free travel corridor.
+                // No contact is moved in time and the distance cap never grows.
+                for(blend in doubleArrayOf(0.0,.20,.40,.60,.80,1.0)){
+                    val points=ArrayList<GenerativePaths.Point>()
+                    for((i,e) in anchors.withIndex()){
+                        val prev=anchors.getOrNull(i-1)
+                        val gap=if(prev==null)0.0 else e.t-prev.t
+                        val pause=prev!=null && (quiet(prev.t,e.t) || (gap>.9 && (!options.advanced || map==null || map.frameAt((prev.t+e.t)/2)?.quiet==true)))
+                        val span=if(pause)min(.55,gap) else gap
+                        val steer=GenerativePaths.steer(tl.pathStyle,tl.pathDesign,tl.seed,i,e.t,map)
+                        val step=max(.76,min(1.6,span*1.55*steer.intensity))
+                        val corridor=-PI/2+.42*sin(steer.angle)+.16*cos(i*.47)
+                        val delta=atan2(sin(corridor-steer.angle),cos(corridor-steer.angle))
+                        val q=GenerativePaths.next(points,steer.angle+blend*delta,step,minClearance,max(1.7,span*4.0))
+                        if(!q.x.isFinite())break
+                        points.add(q)
+                    }
+                    if(points.size==anchors.size)return points
+                }
+                return null
+            }
+            val route=planRoute()?:return null
             var machineIndex=0
             for((i,e) in anchors.withIndex()){
                 val prev=pads.lastOrNull()
@@ -127,13 +151,7 @@ internal class PlanarPhysicsCourse private constructor(
                 val pause=prev!=null && (quiet(prev.time,e.t) || (gap>.9 && (!options.advanced || map==null || (map.frameAt((prev.time+e.t)/2)?.quiet==true))))
                 val launch=if(prev==null)e.t else if(pause)max(prev.time,e.t-.55) else prev.time
                 val span=e.t-launch
-                val steer=GenerativePaths.steer(tl.pathStyle,tl.pathDesign,tl.seed,i,e.t,map)
-                val minClearance=max(.62,radius*2+.20)
-                val step=max(.76,min(1.6,span*1.55*steer.intensity))
-                val q=GenerativePaths.next(route,steer.angle,step,minClearance,max(1.7,span*4.0))
-                if(!q.x.isFinite())return null
-                if(prev!=null && hypot(q.x-prev.x,q.y-prev.y)>max(1.7,span*4.0))return null
-                route.add(q)
+                val q=route[i]
                 val p=Pad(e.t,q.x,q.y,weights.getOrElse(e.beat){1.0},kind)
                 if(prev!=null){
                     val length=hypot(p.x-prev.x,p.y-prev.y)
