@@ -550,14 +550,14 @@ class FilamentStage(
             wallPadsX=FloatArray(0);wallPadsY=FloatArray(0);wallTilts=FloatArray(0)
             wallContacts=emptyArray();wallFlights=emptyArray();wallGuides=emptyArray()
             realisticGuides=emptyArray();realisticSpins=emptyArray()
-            physicsCourse=MechanicalCourseBuilder.build(tl.beats,stableGuideRadius().toDouble(),tl.seed,studioOptions.physicsV2,DoubleArray(tl.beats.size){tl.impactAt(it)},tl.music)
+            physicsCourse=MechanicalCourseBuilder.build(tl.beats,stableGuideRadius().toDouble(),tl.seed,studioOptions.physicsV2,DoubleArray(tl.beats.size){tl.impactAt(it)},tl.music,tl.pathStyle,tl.pathDesign)
             if(studioOptions.physicsV2.musicFirst) persistentHardware=physicsCourse?.let{PersistentHardware(it)}
             android.util.Log.i("BeatBallPhysicsV2",physicsV2Status())
             return
         }
         val startedNs=System.nanoTime()
         val n=tl.beats.size
-        geometricWall=DirectionalPaths.supports(tl.pathStyle)
+        geometricWall=DirectionalPaths.supports(tl.pathStyle) || GenerativePaths.custom(tl.pathStyle,tl.pathDesign)
         geometricPadBeat=Int.MIN_VALUE
         geometricPadSelection=emptyList()
         val preferred=if(geometricWall) {
