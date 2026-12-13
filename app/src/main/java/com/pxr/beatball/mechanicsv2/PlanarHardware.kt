@@ -21,10 +21,11 @@ internal object PlanarHardware {
         fun point(x:Double,y:Double,z:Double)=Point(x,y,z)
         fun offset(p:Point,x:Double,y:Double,z:Double)=Point(p.x+ux*x+vx*y,p.y+uy*x+vy*y,p.z+z)
         val start=point(a.x,a.y,0.0);val end=point(b.x,b.y,0.0)
-        val active=t>=tr.launch && t<tr.b.time
         val head=tr.center(t)
-        // Moving cup is parked just below the fixed docking disc when idle.
-        val dock=head.copy(z=head.z-if(active)0.0 else .15)
+        // Smoothly dock/retract below the fixed pad outside the active span.
+        val outside=max(0.0,max(tr.launch-t,t-tr.b.time))
+        val u=(outside/.14).coerceIn(0.0,1.0)
+        val dock=head.copy(z=head.z-.15*u*u*(3-2*u))
         val baseZ=-.24
         if(tr.mode==Mode.ROLL){
             val rr=.035;val side=r*.66
@@ -41,8 +42,10 @@ internal object PlanarHardware {
         }
         if(tr.mode==Mode.HOLD_HOP){
             // Gate retains the resting sphere, then withdraws before launch.
-            val closed=t in a.time..tr.launch
-            val fade=if(closed)0.0 else ((tr.launch-t).absoluteValue/.12).coerceIn(0.0,1.0)
+            val fade=when {
+                t<a.time -> ((a.time-t)/.12).coerceIn(0.0,1.0)
+                else -> ((t-(tr.launch-.12))/.12).coerceIn(0.0,1.0)
+            }
             val gap=r+.045+.24*fade
             for(s in listOf(-1,1)){
                 val pivot=offset(start,0.0,s*(r+.30),baseZ)
