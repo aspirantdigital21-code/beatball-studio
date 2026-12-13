@@ -59,7 +59,7 @@ object PocketScoreImporter {
         val pcm = readWav(destination,check)
         return Imported(parse(meta,pcm.sampleRate,pcm.samples.size.toLong(),hash),pcm)
     }
-    internal fun readWav(file: File, check: () -> Unit = {}): AudioDecoder.Pcm = RandomAccessFile(file,"r").use { f ->
+    internal fun readWav(file: File, check: () -> Unit = {}, stereo: Boolean = false): AudioDecoder.Pcm = RandomAccessFile(file,"r").use { f ->
         fun tag() = ByteArray(4).also { f.readFully(it) }.toString(Charsets.US_ASCII)
         fun u16() = f.readUnsignedByte() or (f.readUnsignedByte() shl 8)
         fun u32() = u16().toLong() or (u16().toLong() shl 16)
@@ -82,14 +82,15 @@ object PocketScoreImporter {
         val frames=dataSize/align
         require(frames in 1L..(rate*90L+rate)) { "Unsupported WAV duration" }
         f.seek(dataAt)
-        val mono=FloatArray(frames.toInt())
-        for(i in mono.indices) {
+        val pcm=FloatArray(frames.toInt()*(if(stereo) 2 else 1))
+        for(i in 0 until frames.toInt()) {
             if(i%8192==0) check()
-            var sum=0
-            repeat(channels) { sum+=u16().toShort().toInt() }
-            mono[i]=sum/(32768f*channels)
+            val l=u16().toShort().toInt()
+            val r=if(channels==2) u16().toShort().toInt() else l
+            if(stereo) {pcm[i*2]=l/32768f;pcm[i*2+1]=r/32768f}
+            else pcm[i]=(l+r)/65536f
         }
-        AudioDecoder.Pcm(mono,rate)
+        AudioDecoder.Pcm(pcm,rate)
     }
     fun parse(meta: JSONObject, rate: Int, count: Long, hash: String): PocketScore {
         val cfg=meta.getJSONObject("settings")
@@ -99,7 +100,7 @@ object PocketScoreImporter {
         val notes=(0 until src.length()).map { i ->
             val o=src.getJSONObject(i); val b=o.getDouble("beat"); val d=o.getDouble("duration")
             val pitch=o.getInt("pitch"); val v=o.getInt("velocity"); val ch=o.getInt("channel")
-            require(d.isFinite() && d>0 && pitch in 0..127 && v in 1..127 && ch in 0..15)
+            require(d.isFinite() && d>0 && d<=300 && pitch in 0..127 && v in 1..127 && ch in 0..15)
             val start=sample(b,bpm,rate); require(start<count) { "Note outside WAV" }
             val end=(start+sample(d,bpm,rate).coerceAtLeast(1)).coerceAtMost(count)
             val pan=o.optDouble("pan",0.0); val bend=o.optDouble("bend_cents",0.0)
