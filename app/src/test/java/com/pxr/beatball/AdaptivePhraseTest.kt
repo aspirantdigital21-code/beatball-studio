@@ -9,7 +9,7 @@ import org.junit.Test
 import kotlin.math.*
 
 class AdaptivePhraseTest {
-    @Test fun softPhraseGroupsInteriorNotesWithoutSwallowingStrongAccents(){
+    @Test fun softPhraseClassificationKeepsPlanarNoteAnchors(){
         val notes=(0..8).map{MusicalNote(.2+it*.5,.55,MusicKind.MELODY)}+
             (0..4).map{MusicalNote(4.7+it*.5,.9,MusicKind.PERCUSSION)}
         val map=MusicMap(7.0,notes,emptyList(),emptyList(),120)
@@ -19,8 +19,8 @@ class AdaptivePhraseTest {
         val times=notes.map{it.time}.toDoubleArray()
         val c=requireNotNull(PlanarPhysicsCourse.build(Timeline(times,PathStyle.WAVE,music=map),.17,
             PhysicsOptions(enabled=true,adaptiveMusic=true)))
-        assertTrue(c.transfers.any{it.mode==Mode.CURVED_ROLL && it.b.time-it.a.time>=1.0})
-        assertTrue(c.pads.size<notes.size)
+        assertTrue(c.transfers.all{it.mode==Mode.HOP || it.mode==Mode.HOLD_HOP})
+        assertEquals(notes.size,c.pads.size)
         assertTrue(c.transfers.any{it.mode==Mode.HOP && it.a.time>=4.7})
         assertTrue(c.pads.all{p->times.any{abs(it-p.time)<1e-8}})
     }
