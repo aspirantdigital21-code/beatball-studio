@@ -7,7 +7,7 @@ enum class MusicKind { PHRASE, MELODY, BASS, PERCUSSION, ATTACK, DROP }
 data class MusicalNote(val time:Double,val strength:Double,val kind:MusicKind)
 data class MusicalFrame(val time:Double,val energy:Double,val pitchHz:Double,val tonal:Double,val rhythm:Double,val quiet:Boolean,val energyTrend:Double=0.0)
 data class QuietSpan(val start:Double,val end:Double)
-data class MusicMap(val duration:Double,val notes:List<MusicalNote>,val frames:List<MusicalFrame>,val silence:List<QuietSpan>,val tempoBpm:Int=0) {
+data class MusicMap(val duration:Double,val notes:List<MusicalNote>,val frames:List<MusicalFrame>,val silence:List<QuietSpan>,val tempoBpm:Int=0, val pocketScore:PocketScore?=null) {
     fun frameAt(t:Double):MusicalFrame? {
         if(frames.isEmpty()) return null
         val k=frames.binarySearchBy(t){it.time}
@@ -22,7 +22,7 @@ data class MusicMap(val duration:Double,val notes:List<MusicalNote>,val frames:L
                 MusicMode.COMBINED -> true
                 MusicMode.MELODY -> n.kind==MusicKind.MELODY
                 MusicMode.RHYTHM -> n.kind==MusicKind.BASS || n.kind==MusicKind.PERCUSSION || n.kind==MusicKind.DROP
-                MusicMode.INSTRUMENTAL -> n.kind!=MusicKind.MELODY
+                MusicMode.INSTRUMENTAL -> pocketScore!=null || n.kind!=MusicKind.MELODY
             })
         }
         val merged=ArrayList<MusicalNote>()
