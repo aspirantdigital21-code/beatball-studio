@@ -32,6 +32,7 @@ class BeatView(
 ) : FrameLayout(context) {
 
     private var stage: FilamentStage? = null
+    var onCourseStateChanged:(()->Unit)?=null
     private var uiHelper: UiHelper? = null
     private var surfaceView: SurfaceView? = null
     private var fallback2d: FallbackCanvasView? = null
@@ -157,11 +158,12 @@ class BeatView(
     }
 
     init {
-        val createdStage = runCatching { FilamentStage(context) }
+        val createdStage = runCatching { FilamentStage(context,asyncPlanning=true) }
             .onFailure { android.util.Log.e("BeatBallRender","3D initialization failed; using 2D fallback",it) }
             .getOrNull()
         if (createdStage != null) {
             stage = createdStage
+            createdStage.onCourseStateChanged={requestRender();onCourseStateChanged?.invoke()}
             val sv = SurfaceView(context)
             surfaceView = sv
             addView(sv, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
@@ -272,7 +274,7 @@ class BeatView(
     }
 
     fun captureFrame(): Bitmap? {
-        if (width <= 0 || height <= 0) return null
+        if (width <= 0 || height <= 0 || !physicsV2Ready()) return null
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
         val fb = fallback2d
         if (fb != null) {
