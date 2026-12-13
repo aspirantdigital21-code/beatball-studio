@@ -40,7 +40,7 @@ object PhysicsPanel {
             val adaptive=CheckBox(context).apply {text="Music Adaptive Choreography (experimental)";isChecked=o.adaptiveMusic}
             root.addView(adaptive)
             adaptive.setOnCheckedChangeListener{_,checked->if(checked)modes.check(v2.id)}
-            root.addView(TextView(context).apply{text="Optional: quiet holds, soft curved guides, beat pads and music-driven path changes. Uses the existing physics engine. Turn off to return to your previous V2 settings."})
+            root.addView(TextView(context).apply{text="Optional: Wall uses soft curved guides and beat pads. Adaptive Planar uses pads and quiet holds only, no rails or sliders. Failed Wall adaptation may use the standard Music First course with an explicit status. Turn off to return to previous V2 settings."})
             val manual=CheckBox(context).apply {text="Manual zoom only • no automatic zoom";isChecked=o.manualZoom || o.musicFirst}
             root.addView(manual)
             first.setOnCheckedChangeListener {_,checked->if(checked) { music.isChecked=true;advanced.isChecked=true;machines.isChecked=true;rotary.isChecked=true;steady.isChecked=true;manual.isChecked=true }}
