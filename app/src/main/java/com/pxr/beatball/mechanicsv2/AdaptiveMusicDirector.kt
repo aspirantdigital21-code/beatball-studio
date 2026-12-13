@@ -32,12 +32,15 @@ internal class AdaptiveMusicDirector(private val map:MusicMap) {
         val attackRate=local.count{it.kind!=MusicKind.PHRASE && it.strength>=.50}/max(.30,end-a+.10)
         val rhythm=if(frames.isEmpty()) 0.0 else frames.map{it.rhythm}.average()
         val distinctMelody=local.count{it.kind==MusicKind.MELODY && it.strength>=.70}
+        val articulated=local.count{it.kind!=MusicKind.PHRASE && it.strength>=.72}
+        val midAttacks=local.count{it.time>a+.035 && it.time<end-.035 && it.kind!=MusicKind.PHRASE && it.strength>=.65}
         return when {
             strong.any{it.kind==MusicKind.DROP}->Decision(Feel.DROP,PathStyle.BASS_DROP,1.0)
             strong.isNotEmpty()->Decision(Feel.BEAT,PathStyle.ZIGZAG,.95)
             frames.isNotEmpty() && (rhythm>.35 || energy>.32) && (attackRate>=4.0 || distinctMelody>=2 && energy>.52)->Decision(Feel.BEAT,PathStyle.DOUBLE_STEP,.85)
             energy<.16 && frames.isNotEmpty()->Decision(Feel.SOFT,PathStyle.RIVER,.45)
-            tonal>.22 && end-a>=.60 && local.size<=2->Decision(Feel.SUSTAIN,PathStyle.BEZIER,.58)
+            tonal>.22 && end-a>=.60 && midAttacks==0 && local.size<=2 && rhythm<.30->Decision(Feel.SUSTAIN,PathStyle.BEZIER,.58)
+            articulated>=2 && (end-a<.85 || midAttacks>0) -> Decision(Feel.BEAT,PathStyle.WAVE,.80)
             local.any{it.kind==MusicKind.MELODY} || tonal>.24->Decision(Feel.MELODY,PathStyle.WAVE,.68)
             else->Decision(Feel.BEAT,PathStyle.DOUBLE_STEP,.80)
         }
@@ -50,9 +53,10 @@ internal class AdaptiveMusicDirector(private val map:MusicMap) {
         MusicKind.ATTACK -> .25
         else -> 0.0
     }
+    fun protectedBetween(a:Double,b:Double):Boolean=notes.any{it.time>a+.035 && it.time<b-.035 && (it.kind==MusicKind.PHRASE || it.kind==MusicKind.DROP || it.strength>=.72 || (it.kind in listOf(MusicKind.BASS,MusicKind.PERCUSSION,MusicKind.ATTACK) && it.strength>=.62))}
     fun canJoinGuide(a:Double,b:Double):Boolean {
         if(b-a>2.4 || b<=a || map.silence.any{it.start<b-.025 && it.end>a+.025})return false
-        if(!at(a,b).guide)return false
+        if(!at(a,b).guide || protectedBetween(a,b))return false
         return notes.none{it.time>a+.035 && it.time<b-.035 &&
             (it.kind==MusicKind.PHRASE || it.kind==MusicKind.DROP ||
             (map.frames.isNotEmpty() && it.kind==MusicKind.MELODY && it.strength>=.72 && (map.frameAt(it.time)?.energy?:0.0)>.25) ||
