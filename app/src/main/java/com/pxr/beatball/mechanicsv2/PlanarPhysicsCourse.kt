@@ -113,7 +113,7 @@ internal class PlanarPhysicsCourse private constructor(
         return before!=Mode.CURVED_ROLL || after!=Mode.CURVED_ROLL || transfers[i-1].exitSpeed<=0.0
     }
     fun status():String="${if(adaptive) "Planar Music Adaptive" else "Planar V2"} • ${pads.size}/$sourceNotes music contacts • "+
-        transfers.groupingBy{it.mode}.eachCount().entries.joinToString(" • "){ "${it.key}=${it.value}" }
+        (if(adaptive) "${pads.indices.count{isImpactPad(it)}} impact/dock pads • " else "") + transfers.groupingBy{it.mode}.eachCount().entries.joinToString(" • "){ "${it.key}=${it.value}" }
     companion object {
         fun build(tl:Timeline,radius:Double,options:PhysicsOptions):PlanarPhysicsCourse? {
             if(!options.enabled || radius !in .10.. .30)return null
@@ -127,7 +127,8 @@ internal class PlanarPhysicsCourse private constructor(
             val times=selected?.map{it.time}?.toDoubleArray()?:tl.beats
             val weights=selected?.map{it.strength}?.toDoubleArray()?:DoubleArray(times.size){tl.impactAt(it)}
             if(times.size<2)return null
-            val raw=MusicContactClock.contacts(times,weights,radius,options.compact||options.musicFirst).filter{it.beat>=0}
+            val priorities=if(director!=null && selected!=null)selected.map{director.priority(it)}.toDoubleArray() else weights
+            val raw=MusicContactClock.contacts(times,priorities,radius,options.compact||options.musicFirst).filter{it.beat>=0}
             if(raw.size<2)return null
             fun quiet(a:Double,b:Double)=map?.silence?.any{it.start<b-.18 && it.end>a+.12}==true
             // Reserve occasional longer machine windows on existing note times.
@@ -204,7 +205,7 @@ internal class PlanarPhysicsCourse private constructor(
                     val decision=director?.at(prev.time,e.t)
                     var mode=when{
                         decision?.feel==AdaptiveMusicDirector.Feel.SILENCE -> Mode.HOLD_HOP
-                        decision?.guide==true && gap>=.32 -> Mode.CURVED_ROLL
+                        decision?.guide==true && gap>=.55 -> Mode.CURVED_ROLL
                         decision?.impact==true && gap<=1.0 -> Mode.HOP
                         pause->Mode.HOLD_HOP
                         feasible.isNotEmpty() && (i%2==0 || gap>.9)->{
