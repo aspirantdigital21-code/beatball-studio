@@ -13,7 +13,7 @@ internal object GeminiPlanner {
         val failure: Failure,
         val httpStatus: Int? = null,
         val reason: String? = null
-    ) : IOException()
+    ) : IOException(listOfNotNull(failure.name,httpStatus?.let{"HTTP $it"},reason).joinToString(" • "))
 
     fun plan(key: String, model: String, prompt: String, seconds: Int, sceneCount: Int, previous: RunPlan?): RunPlan {
         val brief = buildString {
@@ -126,7 +126,7 @@ internal object GeminiPlanner {
         return request(key,model,"POST",body,maxChars=16_000_000,readTimeoutMs=120_000)
     }
 
-    private fun request(key: String, model: String?, method: String, body: JSONObject?, query: String = "",
+    internal fun request(key: String, model: String?, method: String, body: JSONObject?, query: String = "",
                         maxChars: Int = 200_000,readTimeoutMs: Int = 45_000): JSONObject {
         if (model != null && !GeminiSettings.MODEL_PATTERN.matches(model)) throw RequestError(Failure.MODEL)
         if (key.isEmpty()) throw RequestError(Failure.MISSING)
@@ -188,6 +188,8 @@ internal object GeminiPlanner {
             return JSONObject(raw)
         } catch (e: RequestError) {
             throw e
+        } catch (e: java.net.SocketTimeoutException) {
+            throw RequestError(Failure.NETWORK,reason="Request timed out")
         } catch (e: IOException) {
             throw RequestError(Failure.NETWORK)
         } catch (e: org.json.JSONException) {
