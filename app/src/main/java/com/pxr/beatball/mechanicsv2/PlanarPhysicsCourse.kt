@@ -13,14 +13,20 @@ internal class PlanarPhysicsCourse private constructor(
 ) {
     data class Pad(val time:Double,val x:Double,val y:Double,val strength:Double,val kind:MusicKind)
     enum class Mode { HOP, ROLL, HOLD_HOP, HINGE, ROTARY, ELEVATOR, CONVEYOR, WHEEL, CURVED_ROLL }
-    data class Transfer(val a:Pad,val b:Pad,val mode:Mode,val launch:Double,val bend:Double=.12) {
+    data class Transfer(val a:Pad,val b:Pad,val mode:Mode,val launch:Double,val bend:Double=.12,val entryAngle:Double?=null,val exitAngle:Double?=null,val entrySpeed:Double=0.0,val exitSpeed:Double=0.0) {
         val length get()=hypot(b.x-a.x,b.y-a.y)
         val powered get()=mode in setOf(Mode.HINGE,Mode.ROTARY,Mode.ELEVATOR,Mode.CONVEYOR,Mode.WHEEL)
         fun progress(t:Double)=((t-launch)/(b.time-launch)).coerceIn(0.0,1.0)
         fun curveAt(q:Double):Point {
             val dx=b.x-a.x;val dy=b.y-a.y
             val side=bend*sin(PI*q).pow(2)
-            return Point(a.x+dx*q-dy/length*side,a.y+dy*q+dx/length*side,0.0)
+            if(entryAngle==null && exitAngle==null)return Point(a.x+dx*q-dy/length*side,a.y+dy*q+dx/length*side,0.0)
+            val angle=atan2(dy,dx)
+            val h10=q*(1-q)*(1-q);val h11=q*q*(q-1)
+            val h01=q*q*(3-2*q)
+            val start=entryAngle?:angle;val end=exitAngle?:angle
+            return Point(a.x+dx*h01+length*(h10*cos(start)+h11*cos(end))-dy/length*side,
+                a.y+dy*h01+length*(h10*sin(start)+h11*sin(end))+dx/length*side,0.0)
         }
         fun center(t:Double):Point {
             val u=progress(t)
@@ -57,7 +63,7 @@ internal class PlanarPhysicsCourse private constructor(
                     val lift=h*min(ease(u/.25),ease((1-u)/.25))
                     Point(a.x+dx*travel,a.y+dy*travel,lift)
                 }
-                Mode.CURVED_ROLL -> curveAt(q)
+                Mode.CURVED_ROLL -> curveAt((q+u*(1-u)*(1-u)*entrySpeed*dt/length+u*u*(u-1)*exitSpeed*dt/length).coerceIn(0.0,1.0))
                 Mode.CONVEYOR,Mode.ROLL -> Point(a.x+dx*q,a.y+dy*q,0.0)
                 else -> Point(a.x+dx*u,a.y+dy*u,4.9*(u*dt)*(dt-u*dt))
             }
@@ -104,7 +110,7 @@ internal class PlanarPhysicsCourse private constructor(
         if(i<=0 || i>=pads.lastIndex)return true
         val before=transfers[i-1].mode
         val after=transfers[i].mode
-        return before!=Mode.CURVED_ROLL || after!=Mode.CURVED_ROLL
+        return before!=Mode.CURVED_ROLL || after!=Mode.CURVED_ROLL || transfers[i-1].exitSpeed<=0.0
     }
     fun status():String="${if(adaptive) "Planar Music Adaptive" else "Planar V2"} • ${pads.size}/$sourceNotes music contacts • "+
         transfers.groupingBy{it.mode}.eachCount().entries.joinToString(" • "){ "${it.key}=${it.value}" }
@@ -220,6 +226,31 @@ internal class PlanarPhysicsCourse private constructor(
                     transfers.add(tr)
                 }
                 pads.add(p)
+            }
+            if(director!=null){
+                // Smooth consecutive curved rails only when their shared
+                // tangent and swept clearance can be retained. The two
+                // curves meet with the same position and velocity.
+                fun clearCurve(tr:Transfer,index:Int):Boolean = (1..48).all{k->
+                    val p=tr.curveAt(k/49.0)
+                    pads.indices.all{j->j==index || j==index+1 ||
+                        hypot(p.x-pads[j].x,p.y-pads[j].y)>=minClearance}
+                }
+                for(i in 1 until transfers.size){
+                    val left=transfers[i-1];val right=transfers[i]
+                    if(left.mode!=Mode.CURVED_ROLL || right.mode!=Mode.CURVED_ROLL)continue
+                    val a=atan2(left.b.y-left.a.y,left.b.x-left.a.x)
+                    val b=atan2(right.b.y-right.a.y,right.b.x-right.a.x)
+                    val turn=atan2(sin(b-a),cos(b-a))
+                    if(abs(turn)>PI*.55)continue
+                    val angle=a+turn*.5
+                    val speed=.75*min(left.length/(left.b.time-left.launch),right.length/(right.b.time-right.launch))
+                    val l=left.copy(exitAngle=angle,exitSpeed=speed)
+                    val r=right.copy(entryAngle=angle,entrySpeed=speed)
+                    if(clearCurve(l,i-1) && clearCurve(r,i)){
+                        transfers[i-1]=l;transfers[i]=r
+                    }
+                }
             }
             return PlanarPhysicsCourse(pads,transfers,radius,times.size,map?.duration?:times.last(),options.adaptiveMusic)
         }
