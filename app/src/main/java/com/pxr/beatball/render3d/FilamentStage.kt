@@ -924,7 +924,17 @@ class FilamentStage(
 
     /** Foley events from the retained wall guides, not the requested guides that may have been rejected. */
     internal fun mechanicalEvents(offset: Double): List<MechanicalAudio.Event> {
-        if(floorRequested) return floorCourse?.pads?.map { MechanicalAudio.Event(it.time-offset,MechanicalAudio.Kind.METAL,(it.strength*.68).toFloat()) }.orEmpty()
+        if(floorRequested) return floorCourse?.let { course ->
+            course.pads.map { p ->
+                val incoming=course.transfers.getOrNull(course.index(p.time)-1)
+                val kind=when(incoming?.mode){
+                    PlanarPhysicsCourse.Mode.ROLL,PlanarPhysicsCourse.Mode.CONVEYOR -> MechanicalAudio.Kind.ROLL
+                    PlanarPhysicsCourse.Mode.ROTARY,PlanarPhysicsCourse.Mode.WHEEL,PlanarPhysicsCourse.Mode.ELEVATOR -> MechanicalAudio.Kind.TUBE
+                    else -> MechanicalAudio.Kind.METAL
+                }
+                MechanicalAudio.Event(p.time-offset,kind,(p.strength*.68).toFloat())
+            }
+        }.orEmpty()
         if (physicsRequested) return physicsCourse?.let { course ->
             if(course.musicCues.isNotEmpty()) return course.musicCues.filter { it.scored || course.musicalMap?.frameAt(it.t)?.quiet!=true }.map {
                 val kind=when(it.kind) {
@@ -1229,6 +1239,7 @@ class FilamentStage(
             // Floor coordinate +Z is height; use a stable oblique view along the direction of travel.
             val d=7.1/zoom.coerceIn(.5f,3f)
             val targetZ=Z_PAD_FRONT.toDouble()
+            physicsHardwareDistance=d
             camera.lookAt(cx.toDouble()+.55*d,cy.toDouble()-.52*d,targetZ+.78*d,
                 cx.toDouble(),cy.toDouble(),targetZ,0.0,1.0,0.0)
         } else if(lab!=null && studioOptions.physicsV2.manualZoom) {
@@ -1642,23 +1653,34 @@ class FilamentStage(
             setSlotInScene(slot,true)
         }
         for(i in visible.size until PAD_POOL)setSlotInScene(padSlots[i],false)
-        var slot=0
-        val rr=.035
-        val side=course.radius*.66
-        val z=(Z_PAD_FRONT+course.radius-sqrt(course.radius*course.radius-side*side)-rr).toFloat()
-        for(tr in course.transfers){
-            if(tr.mode!=PlanarPhysicsCourse.Mode.ROLL || slot+2>RAIL_SEG_POOL)continue
-            if(abs((tr.a.y+tr.b.y)*.5-cy)>14)continue
-            val dx=tr.b.x-tr.a.x;val dy=tr.b.y-tr.a.y
-            val length=hypot(dx,dy);if(length<.01)continue
-            for(sign in listOf(-1,1)){
-                val ox=(-dy/length*side*sign).toFloat();val oy=(dx/length*side*sign).toFloat()
-                placeTubeSegment(slot++,tr.a.x.toFloat()+ox,tr.a.y.toFloat()+oy,z,
-                    tr.b.x.toFloat()+ox,tr.b.y.toFloat()+oy,z,rr.toFloat(),false)
+        for(i in 0 until RAIL_SEG_POOL)if(railSegInScene[i]){scene.removeEntity(railSegEntities[i]);railSegInScene[i]=false}
+        for(i in 0 until RAIL_PIN_POOL)if(railPinInScene[i]){scene.removeEntity(railPinEntities[i]);railPinInScene[i]=false}
+        renderFloorHardware(course,t,cx,cy)
+    }
+
+    private fun renderFloorHardware(course:PlanarPhysicsCourse,t:Double,cx:Float,cy:Float) {
+        val pieces=PlanarHardware.visible(course,t,cx.toDouble(),cy.toDouble(),physicsHardwareDistance)
+        val keys=pieces.mapTo(HashSet<String>()){it.id}
+        val iterator=worldHardware.entries.iterator()
+        while(iterator.hasNext()){
+            val entry=iterator.next()
+            if(entry.key !in keys){
+                val e=entry.value;scene.removeEntity(e);engine.destroyEntity(e);EntityManager.get().destroy(e)
+                transformStamps.remove(e);iterator.remove()
             }
         }
-        for(i in slot until RAIL_SEG_POOL)if(railSegInScene[i]){scene.removeEntity(railSegEntities[i]);railSegInScene[i]=false}
-        for(i in 0 until RAIL_PIN_POOL)if(railPinInScene[i]){scene.removeEntity(railPinEntities[i]);railPinInScene[i]=false}
+        for(p in pieces){
+            val e=worldHardware.getOrPut(p.id){
+                createRenderable(meshCyl,if(p.metal) metalRodMat else chromeRailMat,true,true).also{scene.addEntity(it)}
+            }
+            val ax=p.a.x.toFloat();val ay=p.a.y.toFloat();val az=Z_PAD_FRONT+p.a.z.toFloat()
+            val bx=p.b.x.toFloat();val by=p.b.y.toFloat();val bz=Z_PAD_FRONT+p.b.z.toFloat()
+            val dx=bx-ax;val dy=by-ay;val dz=bz-az
+            val xy=hypot(dx,dy);val len=sqrt(dx*dx+dy*dy+dz*dz).coerceAtLeast(.001f)
+            val pitch=Math.toDegrees(atan2(xy.toDouble(),dz.toDouble())).toFloat()
+            val yaw=if(xy>1e-5f)Math.toDegrees(atan2(dy.toDouble(),dx.toDouble())).toFloat() else 0f
+            setTransform(e,(ax+bx)*.5f,(ay+by)*.5f,(az+bz)*.5f,0f,pitch,yaw,p.radius.toFloat(),p.radius.toFloat(),len)
+        }
     }
 
     private fun renderPhysicsV2(course:PhysicsCourse,t:Double,cx:Float,cy:Float,accent:Int) {
