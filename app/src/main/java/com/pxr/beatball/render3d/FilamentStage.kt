@@ -1209,8 +1209,10 @@ class FilamentStage(
             capture?.let { .58*exp(-(t-it.start).coerceAtLeast(0.0)*7.0) } ?: 0.0)
             else exp(-since * 7.0) * timeline.impactAt(bi)
         val compression = timeline.compressionAt(bi, since)
-        if (planarCourse) PlanarContact.at(timeline,t,ballPos)
-        else if(wallPadsX.size!=timeline.beats.size) timeline.ballAt(t,ballPos)
+        if (floorPose==null && lab==null) {
+            if (planarCourse) PlanarContact.at(timeline,t,ballPos)
+            else if(wallPadsX.size!=timeline.beats.size) timeline.ballAt(t,ballPos)
+        }
 
         val wantClearPipe = wallBounce && realisticMode
         if (clearPipeLook != wantClearPipe) {
