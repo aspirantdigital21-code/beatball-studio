@@ -4,15 +4,71 @@ import com.pxr.beatball.engine.Timeline
 import com.pxr.beatball.audio.MusicKind
 import kotlin.math.*
 
-/** Floor-local coordinates: x/y along the floor, z is elevation above the pad
- * contact plane. Independent from the falling-wall solver. */
+/** Floor-local coordinates: x/y along the floor, z elevation above the pad
+ * contact plane. Powered transfers carry the ball on the same sampled head
+ * that is rendered; free flight is ballistic, not a wall rotation. */
 internal class PlanarPhysicsCourse private constructor(
     val pads:List<Pad>,val transfers:List<Transfer>,val radius:Double,val sourceNotes:Int,val duration:Double
 ) {
     data class Pad(val time:Double,val x:Double,val y:Double,val strength:Double,val kind:MusicKind)
-    enum class Mode { HOP, ROLL, HOLD_HOP }
-    data class Transfer(val a:Pad,val b:Pad,val mode:Mode,val launch:Double)
+    enum class Mode { HOP, ROLL, HOLD_HOP, HINGE, ROTARY, ELEVATOR, CONVEYOR, WHEEL }
+    data class Transfer(val a:Pad,val b:Pad,val mode:Mode,val launch:Double) {
+        val length get()=hypot(b.x-a.x,b.y-a.y)
+        val powered get()=mode in setOf(Mode.HINGE,Mode.ROTARY,Mode.ELEVATOR,Mode.CONVEYOR,Mode.WHEEL)
+        fun progress(t:Double)=((t-launch)/(b.time-launch)).coerceIn(0.0,1.0)
+        fun center(t:Double):Point {
+            val u=progress(t)
+            val q=u*u*(3-2*u)
+            val dx=b.x-a.x;val dy=b.y-a.y
+            val midX=(a.x+b.x)*.5;val midY=(a.y+b.y)*.5
+            val half=length*.5
+            val dt=b.time-launch
+            return when(mode){
+                Mode.HINGE -> {
+                    // Rigid rocker about a fixed transverse pivot, +/- 30 degrees.
+                    val angle=(q-.5)*PI/3
+                    val d=length*sin(angle)
+                    Point(midX+dx/length*d,midY+dy/length*d,length*(cos(angle)-cos(PI/6)))
+                }
+                Mode.ROTARY -> {
+                    // Raised half-turn wheel in the vertical travel plane.
+                    val angle=PI*q
+                    Point(midX-dx*.5*cos(angle),midY-dy*.5*cos(angle),half*sin(angle))
+                }
+                Mode.WHEEL -> {
+                    // A complete turn followed by a half-turn transfer. Keep the
+                    // circular path above the floor using an elevated support.
+                    val angle=3*PI*q
+                    val ramp=sin(PI*q).pow(2)
+                    Point(midX-dx*.5*cos(angle),midY-dy*.5*cos(angle),
+                        max(0.0,half*abs(sin(angle))+.18*ramp))
+                }
+                Mode.ELEVATOR -> {
+                    // Lift, translate on the raised shuttle, then lower to dock.
+                    val h=min(.62,length*.45)
+                    fun ease(v:Double):Double {val p=v.coerceIn(0.0,1.0);return p*p*(3-2*p)}
+                    val travel=ease((u-.25)/.5)
+                    val lift=h*min(ease(u/.25),ease((1-u)/.25))
+                    Point(a.x+dx*travel,a.y+dy*travel,lift)
+                }
+                Mode.CONVEYOR,Mode.ROLL -> Point(a.x+dx*q,a.y+dy*q,0.0)
+                else -> Point(a.x+dx*u,a.y+dy*u,4.9*(u*dt)*(dt-u*dt))
+            }
+        }
+    }
+    data class Point(val x:Double,val y:Double,val z:Double)
     data class Pose(val x:Double,val y:Double,val lift:Double,val spinX:Double,val spinY:Double)
+    // Rotation is accumulated only when rolling relative to the support. A
+    // powered cup transports the marble without spinning it artificially.
+    private val sx=DoubleArray(pads.size)
+    private val sy=DoubleArray(pads.size)
+    init {
+        for(i in transfers.indices){
+            val tr=transfers[i];val rolling=tr.mode==Mode.ROLL
+            sx[i+1]=sx[i]+if(rolling) -(tr.b.y-tr.a.y)/radius else 0.0
+            sy[i+1]=sy[i]+if(rolling) (tr.b.x-tr.a.x)/radius else 0.0
+        }
+    }
     fun index(t:Double):Int {
         val i=pads.binarySearchBy(t){it.time}
         return if(i>=0)i else -i-2
@@ -23,58 +79,87 @@ internal class PlanarPhysicsCourse private constructor(
             val a=pads.first()
             val remaining=(a.time-t).coerceIn(0.0,.45)
             val elapsed=.45-remaining
-            return Pose(a.x,a.y,4.9*(.45*.45-elapsed*elapsed),-a.y/radius,a.x/radius)
+            return Pose(a.x,a.y,4.9*(.45*.45-elapsed*elapsed),0.0,0.0)
         }
         if(i>=transfers.size) {
             val a=pads.last()
-            return Pose(a.x,a.y,0.0,-a.y/radius,a.x/radius)
+            return Pose(a.x,a.y,0.0,sx.last(),sy.last())
         }
-        val tr=transfers[i];val a=tr.a;val b=tr.b
-        val dt=b.time-tr.launch
-        val elapsed=(t-tr.launch).coerceIn(0.0,dt)
-        val u=elapsed/dt
-        val travel=if(tr.mode==Mode.ROLL) u*u*(3-2*u) else u
-        val x=a.x+(b.x-a.x)*travel;val y=a.y+(b.y-a.y)*travel
-        val lift=if(tr.mode==Mode.ROLL)0.0 else 4.9*elapsed*(dt-elapsed)
-        return Pose(x,y,lift,-y/radius,x/radius)
+        val tr=transfers[i];val p=tr.center(t)
+        val f=if(tr.mode==Mode.ROLL) tr.progress(t).let{it*it*(3-2*it)} else 0.0
+        return Pose(p.x,p.y,p.z,sx[i]+(sx[i+1]-sx[i])*f,sy[i]+(sy[i+1]-sy[i])*f)
     }
-    fun status():String="Planar Physics V2 • ${pads.size}/$sourceNotes music contacts • ${transfers.count{it.mode==Mode.ROLL}} rolling • ${transfers.count{it.mode==Mode.HOLD_HOP}} holds"
+    fun status():String="Planar V2 • ${pads.size}/$sourceNotes music contacts • "+
+        transfers.groupingBy{it.mode}.eachCount().entries.joinToString(" • "){ "${it.key}=${it.value}" }
     companion object {
         fun build(tl:Timeline,radius:Double,options:PhysicsOptions):PlanarPhysicsCourse? {
-            if(!options.enabled || radius<=0)return null
+            if(!options.enabled || radius !in .10.. .30)return null
             val map=tl.music
             if(options.musicFirst && map==null)return null
             val music=if(options.musicFirst)map?.let { m -> m.select(options.musicMode,options.noteSensitivity).filter{n->m.silence.none{n.time>it.start+.04 && n.time<it.end-.04}} } else null
             val times=music?.map{it.time}?.toDoubleArray()?:tl.beats
             val weights=music?.map{it.strength}?.toDoubleArray()?:DoubleArray(times.size){tl.impactAt(it)}
             if(times.size<2)return null
-            // Use only exact selected musical contacts; never invent a beat in a silent span.
-            val anchors=MusicContactClock.contacts(times,weights,radius,true).filter{it.beat>=0}
-            if(anchors.size<2)return null
+            val raw=MusicContactClock.contacts(times,weights,radius,options.compact||options.musicFirst).filter{it.beat>=0}
+            if(raw.size<2)return null
+            fun quiet(a:Double,b:Double)=map?.silence?.any{it.start<b-.18 && it.end>a+.12}==true
+            // Reserve occasional longer machine windows on existing note times.
+            // Do not skip strong rhythmic accents or any quiet-span boundary.
+            val anchors=ArrayList<MusicContactClock.Note>()
+            var cursor=0
+            while(cursor<raw.size){
+                val a=raw[cursor];anchors.add(a)
+                val middle=raw.getOrNull(cursor+1);val end=raw.getOrNull(cursor+2)
+                val midKind=middle?.let{music?.get(it.beat)?.kind}
+                val canReserve=options.advanced && options.machines && anchors.size%5==1 && middle!=null && end!=null &&
+                    end.t-a.t in .85..1.6 && midKind!=MusicKind.DROP && midKind!=MusicKind.PERCUSSION &&
+                    weights[middle.beat]<.92 && !quiet(a.t,end.t)
+                cursor+=if(canReserve)2 else 1
+            }
             val pads=ArrayList<Pad>();val transfers=ArrayList<Transfer>()
             val sign=if(tl.seed and 1L==0L)1 else -1
             val path=tl.pathStyle.name
-            var y=0.0
+            var y=0.0;var machineIndex=0
             for((i,e) in anchors.withIndex()){
                 val prev=pads.lastOrNull()
                 val gap=if(prev==null)0.0 else e.t-prev.time
                 val kind=music?.get(e.beat)?.kind?:MusicKind.ATTACK
-                val pause=prev!=null && (gap>.9 || map?.silence?.any{it.start<e.t-.18 && it.end>prev.time+.12}==true)
+                val pause=prev!=null && (quiet(prev.time,e.t) || (gap>.9 && (!options.advanced || map==null || (map.frameAt((prev.time+e.t)/2)?.quiet==true))))
                 val launch=if(prev==null)e.t else if(pause)max(prev.time,e.t-.55) else prev.time
                 val span=e.t-launch
-                if(prev!=null)y-=max(.75,span*2.0)
-                val x=sign*when {
+                if(prev!=null)y-=max(.75,min(1.6,span*1.55))
+                val desired=sign*when {
                     path.contains("STRAIGHT") -> 0.0
                     path.contains("WAVE") || path.contains("SNAKE") -> 1.15*sin(i*.65)
                     path.contains("ZIG") || path.contains("PINBALL") -> if(i%2==0)-.65 else .65
                     else -> .85*sin(i*.88)
                 }
+                // Limit horizontal displacement at dense contacts.
+                val x=if(prev==null)desired else desired.coerceIn(prev.x-min(.65,span*2),prev.x+min(.65,span*2))
                 val p=Pad(e.t,x,y,weights.getOrElse(e.beat){1.0},kind)
                 if(prev!=null){
+                    val length=hypot(p.x-prev.x,p.y-prev.y)
                     val rolling=!pause && options.rails && gap>=.38 &&
                         (kind==MusicKind.MELODY || map?.frameAt((prev.time+e.t)/2)?.tonal?.let{it>.30}==true) && i%3==0
-                    val mode=when {pause->Mode.HOLD_HOP;rolling->Mode.ROLL;else->Mode.HOP}
-                    transfers.add(Transfer(prev,p,mode,launch))
+                    val feasible=ArrayList<Mode>()
+                    if(options.advanced && options.hinges && gap>=.55 && length/gap<2.8)feasible.add(Mode.HINGE)
+                    if(options.advanced && options.rotary && gap>=.85 && length/gap<2.0)feasible.add(Mode.ROTARY)
+                    if(options.advanced && options.machines && gap>=.95 && length/gap<2.0)feasible.add(Mode.ELEVATOR)
+                    if(options.advanced && options.machines && gap>=.48 && length/gap<2.8)feasible.add(Mode.CONVEYOR)
+                    if(options.advanced && options.rotary && options.machines && gap>=2.8 && length/gap<.65)feasible.add(Mode.WHEEL)
+                    val mode=when{
+                        pause->Mode.HOLD_HOP
+                        feasible.isNotEmpty() && (i%2==0 || gap>.9)->{
+                            val all=listOf(Mode.ROTARY,Mode.ELEVATOR,Mode.HINGE,Mode.CONVEYOR,Mode.WHEEL)
+                            val choice=(all.drop(machineIndex%all.size)+all.take(machineIndex%all.size)).first{it in feasible}
+                            machineIndex=all.indexOf(choice)+1
+                            choice
+                        }
+                        rolling->Mode.ROLL
+                        gap>1.0->Mode.HOLD_HOP
+                        else->Mode.HOP
+                    }
+                    transfers.add(Transfer(prev,p,mode,if(mode==Mode.HOLD_HOP)max(prev.time,e.t-.55) else launch))
                 }
                 pads.add(p)
             }
