@@ -50,7 +50,7 @@ object AudioDecoder {
                     MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                         val output = decoder.outputFormat
                         val newRate = output.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                        if (newRate != rate) { check(size == 0); rate = newRate; samples = FloatArray(rate * maxSeconds) }
+                        if (newRate != rate) { check(size == 0); rate = newRate; samples = FloatArray(if(startSeconds==null)rate*maxSeconds else kotlin.math.ceil(rate*portionSeconds).toInt()) }
                         channels = output.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
                         encoding = if (output.containsKey(MediaFormat.KEY_PCM_ENCODING)) output.getInteger(MediaFormat.KEY_PCM_ENCODING) else AudioFormat.ENCODING_PCM_16BIT
                         require(encoding == AudioFormat.ENCODING_PCM_16BIT || encoding == AudioFormat.ENCODING_PCM_FLOAT)
