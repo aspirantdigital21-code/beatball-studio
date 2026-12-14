@@ -11,30 +11,18 @@ internal object PianoArrangement {
     enum class Mode { PURE, FULL, CINEMATIC, ORIGINAL_PLUS_PIANO }
     enum class Voice { GRAND, SOFT, FELT, ELECTRIC }
     const val RATE=44100
-    fun arrange(raw:List<BasicPitchPiano.Note>,duration:Double,mode:Mode,octave:Int=0):PocketScore{
+    fun arrange(raw:List<BasicPitchPiano.Note>,duration:Double,mode:Mode,octave:Int=0,source:AudioDecoder.Pcm?=null):PocketScore{
         require(duration in .5..90.0)
         val samples=(duration*RATE).roundToLong()
         val sorted=raw.filter{it.pitch in 21..108 && it.start>=0 && it.end>it.start && it.start<duration && it.confidence.isFinite()}.sortedBy{it.start}
-        val chosen=if(mode==Mode.PURE){
-            val out=ArrayList<BasicPitchPiano.Note>()
-            var i=0
-            while(i<sorted.size){
-                val t=sorted[i].start
-                var j=i+1
-                while(j<sorted.size && sorted[j].start-t<.045)j++
-                val previous=out.lastOrNull()
-                val best=sorted.subList(i,j).maxByOrNull{n->n.confidence+.002*(n.pitch-60)-.008*abs(n.pitch-(previous?.pitch?:n.pitch))}!!
-                if(previous!=null && previous.end>best.start)out[out.lastIndex]=previous.copy(end=best.start)
-                out.add(best);i=j
-            }
-            out
-        }else sorted
+        val chosen=PianoMelodyCleaner.clean(sorted,mode==Mode.PURE)
+        val dynamics=source?.let{PianoMelodyCleaner.Dynamics(it)}
         val notes=chosen.mapNotNull{n->
             val a=(n.start*RATE).roundToLong().coerceIn(0,samples-1)
             val b=(n.end*RATE).roundToLong().coerceIn(a+1,samples)
             if(b-a<RATE/35)return@mapNotNull null
             val p=(n.pitch+octave*12).coerceIn(21,108)
-            val v=(35+82*n.confidence.coerceIn(0.0,1.0)).roundToInt()
+            val v=(dynamics?.velocity(n.start,n.end) ?: (35+82*n.confidence.coerceIn(0.0,1.0)).roundToInt()).coerceIn(28,120)
             PocketNote(a,b,p,v,"piano",0,PocketRole.MELODY,((p-64)/70.0).coerceIn(-.6,.6),0.0)
         }.sortedBy{it.startSample}
         require(notes.isNotEmpty()){"No confident piano notes found. Try a clearer melody or raise sensitivity."}
@@ -72,7 +60,7 @@ internal object PianoArrangement {
         require(selected.size>=2){"At least two separated notes are needed for a marble course."}
         return Timeline(selected.map{it.time}.toDoubleArray(),path,seed,selected.map{it.strength}.toDoubleArray(),music=map,pathDesign=design)
     }
-    fun render(score:PocketScore,file:File,voice:Voice,mode:Mode,original:AudioDecoder.Pcm?=null,check:()->Unit={}){
+    fun render(score:PocketScore,file:File,voice:Voice,mode:Mode,original:AudioDecoder.Pcm?=null,bank:SampledPiano?=null,check:()->Unit={}){
         val count=score.samples.toInt()
         val left=FloatArray(count);val right=FloatArray(count)
         for(n in score.notes){
@@ -82,13 +70,28 @@ internal object PianoArrangement {
             val stop=min(count-n.startSample.toInt(),len+(tail*RATE).toInt())
             val f=440*2.0.pow((n.pitch-69)/12.0)
             val gain=n.velocity/127.0*.26
+            val recorded=if(voice!=Voice.ELECTRIC)bank?.voice(n.pitch) else null
             val partials=when(voice){Voice.GRAND->doubleArrayOf(1.0,.40,.20,.10,.06);Voice.SOFT->doubleArrayOf(1.0,.22,.09,.035);Voice.FELT->doubleArrayOf(1.0,.14,.04);Voice.ELECTRIC->doubleArrayOf(1.0,.12,.28,.04)}
             val gl=sqrt((1-n.pan)/2);val gr=sqrt((1+n.pan)/2)
+            var filtered=0.0
             for(i in 0 until stop){
                 if(i%8192==0)check()
                 val t=i.toDouble()/RATE
                 val envelope=min(1.0,t/.006)*exp(-t*(if(voice==Voice.FELT)2.4 else 1.5))*if(i<len)1.0 else exp(-(i-len).toDouble()/RATE/(tail/4))
                 var y=0.0
+                if(recorded!=null){
+                    val pos=i*recorded.step
+                    val j=pos.toInt()
+                    if(j+1>=recorded.pcm.size)break
+                    val v=recorded.pcm[j]+(recorded.pcm[j+1]-recorded.pcm[j])*(pos-j)
+                    val brightness=when(voice){Voice.GRAND->.32;Voice.SOFT->.19;Voice.FELT->.10;else->.32}*(.5+n.velocity/127.0)
+                    filtered+=brightness*(v-filtered)
+                    val release=if(i<len)1.0 else exp(-(i-len).toDouble()/RATE/(tail/4))
+                    y=(if(voice==Voice.GRAND)v*.70+filtered*.30 else filtered)*release*min(1.0,t/.002)
+                    val p=n.startSample.toInt()+i
+                    left[p]+=(y*gain*gl*2.2).toFloat();right[p]+=(y*gain*gr*2.2).toFloat()
+                    continue
+                }
                 for(k in partials.indices){
                     val h=k+1.0;val freq=f*h*sqrt(1+.00016*h*h)
                     if(freq<RATE*.46)y+=partials[k]*sin(2*PI*freq*t)*exp(-t*k*.75)
