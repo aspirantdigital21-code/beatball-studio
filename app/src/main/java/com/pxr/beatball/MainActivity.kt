@@ -399,6 +399,11 @@ class MainActivity : AppCompatActivity() {
             setOnClickListener { showNativeMusicStudio() }
         }, LinearLayout.LayoutParams(-1,-2))
         createPage.addView(MaterialButton(this).apply {
+            text="AI Song to Piano Studio"
+            cornerRadius=dp(12);tinted.add(this)
+            setOnClickListener { showPianoStudio() }
+        }, LinearLayout.LayoutParams(-1,-2))
+        createPage.addView(MaterialButton(this).apply {
             text="Import Pocket Music (WAV + JSON)"
             cornerRadius=dp(12);tinted.add(this)
             setOnClickListener {
@@ -878,6 +883,198 @@ class MainActivity : AppCompatActivity() {
         beatView.totalDuration = currentDurationSec
         beatView.setTimeline(currentTimeline)
         sync()
+    }
+
+
+    private val pianoSongPicker=registerForActivityResult(ActivityResultContracts.OpenDocument()){uri->
+        if(uri!=null)showPianoRange(uri)
+    }
+    private val pianoZipPicker=registerForActivityResult(ActivityResultContracts.CreateDocument("application/zip")){uri->
+        if(uri!=null)lifecycleScope.launch{
+            try{
+                withContext(Dispatchers.IO){
+                    val session=PianoSessionStore.last(this@MainActivity)?:error("No saved piano session")
+                    requireNotNull(contentResolver.openOutputStream(uri)).use{PianoSessionStore.export(session,it)}
+                }
+                Toast.makeText(this@MainActivity,"Piano WAV + MIDI + JSON exported",Toast.LENGTH_LONG).show()
+            }catch(e:Exception){Toast.makeText(this@MainActivity,e.message?:"Piano export failed",Toast.LENGTH_LONG).show()}
+        }
+    }
+    private fun showPianoStudio(){
+        if(exporting || ExportController.isRunning || job?.isActive==true)return
+        AlertDialog.Builder(this).setTitle("AI Song to Piano Studio")
+            .setItems(arrayOf("Convert song portion (offline Basic Pitch)","Open last converted piano session","Export last piano WAV + MIDI + JSON")){
+                _,which->when(which){
+                    0->pianoSongPicker.launch(arrayOf("audio/*"))
+                    1->lifecycleScope.launch{
+                        try{
+                            val session=withContext(Dispatchers.IO){PianoSessionStore.last(this@MainActivity)}?:error("No saved piano session")
+                            usePianoSession(session)
+                        }catch(e:Exception){Toast.makeText(this@MainActivity,e.message?:"Could not open piano",Toast.LENGTH_LONG).show()}
+                    }
+                    2->pianoZipPicker.launch("BeatBall-Piano.zip")
+                }
+            }.setNegativeButton("Close",null).show()
+    }
+    private fun showPianoRange(uri:Uri){
+        val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(18),dp(8),dp(18),dp(8))}
+        fun field(label:String,value:String):EditText{
+            panel.addView(TextView(this).apply{text=label})
+            return EditText(this).apply{setText(value);inputType=InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL;setSingleLine(true);panel.addView(this)}
+        }
+        val start=field("Start time (seconds)","0")
+        val end=field("End time (seconds; maximum 90-second selection)","20")
+        fun spinner(label:String,items:List<String>):Spinner{
+            panel.addView(TextView(this).apply{text=label})
+            return Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,items);panel.addView(this)}
+        }
+        val mode=spinner("Arrangement",listOf("Pure Piano — main melody","Full Piano — detected polyphony","Cinematic Piano — sustain & ambience","Original + Piano — mono source mix"))
+        val voice=spinner("Piano voice (synthesized)",listOf("Grand","Soft","Felt","Electric"))
+        val octave=spinner("Transpose octave",listOf("-1","0","+1")).apply{setSelection(1)}
+        val sensitivity=SeekBar(this).apply{max=100;progress=60}
+        panel.addView(TextView(this).apply{text="Note sensitivity"})
+        panel.addView(sensitivity)
+        panel.addView(TextView(this).apply{text="Basic Pitch transcribes the selected audio. For vocal-only or instrument-only piano, choose an already isolated stem. Complex mixes may need note editing. No API key required."})
+        val dialog=AlertDialog.Builder(this).setTitle("Select song portion").setView(ScrollView(this).apply{addView(panel)})
+            .setNegativeButton("Cancel",null).setPositiveButton("Extract notes",null).create()
+        dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+            val a=start.text.toString().toDoubleOrNull();val b=end.text.toString().toDoubleOrNull()
+            if(a==null || b==null || !a.isFinite() || !b.isFinite() || a<0 || b-a !in .5..90.0 || a>86400){
+                end.error="Choose a valid 0.5–90 second interval";return@setOnClickListener
+            }
+            dialog.dismiss()
+            convertPiano(uri,a,b,PianoArrangement.Mode.entries[mode.selectedItemPosition],PianoArrangement.Voice.entries[voice.selectedItemPosition],octave.selectedItemPosition-1,sensitivity.progress)
+        }
+    }
+    private fun convertPiano(uri:Uri,a:Double,b:Double,mode:PianoArrangement.Mode,voice:PianoArrangement.Voice,octave:Int,sensitivity:Int){
+        if(exporting || ExportController.isRunning || job?.isActive==true)return
+        player.pause();sync()
+        val progress=AlertDialog.Builder(this).setTitle("Offline piano transcription").setMessage("Decoding selected audio…")
+            .setNegativeButton("Cancel"){_,_->job?.cancel()}.setCancelable(false).show()
+        job=lifecycleScope.launch{
+            try{
+                val (pcm,arranged)=withContext(Dispatchers.IO){
+                    val ctx=currentCoroutineContext()
+                    val pcm=AudioDecoder.decode(this@MainActivity,uri,startSeconds=a,portionSeconds=b-a)
+                    val raw=BasicPitchPiano.transcribe(this@MainActivity,pcm.samples,pcm.sampleRate,sensitivity,{ctx.ensureActive()}){percent->
+                        runOnUiThread{if(progress.isShowing)progress.setMessage("Extracting musical notes: "+percent+"%")}
+                    }
+                    pcm to PianoArrangement.arrange(raw,pcm.samples.size.toDouble()/pcm.sampleRate,mode,octave)
+                }
+                progress.dismiss()
+                reviewPiano(arranged,mode,voice,if(mode==PianoArrangement.Mode.ORIGINAL_PLUS_PIANO)pcm else null)
+            }catch(e:CancellationException){throw e}
+            catch(e:Exception){AlertDialog.Builder(this@MainActivity).setTitle("Piano conversion failed").setMessage(e.message?:e.javaClass.simpleName).setPositiveButton("OK",null).show()}
+            finally{progress.dismiss();sync()}
+        }
+    }
+    private fun reviewPiano(initial:PocketScore,mode:PianoArrangement.Mode,voice:PianoArrangement.Voice,pcm:AudioDecoder.Pcm?){
+        val notes=initial.notes.toMutableList()
+        val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(10),dp(5),dp(10),dp(5))}
+        val caption=TextView(this)
+        val roll=object:View(this){
+            val paint=android.graphics.Paint(3)
+            override fun onDraw(canvas:android.graphics.Canvas){
+                super.onDraw(canvas)
+                canvas.drawColor(Color.rgb(25,29,39))
+                val minPitch=(notes.minOfOrNull{it.pitch}?:48)-1
+                val maxPitch=(notes.maxOfOrNull{it.pitch}?:72)+1
+                val h=height.toFloat()/(maxPitch-minPitch+1)
+                paint.color=Color.rgb(65,70,82);paint.strokeWidth=1f
+                for(k in minPitch..maxPitch)canvas.drawLine(0f,(maxPitch-k)*h,width.toFloat(),(maxPitch-k)*h,paint)
+                paint.color=Color.rgb(68,211,199)
+                for(n in notes){
+                    val x=(n.startSample.toDouble()/initial.samples*width).toFloat()
+                    val end=(n.endSample.toDouble()/initial.samples*width).toFloat()
+                    val y=(maxPitch-n.pitch)*h
+                    canvas.drawRect(x,y,kotlin.math.max(x+1,end),y+h*.85f,paint)
+                }
+            }
+        }
+        panel.addView(caption)
+        panel.addView(roll,LinearLayout.LayoutParams(-1,dp(145)))
+        val list=ListView(this)
+        val labels=ArrayList<String>()
+        val adapter=ArrayAdapter(this,android.R.layout.simple_list_item_1,labels);list.adapter=adapter
+        panel.addView(list,LinearLayout.LayoutParams(-1,dp(230)))
+        fun refresh(){
+            notes.sortBy{it.startSample};labels.clear()
+            notes.forEachIndexed{i,n->labels.add(String.format(java.util.Locale.US,"%d. %.3fs  MIDI %d  %.3fs  velocity %d",i+1,n.startSample/44100.0,n.pitch,(n.endSample-n.startSample)/44100.0,n.velocity))}
+            caption.text="${notes.size} notes • Tap a note to edit or remove";adapter.notifyDataSetChanged();roll.invalidate()
+        }
+        list.setOnItemClickListener{_,_,index,_->
+            val n=notes[index]
+            val edit=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),0,dp(16),0)}
+            fun field(label:String,value:String):EditText{
+                edit.addView(TextView(this).apply{text=label})
+                return EditText(this).apply{setText(value);inputType=InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL;edit.addView(this)}
+            }
+            val pitch=field("MIDI pitch (21–108)",n.pitch.toString())
+            val time=field("Start seconds",(n.startSample/44100.0).toString())
+            val dur=field("Duration seconds",((n.endSample-n.startSample)/44100.0).toString())
+            val velocity=field("Velocity (1–127)",n.velocity.toString())
+            val dialog=AlertDialog.Builder(this).setTitle("Edit note").setView(edit)
+                .setNeutralButton("Remove"){_,_->notes.removeAt(index);refresh()}
+                .setNegativeButton("Cancel",null).setPositiveButton("Save",null).create()
+            dialog.show()
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+                val p=pitch.text.toString().toIntOrNull();val t=time.text.toString().toDoubleOrNull()
+                val d=dur.text.toString().toDoubleOrNull();val v=velocity.text.toString().toIntOrNull()
+                if(p==null || p !in 21..108 || t==null || !t.isFinite() || t<0 || d==null || !d.isFinite() || d<=0 || t+d>initial.samples/44100.0 || v==null || v !in 1..127){
+                    velocity.error="Check pitch, duration, time and velocity";return@setOnClickListener
+                }
+                val start=(t*44100).roundToInt().toLong()
+                val end=((t+d)*44100).roundToInt().toLong()
+                if(end<=start){dur.error="Note is too short";return@setOnClickListener}
+                notes[index]=n.copy(startSample=start,endSample=end,pitch=p,velocity=v);refresh();dialog.dismiss()
+            }
+        }
+        refresh()
+        val dialog=AlertDialog.Builder(this).setTitle("Review piano roll").setView(panel)
+            .setNegativeButton("Cancel",null).setPositiveButton("Render & use",null).create()
+        dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+            val edited=initial.copy(notes=notes.toList())
+            try{PianoArrangement.timeline(PianoArrangement.map(edited),settings.path,settings.seed,settings.pathDesign)}
+            catch(e:Exception){caption.text=e.message?:"Not enough usable notes";return@setOnClickListener}
+            dialog.dismiss()
+            val loading=AlertDialog.Builder(this).setTitle("Rendering piano").setMessage("Creating synchronized WAV, MIDI and score…")
+                .setCancelable(false).setNegativeButton("Cancel"){_,_->job?.cancel()}.show()
+            job=lifecycleScope.launch{
+                try{
+                    val session=withContext(Dispatchers.IO){
+                        val ctx=currentCoroutineContext()
+                        PianoSessionStore.save(this@MainActivity,edited,mode,voice,pcm){ctx.ensureActive()}
+                    }
+                    usePianoSession(session)
+                }catch(e:CancellationException){throw e}
+                catch(e:Exception){Toast.makeText(this@MainActivity,e.message?:"Piano render failed",Toast.LENGTH_LONG).show()}
+                finally{loading.dismiss();sync()}
+            }
+        }
+    }
+    private suspend fun usePianoSession(session:PianoSessionStore.Session){
+        val map=PianoArrangement.map(session.score)
+        val path=settings.path;val seed=settings.seed;val design=settings.pathDesign
+        val timeline=withContext(Dispatchers.Default){PianoArrangement.timeline(map,path,seed,design)}
+        layoutJob?.cancel();player.pause()
+        val previous=generatedAudio
+        val uri=Uri.fromFile(session.wav)
+        player.load(uri)
+        // Permanent piano files belong to PianoSessionStore, not temporary generatedAudio.
+        generatedAudio=null;previous?.delete()
+        score=null;savedRun=null;analysis=null;result=null
+        musicMap=map;currentAudioUri=uri;currentDurationSec=map.duration;currentTimeline=timeline
+        beatView.totalDuration=map.duration
+        val options=settings.studioOptions
+        if(options.physicsV2.enabled){
+            settings.studioOptions=options.copy(physicsV2=options.physicsV2.copy(musicFirst=true,musicSync=true,musicMode=MusicMode.MELODY))
+            beatView.setStudioOptions(settings.studioOptions)
+        }
+        ready=true;beatView.setTimeline(timeline)
+        sync()
+        info.text="Piano • ${session.score.notes.size} notes • ${timeline.beats.size} feasible anchors"
     }
 
     private fun showNativeMusicStudio() {
@@ -1383,6 +1580,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun repick() {
+        if(musicMap?.pocketScore?.style=="Song to Piano"){rebuildTimeline();return}
         val a=analysis?:return
         player.reset()
         result=BeatDetector.pick(a,sensitivity,settings.hitMode)
@@ -1393,7 +1591,8 @@ class MainActivity : AppCompatActivity() {
         val r = result
         val a = analysis
         val musical=musicMap
-        if (generated == null && (r == null || a == null)) return
+        val piano=musical?.takeIf{it.pocketScore?.style=="Song to Piano"}
+        if (piano==null && generated == null && (r == null || a == null)) return
         val path = settings.path
         val seed = settings.seed
         val design=settings.pathDesign
@@ -1403,7 +1602,9 @@ class MainActivity : AppCompatActivity() {
         sync()
         layoutJob = lifecycleScope.launch {
             val timeline = withContext(Dispatchers.Default) {
-                if (generated != null) {
+                if(piano!=null){
+                    PianoArrangement.timeline(piano,path,seed,design)
+                }else if (generated != null) {
                     generated.timeline(path, seed, design)
                 } else {
                     checkNotNull(r)
@@ -1420,7 +1621,8 @@ class MainActivity : AppCompatActivity() {
             savedRun = savedRun?.copy(path=path)
             beatView.setTimeline(timeline)
             ready = timeline.beats.size >= 2 || ((settings.studioOptions.physicsV2.musicFirst || settings.studioOptions.physicsV2.adaptiveMusic) && (timeline.music?.notes?.size ?: 0)>=2)
-            if (r != null || generated != null) {
+            if(piano!=null){info.text=if(settings.studioOptions.physicsV2.enabled)beatView.physicsV2Status() else "Piano • ${timeline.beats.size} feasible anchors"}
+            else if (r != null || generated != null) {
                 info.text = if (settings.studioOptions.physicsV2.enabled && (settings.studioOptions.physicsV2.musicFirst || settings.studioOptions.physicsV2.adaptiveMusic)) beatView.physicsV2Status()
                 else if (ready) getString(R.string.stats, r?.beats?.size ?: timeline.beats.size, r?.bpm ?: generated?.bpm ?: 0) else getString(R.string.not_enough)
             }
