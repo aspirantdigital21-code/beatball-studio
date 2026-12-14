@@ -929,12 +929,13 @@ class MainActivity : AppCompatActivity() {
             return Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,items);panel.addView(this)}
         }
         val mode=spinner("Arrangement",listOf("Pure Piano — main melody","Full Piano — detected polyphony","Cinematic Piano — sustain & ambience","Original + Piano — mono source mix"))
-        val voice=spinner("Piano voice (synthesized)",listOf("Grand","Soft","Felt","Electric"))
+        val voice=spinner("Piano voice",listOf("Sampled Yamaha C5 Grand","Soft sampled piano","Felt-style filtered piano","Electric (synthesized)"))
+        val focus=spinner("Source focus (offline)",listOf("Full mix / isolated stem","Harmonic • reduce percussion","Lead frequency focus (not vocal isolation)","Bass frequency focus"))
         val octave=spinner("Transpose octave",listOf("-1","0","+1")).apply{setSelection(1)}
         val sensitivity=SeekBar(this).apply{max=100;progress=60}
         panel.addView(TextView(this).apply{text="Note sensitivity"})
         panel.addView(sensitivity)
-        panel.addView(TextView(this).apply{text="Basic Pitch transcribes the selected audio. For vocal-only or instrument-only piano, choose an already isolated stem. Complex mixes may need note editing. No API key required."})
+        panel.addView(TextView(this).apply{text="For vocal-only or instrument-only piano, choose a previously separated stem. Harmonic focus can reduce drums but cannot isolate vocals. No API key required."})
         val dialog=AlertDialog.Builder(this).setTitle("Select song portion").setView(ScrollView(this).apply{addView(panel)})
             .setNegativeButton("Cancel",null).setPositiveButton("Extract notes",null).create()
         dialog.show()
@@ -944,10 +945,10 @@ class MainActivity : AppCompatActivity() {
                 end.error="Choose a valid 0.5–90 second interval";return@setOnClickListener
             }
             dialog.dismiss()
-            convertPiano(uri,a,b,PianoArrangement.Mode.entries[mode.selectedItemPosition],PianoArrangement.Voice.entries[voice.selectedItemPosition],octave.selectedItemPosition-1,sensitivity.progress)
+            convertPiano(uri,a,b,PianoArrangement.Mode.entries[mode.selectedItemPosition],PianoArrangement.Voice.entries[voice.selectedItemPosition],octave.selectedItemPosition-1,sensitivity.progress,PianoHarmonicFocus.Mode.entries[focus.selectedItemPosition])
         }
     }
-    private fun convertPiano(uri:Uri,a:Double,b:Double,mode:PianoArrangement.Mode,voice:PianoArrangement.Voice,octave:Int,sensitivity:Int){
+    private fun convertPiano(uri:Uri,a:Double,b:Double,mode:PianoArrangement.Mode,voice:PianoArrangement.Voice,octave:Int,sensitivity:Int,focus:PianoHarmonicFocus.Mode){
         if(exporting || ExportController.isRunning || job?.isActive==true)return
         player.pause();sync()
         val progress=AlertDialog.Builder(this).setTitle("Offline piano transcription").setMessage("Decoding selected audio…")
@@ -957,10 +958,11 @@ class MainActivity : AppCompatActivity() {
                 val (pcm,arranged)=withContext(Dispatchers.IO){
                     val ctx=currentCoroutineContext()
                     val pcm=AudioDecoder.decode(this@MainActivity,uri,startSeconds=a,portionSeconds=b-a)
-                    val raw=BasicPitchPiano.transcribe(this@MainActivity,pcm.samples,pcm.sampleRate,sensitivity,{ctx.ensureActive()}){percent->
+                    val focused=PianoHarmonicFocus.filter(pcm,focus){ctx.ensureActive()}
+                    val raw=BasicPitchPiano.transcribe(this@MainActivity,focused.samples,focused.sampleRate,sensitivity,{ctx.ensureActive()}){percent->
                         runOnUiThread{if(progress.isShowing)progress.setMessage("Extracting musical notes: "+percent+"%")}
                     }
-                    pcm to PianoArrangement.arrange(raw,pcm.samples.size.toDouble()/pcm.sampleRate,mode,octave)
+                    pcm to PianoArrangement.arrange(raw,pcm.samples.size.toDouble()/pcm.sampleRate,mode,octave,focused)
                 }
                 progress.dismiss()
                 reviewPiano(arranged,mode,voice,if(mode==PianoArrangement.Mode.ORIGINAL_PLUS_PIANO)pcm else null)
