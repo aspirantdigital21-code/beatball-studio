@@ -20,7 +20,8 @@ internal object PianoSessionStore {
         val folder=File(root,java.util.UUID.randomUUID().toString()).apply{require(mkdir())}
         try{
             val wav=File(folder,"music.wav")
-            PianoArrangement.render(score,wav,voice,mode,pcm,check)
+            val bank=if(voice==PianoArrangement.Voice.ELECTRIC)null else SampledPiano.load(context,check)
+            PianoArrangement.render(score,wav,voice,mode,pcm,bank,check)
             File(folder,"music.mid").writeBytes(PianoArrangement.midi(score))
             val verified=score.copy(wavSha256=hash(wav))
             val arr=JSONArray()
