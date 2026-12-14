@@ -1033,9 +1033,46 @@ class MainActivity : AppCompatActivity() {
             }
         }
         refresh()
+        var auditionJob:Job?=null
+        var auditionPlayer:android.media.MediaPlayer?=null
+        var auditionFile:File?=null
+        fun stopAudition(){
+            auditionJob?.cancel();auditionJob=null
+            auditionPlayer?.release();auditionPlayer=null
+            auditionFile?.delete();auditionFile=null
+        }
         val dialog=AlertDialog.Builder(this).setTitle("Review piano roll").setView(panel)
-            .setNegativeButton("Cancel",null).setPositiveButton("Render & use",null).create()
+            .setNegativeButton("Cancel",null).setNeutralButton("Preview audio",null).setPositiveButton("Render & use",null).create()
+        dialog.setOnDismissListener{stopAudition()}
         dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener{
+            if(auditionJob?.isActive==true || auditionPlayer!=null){
+                stopAudition();dialog.getButton(AlertDialog.BUTTON_NEUTRAL).text="Preview audio";return@setOnClickListener
+            }
+            if(notes.isEmpty())return@setOnClickListener
+            val snapshot=initial.copy(notes=notes.toList())
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).text="Stop"
+            auditionJob=lifecycleScope.launch{
+                var file:File?=null
+                try{
+                    val target=File.createTempFile("piano-audition-",".wav",cacheDir);file=target
+                    withContext(Dispatchers.IO){
+                        val ctx=currentCoroutineContext()
+                        val bank=if(voice==PianoArrangement.Voice.ELECTRIC)null else SampledPiano.load(this@MainActivity){ctx.ensureActive()}
+                        PianoArrangement.render(snapshot,target,voice,mode,pcm,bank){ctx.ensureActive()}
+                    }
+                    if(!dialog.isShowing)return@launch
+                    val p=android.media.MediaPlayer();auditionPlayer=p;auditionFile=target
+                    p.setDataSource(target.absolutePath)
+                    p.setOnPreparedListener{if(dialog.isShowing && auditionPlayer===it)it.start()}
+                    p.setOnCompletionListener{stopAudition();if(dialog.isShowing)dialog.getButton(AlertDialog.BUTTON_NEUTRAL).text="Preview audio"}
+                    p.setOnErrorListener{_,_,_->stopAudition();if(dialog.isShowing)dialog.getButton(AlertDialog.BUTTON_NEUTRAL).text="Preview audio";true}
+                    p.prepareAsync()
+                }catch(e:CancellationException){throw e}
+                catch(e:Exception){stopAudition();if(dialog.isShowing){caption.text=e.message?:"Preview failed";dialog.getButton(AlertDialog.BUTTON_NEUTRAL).text="Preview audio"}}
+                finally{if(file!=auditionFile)file?.delete()}
+            }
+        }
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
             val edited=initial.copy(notes=notes.toList())
             if(notes.size<2 || notes.last().startSample-notes.first().startSample<.26*44100){
