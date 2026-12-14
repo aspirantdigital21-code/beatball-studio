@@ -9,8 +9,11 @@ import java.nio.ByteOrder
 
 object AudioDecoder {
     data class Pcm(val samples: FloatArray, val sampleRate: Int)
-    suspend fun decode(context: Context, uri: Uri, maxSeconds: Int = BeatDetector.MAX_ANALYSIS_SECONDS): Pcm {
+    suspend fun decode(context: Context, uri: Uri, maxSeconds: Int = BeatDetector.MAX_ANALYSIS_SECONDS, startSeconds:Double?=null, portionSeconds:Double=maxSeconds.toDouble()): Pcm {
         require(maxSeconds in 1..185)
+        require(startSeconds==null || (startSeconds.isFinite() && startSeconds>=0 && portionSeconds.isFinite() && portionSeconds in .5..90.0))
+        val startUs=((startSeconds?:0.0)*1_000_000).toLong()
+        val endUs=if(startSeconds!=null)startUs+(portionSeconds*1_000_000).toLong() else maxSeconds*1_000_000L
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         try {
@@ -20,12 +23,13 @@ object AudioDecoder {
             } ?: error("No audio track")
             val format = extractor.getTrackFormat(track)
             extractor.selectTrack(track)
+            if(startSeconds!=null)extractor.seekTo(startUs,MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
             val decoder = MediaCodec.createDecoderByType(requireNotNull(format.getString(MediaFormat.KEY_MIME)))
             codec = decoder; decoder.configure(format, null, null, 0); decoder.start()
             var rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
             var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
             var encoding = AudioFormat.ENCODING_PCM_16BIT
-            var samples = FloatArray(rate * maxSeconds)
+            var samples = FloatArray(if(startSeconds==null)rate*maxSeconds else kotlin.math.ceil(rate*portionSeconds).toInt())
             var size = 0; var inputDone = false; var outputDone = false
             val info = MediaCodec.BufferInfo()
             while (!outputDone && size < samples.size) {
@@ -35,7 +39,7 @@ object AudioDecoder {
                     if (index >= 0) {
                         val buffer = requireNotNull(decoder.getInputBuffer(index)); buffer.clear()
                         val bytes = extractor.readSampleData(buffer, 0)
-                        if (bytes < 0 || extractor.sampleTime >= maxSeconds * 1_000_000L) {
+                        if (bytes < 0 || extractor.sampleTime >= endUs) {
                             decoder.queueInputBuffer(index, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); inputDone = true
                         } else {
                             decoder.queueInputBuffer(index, 0, bytes, extractor.sampleTime, 0); extractor.advance()
@@ -55,16 +59,19 @@ object AudioDecoder {
                         val buffer = requireNotNull(decoder.getOutputBuffer(index)).order(ByteOrder.nativeOrder())
                         buffer.position(info.offset); buffer.limit(info.offset + info.size)
                         val bytesPerSample = if (encoding == AudioFormat.ENCODING_PCM_FLOAT) 4 else 2
-                        while (buffer.remaining() >= channels * bytesPerSample && size < samples.size) {
+                        var frameIndex=if(startSeconds==null)size else ((info.presentationTimeUs-startUs)*rate/1_000_000.0).let{kotlin.math.round(it).toInt()}
+                        while (buffer.remaining() >= channels * bytesPerSample && frameIndex < samples.size) {
                             var sum = 0f
                             repeat(channels) { sum += (if (bytesPerSample == 4) buffer.float else buffer.short / 32768f) / channels }
-                            samples[size++] = sum
+                            if(frameIndex>=0){samples[frameIndex]=sum;size=maxOf(size,frameIndex+1)}
+                            frameIndex++
                         }
                         outputDone = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
                         decoder.releaseOutputBuffer(index, false)
                     }
                 }
             }
+            require(startSeconds==null || size>0){"Selected portion contains no decodable audio"}
             return Pcm(samples.copyOf(size), rate)
         } finally { codec?.release(); extractor.release() }
     }
