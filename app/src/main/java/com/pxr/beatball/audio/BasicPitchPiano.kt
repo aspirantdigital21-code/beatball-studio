@@ -77,6 +77,16 @@ internal object BasicPitchPiano {
         val result=ArrayList<Note>()
         val threshold=(.48-(sensitivity.coerceIn(0,100)-50)*.003).coerceIn(.30,.63)
         val onsetThreshold=(threshold+.07).coerceAtMost(.72)
+        // Combine neural attacks with positive frame differences and use local peaks.
+        var maxRise=0f;var maxAttack=0f
+        for(i in note.indices)for(p in 0 until PITCHES){
+            maxAttack=max(maxAttack,onset[i][p])
+            if(i>=2)maxRise=max(maxRise,min(note[i][p]-note[i-1][p],note[i][p]-note[i-2][p]))
+        }
+        val inferred=Array(note.size){i->FloatArray(PITCHES){p->
+            val rise=if(i>=2 && maxRise>1e-6f)min(note[i][p]-note[i-1][p],note[i][p]-note[i-2][p]).coerceAtLeast(0f)*maxAttack/maxRise else 0f
+            max(onset[i][p],rise)
+        }}
         val dt=HOP.toDouble()/RATE
         for(p in 0 until PITCHES){
             var start=-1;var last=-1;var total=0.0;var frames=0
@@ -89,9 +99,9 @@ internal object BasicPitchPiano {
             }
             for(i in note.indices){
                 val value=note[i][p].toDouble()
-                val attack=onset[i][p]>=onsetThreshold && (i==0 || onset[i-1][p]<onsetThreshold)
+                val attack=inferred[i][p]>=onsetThreshold && (i==0 || inferred[i][p]>inferred[i-1][p]) && (i==note.lastIndex || inferred[i][p]>=inferred[i+1][p])
                 if(start>=0 && attack && i-start>=9)close()
-                if(start<0 && (attack || value>=threshold+.12))start=i
+                if(start<0 && (attack || value>=threshold+.16))start=i
                 if(start>=0){
                     if(value>=threshold || attack){last=i;total+=value;frames++}
                     else if(i-last>5)close()
