@@ -17,7 +17,7 @@ internal object PianoSessionStore {
     }
     fun save(context:Context,score:PocketScore,mode:PianoArrangement.Mode,voice:PianoArrangement.Voice,pcm:AudioDecoder.Pcm?,check:()->Unit):Session{
         val root=File(context.filesDir,"piano-sessions").apply{mkdirs()}
-        val folder=File(root,java.util.UUID.randomUUID().toString()).apply{check(mkdir())}
+        val folder=File(root,java.util.UUID.randomUUID().toString()).apply{require(mkdir())}
         try{
             val wav=File(folder,"music.wav")
             PianoArrangement.render(score,wav,voice,mode,pcm,check)
@@ -34,7 +34,7 @@ internal object PianoSessionStore {
                 .put("settings",JSONObject().put("bpm",score.bpm).put("seed",score.seed).put("style",score.style))
                 .put("notes",arr).toString(2))
             check()
-            context.getSharedPreferences("piano_session",Context.MODE_PRIVATE).edit().putString("last",folder.name).commit()
+            require(context.getSharedPreferences("piano_session",Context.MODE_PRIVATE).edit().putString("last",folder.name).commit()){"Unable to save session index"}
             return Session(verified,wav,folder)
         }catch(e:Throwable){folder.deleteRecursively();throw e}
     }
