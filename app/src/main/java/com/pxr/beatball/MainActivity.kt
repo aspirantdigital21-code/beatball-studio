@@ -1036,8 +1036,9 @@ class MainActivity : AppCompatActivity() {
         dialog.show()
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
             val edited=initial.copy(notes=notes.toList())
-            try{PianoArrangement.timeline(PianoArrangement.map(edited),settings.path,settings.seed,settings.pathDesign)}
-            catch(e:Exception){caption.text=e.message?:"Not enough usable notes";return@setOnClickListener}
+            if(notes.size<2 || notes.last().startSample-notes.first().startSample<.26*44100){
+                caption.text="Need at least two separated notes";return@setOnClickListener
+            }
             dialog.dismiss()
             val loading=AlertDialog.Builder(this).setTitle("Rendering piano").setMessage("Creating synchronized WAV, MIDI and score…")
                 .setCancelable(false).setNegativeButton("Cancel"){_,_->job?.cancel()}.show()
@@ -1045,6 +1046,7 @@ class MainActivity : AppCompatActivity() {
                 try{
                     val session=withContext(Dispatchers.IO){
                         val ctx=currentCoroutineContext()
+                        PianoArrangement.timeline(PianoArrangement.map(edited),settings.path,settings.seed,settings.pathDesign)
                         PianoSessionStore.save(this@MainActivity,edited,mode,voice,pcm){ctx.ensureActive()}
                     }
                     usePianoSession(session)
