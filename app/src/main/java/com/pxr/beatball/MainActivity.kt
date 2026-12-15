@@ -1202,8 +1202,22 @@ class MainActivity : AppCompatActivity() {
     }
     private fun reviewPiano(initial:PocketScore,mode:PianoArrangement.Mode,voice:PianoArrangement.Voice,pcm:AudioDecoder.Pcm?){
         val notes=initial.notes.toMutableList()
+        var preset=PianoIntelligence.Preset.FAITHFUL
+        var arranged=false
+        data class EditState(val notes:List<PocketNote>,val preset:PianoIntelligence.Preset,val arranged:Boolean)
+        val history=ArrayDeque<EditState>()
+        fun remember(){if(history.size>=20)history.removeFirst();history.addLast(EditState(notes.toList(),preset,arranged))}
+        fun snapshot():PocketScore{
+            val base=initial.copy(notes=notes.toList(),pedals=emptyList(),wavSha256="")
+            if(!arranged)return base.copy(pedals=initial.pedals.filter{span->notes.any{it.startSample<span.endSample && it.endSample>span.startSample}})
+            val analysis=PianoIntelligence.analyze(base)
+            return base.copy(sections=analysis.phrases,pedals=PianoIntelligence.pedals(base,analysis,preset))
+        }
         val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(10),dp(5),dp(10),dp(5))}
         val caption=TextView(this)
+        val harmonicInfo=TextView(this)
+        val sourceAnalysis=PianoIntelligence.analyze(initial)
+        harmonicInfo.text="Estimated key: "+(sourceAnalysis.key?.label?:"uncertain")+" • Chords: "+sourceAnalysis.chords.take(12).joinToString(" · "){it.label}.ifEmpty{"uncertain"}+" • "+sourceAnalysis.phrases.size+" phrases"
         val roll=object:View(this){
             val paint=android.graphics.Paint(3)
             override fun onDraw(canvas:android.graphics.Canvas){
@@ -1224,18 +1238,19 @@ class MainActivity : AppCompatActivity() {
             }
         }
         panel.addView(caption)
+        panel.addView(harmonicInfo)
         panel.addView(roll,LinearLayout.LayoutParams(-1,dp(145)))
         val list=ListView(this)
         val labels=ArrayList<String>()
         val adapter=ArrayAdapter(this,android.R.layout.simple_list_item_1,labels);list.adapter=adapter
-        panel.addView(list,LinearLayout.LayoutParams(-1,dp(230)))
+        panel.addView(list,LinearLayout.LayoutParams(-1,dp(180)))
         fun refresh(){
             notes.sortBy{it.startSample};labels.clear()
-            notes.forEachIndexed{i,n->labels.add(String.format(java.util.Locale.US,"%d. %s  %.3fs  MIDI %d  %.3fs  v%d",i+1,n.role.name,n.startSample/44100.0,n.pitch,(n.endSample-n.startSample)/44100.0,n.velocity))}
+            notes.forEachIndexed{i,n->labels.add(String.format(java.util.Locale.US,"%d. %s  %.3fs  MIDI %d  %.3fs  v%d",i+1,n.role.name+(if(n.generated)" +" else ""),n.startSample/44100.0,n.pitch,(n.endSample-n.startSample)/44100.0,n.velocity))}
             caption.text="${notes.size} notes • Tap a note to edit or remove";adapter.notifyDataSetChanged();roll.invalidate()
         }
-        list.setOnItemClickListener{_,_,index,_->
-            val n=notes[index]
+        fun editNote(index:Int?){
+            val n=if(index!=null)notes[index] else PocketNote(0,minOf(11025L,initial.samples),60,75,"piano",0,PocketRole.MELODY,0.0,0.0,true)
             val edit=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),0,dp(16),0)}
             fun field(label:String,value:String):EditText{
                 edit.addView(TextView(this).apply{text=label})
@@ -1245,9 +1260,10 @@ class MainActivity : AppCompatActivity() {
             val time=field("Start seconds",(n.startSample/44100.0).toString())
             val dur=field("Duration seconds",((n.endSample-n.startSample)/44100.0).toString())
             val velocity=field("Velocity (1–127)",n.velocity.toString())
-            val dialog=AlertDialog.Builder(this).setTitle("Edit note").setView(edit)
-                .setNeutralButton("Remove"){_,_->notes.removeAt(index);refresh()}
-                .setNegativeButton("Cancel",null).setPositiveButton("Save",null).create()
+            val builder=AlertDialog.Builder(this).setTitle(if(index==null)"Add note" else "Edit note").setView(edit)
+                .setNegativeButton("Cancel",null).setPositiveButton("Save",null)
+            if(index!=null)builder.setNeutralButton("Remove"){_,_->remember();notes.removeAt(index);refresh()}
+            val dialog=builder.create()
             dialog.show()
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
                 val p=pitch.text.toString().toIntOrNull();val t=time.text.toString().toDoubleOrNull()
@@ -1258,10 +1274,29 @@ class MainActivity : AppCompatActivity() {
                 val start=(t*44100).roundToInt().toLong()
                 val end=((t+d)*44100).roundToInt().toLong()
                 if(end<=start){dur.error="Note is too short";return@setOnClickListener}
-                notes[index]=n.copy(startSample=start,endSample=end,pitch=p,velocity=v);refresh();dialog.dismiss()
+                remember()
+                val edited=n.copy(startSample=start,endSample=end,pitch=p,velocity=v)
+                if(index==null)notes.add(edited) else notes[index]=edited
+                refresh();dialog.dismiss()
             }
         }
+        list.setOnItemClickListener{_,_,index,_->editNote(index)}
+        val toolsRow=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL}
+        fun tool(label:String,action:()->Unit){toolsRow.addView(Button(this).apply{text=label;setOnClickListener{action()}},LinearLayout.LayoutParams(0,-2,1f))}
+        tool("Add"){editNote(null)}
+        tool("Undo"){if(history.isNotEmpty()){val old=history.removeLast();notes.clear();notes.addAll(old.notes);preset=old.preset;arranged=old.arranged;refresh()}}
+        tool("Pitch"){
+            AlertDialog.Builder(this).setTitle("Transpose all notes").setItems(arrayOf("-12 semitones","-1 semitone","+1 semitone","+12 semitones")){_,i->
+                val delta=intArrayOf(-12,-1,1,12)[i]
+                if(notes.any{it.pitch+delta !in 21..108})Toast.makeText(this,"Transpose exceeds piano range",Toast.LENGTH_SHORT).show()
+                else{remember();for(j in notes.indices)notes[j]=notes[j].copy(pitch=notes[j].pitch+delta);refresh()}
+            }.show()
+        }
+        panel.addView(toolsRow)
+        val arrangeButton=Button(this).apply{text="Arrangement presets"}
+        panel.addView(arrangeButton)
         refresh()
+        var arrangementJob:Job?=null
         var auditionJob:Job?=null
         var auditionPlayer:android.media.MediaPlayer?=null
         var auditionFile:File?=null
@@ -1270,16 +1305,36 @@ class MainActivity : AppCompatActivity() {
             auditionPlayer?.release();auditionPlayer=null
             auditionFile?.delete();auditionFile=null
         }
-        val dialog=AlertDialog.Builder(this).setTitle("Review piano roll").setView(panel)
+        val dialog=AlertDialog.Builder(this).setTitle("Review piano roll").setView(ScrollView(this).apply{addView(panel)})
             .setNegativeButton("Cancel",null).setNeutralButton("Preview audio",null).setPositiveButton("Render & use",null).create()
-        dialog.setOnDismissListener{stopAudition()}
+        dialog.setOnDismissListener{stopAudition();arrangementJob?.cancel()}
         dialog.show()
+        arrangeButton.setOnClickListener{
+            if(arrangementJob?.isActive==true)return@setOnClickListener
+            AlertDialog.Builder(this).setTitle("Arrange extracted score • Undo restores edits")
+                .setItems(arrayOf("Original Faithful","Pure Melody","Full Piano","Romantic","Cinematic","Minimal ASMR")){_,i->
+                    val chosen=PianoIntelligence.Preset.entries[i]
+                    stopAudition();dialog.getButton(AlertDialog.BUTTON_NEUTRAL).text="Preview audio"
+                    arrangeButton.isEnabled=false
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled=false
+                    dialog.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled=false
+                    arrangementJob=lifecycleScope.launch{
+                        try{
+                            val score=withContext(Dispatchers.Default){PianoIntelligence.arrange(initial,chosen)}
+                            if(dialog.isShowing){remember();notes.clear();notes.addAll(score.notes);preset=chosen;arranged=true;refresh()}
+                        }catch(e:CancellationException){throw e}
+                        catch(e:Exception){caption.text=e.message?:"Arrangement failed"}
+                        finally{if(dialog.isShowing){arrangeButton.isEnabled=true;dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled=true;dialog.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled=true}}
+                    }
+                }.show()
+        }
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener{
             if(auditionJob?.isActive==true || auditionPlayer!=null){
                 stopAudition();dialog.getButton(AlertDialog.BUTTON_NEUTRAL).text="Preview audio";return@setOnClickListener
             }
             if(notes.isEmpty())return@setOnClickListener
-            val snapshot=initial.copy(notes=notes.toList())
+            val snapshot=snapshot()
+            val renderMode=if(arranged && preset==PianoIntelligence.Preset.CINEMATIC)PianoArrangement.Mode.CINEMATIC else mode
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL).text="Stop"
             auditionJob=lifecycleScope.launch{
                 var file:File?=null
@@ -1288,7 +1343,7 @@ class MainActivity : AppCompatActivity() {
                     withContext(Dispatchers.IO){
                         val ctx=currentCoroutineContext()
                         val bank=if(voice==PianoArrangement.Voice.ELECTRIC)null else SampledPiano.load(this@MainActivity){ctx.ensureActive()}
-                        PianoArrangement.render(snapshot,target,voice,mode,pcm,bank){ctx.ensureActive()}
+                        PianoArrangement.render(snapshot,target,voice,renderMode,pcm,bank){ctx.ensureActive()}
                     }
                     if(!dialog.isShowing)return@launch
                     val p=android.media.MediaPlayer();auditionPlayer=p;auditionFile=target
@@ -1303,7 +1358,8 @@ class MainActivity : AppCompatActivity() {
             }
         }
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
-            val edited=initial.copy(notes=notes.toList())
+            val edited=snapshot()
+            val renderMode=if(arranged && preset==PianoIntelligence.Preset.CINEMATIC)PianoArrangement.Mode.CINEMATIC else mode
             if(notes.size<2 || notes.last().startSample-notes.first().startSample<.26*44100){
                 caption.text="Need at least two separated notes";return@setOnClickListener
             }
@@ -1315,7 +1371,7 @@ class MainActivity : AppCompatActivity() {
                     val session=withContext(Dispatchers.IO){
                         val ctx=currentCoroutineContext()
                         PianoArrangement.timeline(PianoArrangement.map(edited),settings.path,settings.seed,settings.pathDesign)
-                        PianoSessionStore.save(this@MainActivity,edited,mode,voice,pcm){ctx.ensureActive()}
+                        PianoSessionStore.save(this@MainActivity,edited,renderMode,voice,pcm){ctx.ensureActive()}
                     }
                     usePianoSession(session)
                 }catch(e:CancellationException){throw e}
