@@ -1155,6 +1155,40 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+
+    private val advancedMidiPicker=registerForActivityResult(ActivityResultContracts.OpenDocument()){uri->
+        if(uri!=null)importAdvancedMidi(uri)
+    }
+    private fun showAdvancedModels(){
+        if(pianoBusy())return
+        AlertDialog.Builder(this).setTitle("Advanced transcription")
+            .setMessage("On-device: Demucs + Basic Pitch.\n\nExternal local models: YourMT3+ for mixed instruments; Aria-AMT and ByteDance for solo/isolated piano. Run these on a compatible computer using their own runtimes, then import the resulting MIDI. They are NOT running in this APK. No audio is uploaded by BeatBall.\n\nMIDI import preserves note starts, lengths, velocity, tempo changes and supported sustain. Percussion and pitches outside the piano range are excluded.")
+            .setPositiveButton("Import model MIDI"){_,_->advancedMidiPicker.launch(arrayOf("audio/midi","audio/x-midi","application/octet-stream","*/*"))}
+            .setNegativeButton("Close",null).show()
+    }
+    private fun importAdvancedMidi(uri:Uri){
+        if(pianoBusy())return
+        player.pause();sync()
+        val progress=AlertDialog.Builder(this).setTitle("Import transcription MIDI").setMessage("Reading original note and tempo timeline…")
+            .setCancelable(false).setNegativeButton("Cancel"){_,_->job?.cancel()}.show()
+        job=lifecycleScope.launch{
+            try{
+                val imported=withContext(Dispatchers.IO){
+                    val ctx=currentCoroutineContext()
+                    AdvancedMidiImport.load(this@MainActivity,uri){ctx.ensureActive()}
+                }
+                progress.dismiss()
+                val score=imported.score
+                AlertDialog.Builder(this@MainActivity).setTitle("Imported transcription")
+                    .setMessage("${score.notes.size} pitched notes • ${String.format(java.util.Locale.US,"%.3f",score.samples/44100.0)} seconds\nDiscarded unsupported or incomplete notes: ${imported.discarded}\n"+(if(imported.pedalOmitted)"Independent channel pedal events omitted. " else "")+"No added intro or quantization. All pitched tracks will render as piano.")
+                    .setPositiveButton("Review piano roll"){_,_->reviewPiano(score,PianoArrangement.Mode.FULL,PianoArrangement.Voice.GRAND,null)}
+                    .setNegativeButton("Cancel",null).show()
+            }catch(e:CancellationException){throw e}
+            catch(e:Exception){AlertDialog.Builder(this@MainActivity).setTitle("MIDI import failed").setMessage(e.message?:e.javaClass.simpleName).setPositiveButton("OK",null).show()}
+            finally{progress.dismiss();sync()}
+        }
+    }
+
     private val pianoSongPicker=registerForActivityResult(ActivityResultContracts.OpenDocument()){uri->
         if(uri!=null)showPianoRange(uri)
     }
@@ -1172,7 +1206,7 @@ class MainActivity : AppCompatActivity() {
     private fun showPianoStudio(){
         if(exporting || ExportController.isRunning || job?.isActive==true)return
         AlertDialog.Builder(this).setTitle("AI Song to Piano Studio")
-            .setItems(arrayOf("Convert song portion (offline Basic Pitch)","Open last converted piano session","Export last piano WAV + MIDI + JSON","AI Model Manager • Demucs","Separate song • six neural stems","Open last separated stems","SoundFont Manager • Import SF2")){
+            .setItems(arrayOf("Convert song portion (offline Basic Pitch)","Open last converted piano session","Export last piano WAV + MIDI + JSON","AI Model Manager • Demucs","Separate song • six neural stems","Open last separated stems","SoundFont Manager • Import SF2","Advanced Models • Import transcription MIDI")){
                 _,which->when(which){
                     0->pianoSongPicker.launch(arrayOf("audio/*"))
                     1->lifecycleScope.launch{
@@ -1186,6 +1220,7 @@ class MainActivity : AppCompatActivity() {
                     4->if(DemucsModelStore.model(this).isFile)demucsSongPicker.launch(arrayOf("audio/*")) else showAiModelManager()
                     5->openLastDemucs()
                     6->showSoundFontManager()
+                    7->showAdvancedModels()
                 }
             }.setNegativeButton("Close",null).show()
     }
