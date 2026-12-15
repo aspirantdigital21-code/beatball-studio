@@ -2,10 +2,13 @@ plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }
 android {
     namespace = "com.pxr.beatball"
     compileSdk = 35
+    ndkVersion = "26.3.11579264"
+    externalNativeBuild { cmake { path = file("src/main/cpp/CMakeLists.txt"); version = "3.22.1" } }
     defaultConfig {
         applicationId = "com.pxr.beatball"
         minSdk = 26
         targetSdk = 35
+        externalNativeBuild { cmake { arguments += "-DANDROID_STL=c++_static" } }
         versionCode = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
         versionName = "0.1-dev"
     }
