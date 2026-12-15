@@ -1,7 +1,7 @@
 name: Android
 on:
   push:
-    branches: [main, fix/generated-run-export-state, feature/studio-controls-build86, feature/hd-indian-build89, experimental/physics-v2-build92, experimental/physics-v2-variety-build93, experimental/cinematic-machines-build95, experimental/music-sync-build96, experimental/music-first-build97, experimental/hybrid-music-build98, experimental/gemini-score-build99, experimental/gemini-score-build100, experimental/gemini-api-build101, experimental/dual-geometry-build102, experimental/planar-machines-build103, experimental/generative-paths-build104, experimental/path-validation-build105, experimental/music-adaptive-build106, experimental/adaptive-phrases-build107, experimental/adaptive-stability-build108, experimental/adaptive-contact-build109, experimental/source-retention-build110, experimental/source-retention-build111, experimental/song-piano-build112, experimental/piano-quality-build113, experimental/piano-quality-build114, experimental/demucs-foundation-build115, experimental/multistem-build116, experimental/multistem-fix-build117, experimental/piano-intelligence-build118]
+    branches: [main, fix/generated-run-export-state, feature/studio-controls-build86, feature/hd-indian-build89, experimental/physics-v2-build92, experimental/physics-v2-variety-build93, experimental/cinematic-machines-build95, experimental/music-sync-build96, experimental/music-first-build97, experimental/hybrid-music-build98, experimental/gemini-score-build99, experimental/gemini-score-build100, experimental/gemini-api-build101, experimental/dual-geometry-build102, experimental/planar-machines-build103, experimental/generative-paths-build104, experimental/path-validation-build105, experimental/music-adaptive-build106, experimental/adaptive-phrases-build107, experimental/adaptive-stability-build108, experimental/adaptive-contact-build109, experimental/source-retention-build110, experimental/source-retention-build111, experimental/song-piano-build112, experimental/piano-quality-build113, experimental/piano-quality-build114, experimental/demucs-foundation-build115, experimental/multistem-build116, experimental/multistem-fix-build117, experimental/piano-intelligence-build118, experimental/soundfont-build119]
   workflow_dispatch:
 permissions:
   contents: read
@@ -143,6 +143,19 @@ jobs:
           print('Real htdemucs_6s CPU inference and six-stem tensor contract verified')
           PY
           rm -f "$model"
+      - name: Install pinned NDK and CMake
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdkmanager --install 'ndk;26.3.11579264' 'cmake;3.22.1'
+      - name: Verify real native SoundFont synthesis
+        shell: bash
+        run: |
+          set -euo pipefail
+          python tools/piano/make_test_sf2.py /tmp/test-piano.sf2
+          g++ -std=c++17 -O2 -Iapp/src/main/cpp tools/piano/soundfont_smoke.cpp -o /tmp/soundfont-smoke
+          /tmp/soundfont-smoke /tmp/test-piano.sf2
+          g++ -std=c++17 -fsyntax-only -I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux" app/src/main/cpp/soundfont_jni.cpp
       - name: Run unit tests, lint and assemble APKs (retry transient network failures)
         shell: bash
         run: |
@@ -168,6 +181,7 @@ jobs:
           set -euo pipefail
           cd app/build/outputs/apk/debug
           test -s app-debug.apk
+          for abi in arm64-v8a armeabi-v7a x86_64 x86; do unzip -p app-debug.apk "lib/$abi/libbeatball_soundfont.so" > /tmp/beatball-sf2.so; test -s /tmp/beatball-sf2.so; done
           unzip -p app-debug.apk assets/piano/nmp.tflite | cmp - "$GITHUB_WORKSPACE/app/src/main/assets/piano/nmp.tflite"
           for ((p=21;p<=108;p+=3)); do unzip -p app-debug.apk "assets/piano/samples/$p.pcm" | cmp - "$GITHUB_WORKSPACE/app/src/main/assets/piano/samples/$p.pcm"; done
           signer=$(find "${ANDROID_HOME:?}/build-tools" -type f -name apksigner | sort -V | tail -n 1)
@@ -206,6 +220,7 @@ jobs:
           set -euo pipefail
           cd app/build/outputs/apk/release
           test -s app-release.apk
+          for abi in arm64-v8a armeabi-v7a x86_64 x86; do unzip -p app-release.apk "lib/$abi/libbeatball_soundfont.so" > /tmp/beatball-sf2.so; test -s /tmp/beatball-sf2.so; done
           unzip -p app-release.apk assets/piano/nmp.tflite | cmp - "$GITHUB_WORKSPACE/app/src/main/assets/piano/nmp.tflite"
           for ((p=21;p<=108;p+=3)); do unzip -p app-release.apk "assets/piano/samples/$p.pcm" | cmp - "$GITHUB_WORKSPACE/app/src/main/assets/piano/samples/$p.pcm"; done
           signer=$(find "${ANDROID_HOME:?}/build-tools" -type f -name apksigner | sort -V | tail -n 1)
