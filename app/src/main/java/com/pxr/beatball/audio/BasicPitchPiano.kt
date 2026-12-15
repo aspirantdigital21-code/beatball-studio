@@ -45,7 +45,7 @@ internal object BasicPitchPiano {
         val onsets=Array(count){FloatArray(PITCHES)}
         val used=FloatArray(count)
         // 30-frame overlap; use central frames and an absolute sample clock.
-        val stride=WINDOW-30*HOP
+        val stride=(FRAMES-30)*HOP
         Interpreter(buffer,Interpreter.Options().setNumThreads(2)).use{model->
             val key=model.signatureKeys.single()
             val inputName=model.getSignatureInputs(key).single()
@@ -71,6 +71,7 @@ internal object BasicPitchPiano {
                 progress((100L*origin.coerceAtLeast(0)/audio.size).toInt().coerceIn(0,100))
             }
         }
+        require(used.all{it>0f}){"Basic Pitch frame coverage gap"}
         for(i in 0 until count)if(used[i]>1f)for(p in 0 until PITCHES){activation[i][p]/=used[i];onsets[i][p]/=used[i]}
         return if(advanced)PianoPosteriorDecoder.decode(activation,onsets,audio.size.toDouble()/RATE,sensitivity) else decode(activation,onsets,audio.size.toDouble()/RATE,sensitivity)
     }
