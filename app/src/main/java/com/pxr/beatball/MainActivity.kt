@@ -1217,7 +1217,7 @@ class MainActivity : AppCompatActivity() {
         val caption=TextView(this)
         val harmonicInfo=TextView(this)
         val sourceAnalysis=PianoIntelligence.analyze(initial)
-        harmonicInfo.text="Estimated key: "+(sourceAnalysis.key?.label?:"uncertain")+" • Chords: "+sourceAnalysis.chords.take(12).joinToString(" · "){it.label}.ifEmpty{"uncertain"}+" • "+sourceAnalysis.phrases.size+" phrases"
+        harmonicInfo.text="Source key estimate: "+(sourceAnalysis.key?.label?:"uncertain")+" • Chords: "+sourceAnalysis.chords.take(12).joinToString(" · "){it.label}.ifEmpty{"uncertain"}+" • "+sourceAnalysis.phrases.size+" phrases"
         val roll=object:View(this){
             val paint=android.graphics.Paint(3)
             override fun onDraw(canvas:android.graphics.Canvas){
@@ -1315,7 +1315,8 @@ class MainActivity : AppCompatActivity() {
                 .setItems(arrayOf("Original Faithful","Pure Melody","Full Piano","Romantic","Cinematic","Minimal ASMR")){_,i->
                     val chosen=PianoIntelligence.Preset.entries[i]
                     stopAudition();dialog.getButton(AlertDialog.BUTTON_NEUTRAL).text="Preview audio"
-                    arrangeButton.isEnabled=false
+                    arrangeButton.isEnabled=false;list.isEnabled=false
+                    for(k in 0 until toolsRow.childCount)toolsRow.getChildAt(k).isEnabled=false
                     dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled=false
                     dialog.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled=false
                     arrangementJob=lifecycleScope.launch{
@@ -1324,7 +1325,7 @@ class MainActivity : AppCompatActivity() {
                             if(dialog.isShowing){remember();notes.clear();notes.addAll(score.notes);preset=chosen;arranged=true;refresh()}
                         }catch(e:CancellationException){throw e}
                         catch(e:Exception){caption.text=e.message?:"Arrangement failed"}
-                        finally{if(dialog.isShowing){arrangeButton.isEnabled=true;dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled=true;dialog.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled=true}}
+                        finally{if(dialog.isShowing){arrangeButton.isEnabled=true;list.isEnabled=true;for(k in 0 until toolsRow.childCount)toolsRow.getChildAt(k).isEnabled=true;dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled=true;dialog.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled=true}}
                     }
                 }.show()
         }
