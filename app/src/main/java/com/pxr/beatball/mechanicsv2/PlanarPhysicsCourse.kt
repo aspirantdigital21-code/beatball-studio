@@ -3,13 +3,14 @@ package com.pxr.beatball.mechanicsv2
 import com.pxr.beatball.engine.Timeline
 import com.pxr.beatball.engine.GenerativePaths
 import com.pxr.beatball.audio.MusicKind
+import com.pxr.beatball.audio.PianoContactPlan
 import kotlin.math.*
 
 /** Floor-local coordinates: x/y along the floor, z elevation above the pad
  * contact plane. Powered transfers carry the ball on the same sampled head
  * that is rendered; free flight is ballistic, not a wall rotation. */
 internal class PlanarPhysicsCourse private constructor(
-    val pads:List<Pad>,val transfers:List<Transfer>,val radius:Double,val sourceNotes:Int,val duration:Double,val adaptive:Boolean=false
+    val pads:List<Pad>,val transfers:List<Transfer>,val radius:Double,val sourceNotes:Int,val duration:Double,val adaptive:Boolean=false,val piano:Boolean=false
 ) {
     data class Pad(val time:Double,val x:Double,val y:Double,val strength:Double,val kind:MusicKind)
     enum class Mode { HOP, ROLL, HOLD_HOP, HINGE, ROTARY, ELEVATOR, CONVEYOR, WHEEL, CURVED_ROLL }
@@ -113,7 +114,7 @@ internal class PlanarPhysicsCourse private constructor(
         val after=transfers[i].mode
         return before!=Mode.CURVED_ROLL || after!=Mode.CURVED_ROLL || transfers[i-1].exitSpeed<=0.0
     }
-    fun status():String="${if(adaptive) "Planar Music Adaptive" else "Planar V2"} • ${pads.size}/$sourceNotes music contacts • "+
+    fun status():String="${if(piano) "Planar Piano • exact onset pads" else if(adaptive) "Planar Music Adaptive" else "Planar V2"} • ${pads.size}/$sourceNotes music contacts • "+
         (if(adaptive) "${pads.indices.count{isScoredImpact(it)}} landings • ${pads.indices.count{isImpactPad(it)}} impact/dock pads • " else "") + transfers.groupingBy{it.mode}.eachCount().entries.joinToString(" • "){ "${it.key}=${it.value}" }
     companion object {
         fun build(tl:Timeline,radius:Double,options:PhysicsOptions):PlanarPhysicsCourse? {
@@ -121,15 +122,17 @@ internal class PlanarPhysicsCourse private constructor(
             if(options.adaptiveMusic && !options.musicFirst)
                 return build(tl,radius,options.copy(musicFirst=true))
             val map=tl.music
-            val director=if(options.adaptiveMusic && map!=null)AdaptiveMusicDirector(map) else null
+            val piano=PianoContactPlan.isPiano(map)
+            val pianoScore=map?.pocketScore?.takeIf{piano}
+            val director=if(!piano && options.adaptiveMusic && map!=null)AdaptiveMusicDirector(map) else null
             if(options.musicFirst && map==null)return null
-            val music=if(options.musicFirst)map?.let { m -> m.select(options.musicMode,options.noteSensitivity).filter{n->m.silence.none{n.time>it.start+.04 && n.time<it.end-.04}} } else null
+            val music=if(pianoScore!=null)PianoContactPlan.choose(pianoScore,PianoContactPlan.gap(radius,true)).map{com.pxr.beatball.audio.MusicalNote(PianoContactPlan.time(it),it.strength,it.kind)} else if(options.musicFirst)map?.let { m -> m.select(options.musicMode,options.noteSensitivity).filter{n->m.silence.none{n.time>it.start+.04 && n.time<it.end-.04}} } else null
             val selected=music?.filter{director?.usable(it)!=false}
             val times=selected?.map{it.time}?.toDoubleArray()?:tl.beats
             val weights=selected?.map{it.strength}?.toDoubleArray()?:DoubleArray(times.size){tl.impactAt(it)}
             if(times.size<2)return null
             val priorities=if(director!=null && selected!=null)selected.map{director.priority(it)}.toDoubleArray() else weights
-            val raw=MusicContactClock.contacts(times,priorities,radius,options.compact||options.musicFirst).filter{it.beat>=0}
+            val raw=if(piano)times.mapIndexed{i,t->MusicContactClock.Note(t,i)} else MusicContactClock.contacts(times,priorities,radius,options.compact||options.musicFirst).filter{it.beat>=0}
             if(raw.size<2)return null
             fun quiet(a:Double,b:Double)=map?.silence?.any{it.start<b-.18 && it.end>a+.12}==true
             // Reserve occasional longer machine windows on existing note times.
@@ -144,7 +147,7 @@ internal class PlanarPhysicsCourse private constructor(
                 // Adaptive Planar retains selected note anchors; no rail phrase merging.
                 val middle=raw.getOrNull(cursor+1);val end=raw.getOrNull(cursor+2)
                 val midKind=middle?.let{selected?.get(it.beat)?.kind}
-                val canReserve=director==null && options.advanced && options.machines && anchors.size%5==1 && middle!=null && end!=null &&
+                val canReserve=!piano && director==null && options.advanced && options.machines && anchors.size%5==1 && middle!=null && end!=null &&
                     end.t-a.t in .85..1.6 && midKind!=MusicKind.DROP && midKind!=MusicKind.PERCUSSION &&
                     weights[middle.beat]<.92 && !quiet(a.t,end.t)
                 cursor+=if(canReserve)2 else 1
@@ -162,7 +165,7 @@ internal class PlanarPhysicsCourse private constructor(
                         val prev=anchors.getOrNull(i-1)
                         val gap=if(prev==null)0.0 else e.t-prev.t
                         val pause=prev!=null && (quiet(prev.t,e.t) || (gap>.9 && (!options.advanced || map==null || map.frameAt((prev.t+e.t)/2)?.quiet==true)))
-                        val span=if(pause)min(.55,gap) else gap
+                        val span=if(pause || (piano && gap>1.0))min(.55,gap) else gap
                         val decision=prev?.let{director?.at(it.t,e.t)}
                         val steer=GenerativePaths.steer(decision?.family ?: tl.pathStyle,if(decision?.guide==true) com.pxr.beatball.engine.PathDesign() else tl.pathDesign,tl.seed,i,e.t,map)
                         val step=max(.76,min(if(decision?.guide==true) 2.4 else 1.6,span*1.55*steer.intensity*(decision?.motion ?: 1.0)))
@@ -205,6 +208,7 @@ internal class PlanarPhysicsCourse private constructor(
                     if(options.advanced && options.rotary && options.machines && gap>=2.8 && length/gap<.65)feasible.add(Mode.WHEEL)
                     val decision=director?.at(prev.time,e.t)
                     var mode=when{
+                        piano -> if(pause || gap>.85) Mode.HOLD_HOP else Mode.HOP
                         decision?.feel==AdaptiveMusicDirector.Feel.SILENCE -> Mode.HOLD_HOP
                         director!=null -> if(pause || gap>1.0) Mode.HOLD_HOP else Mode.HOP
                         pause->Mode.HOLD_HOP
@@ -257,7 +261,7 @@ internal class PlanarPhysicsCourse private constructor(
                     }
                 }
             }
-            return PlanarPhysicsCourse(pads,transfers,radius,times.size,map?.duration?:times.last(),options.adaptiveMusic)
+            return PlanarPhysicsCourse(pads,transfers,radius,if(pianoScore!=null)PianoContactPlan.cues(pianoScore).size else times.size,map?.duration?:times.last(),options.adaptiveMusic||piano,piano)
         }
     }
 }
