@@ -9,6 +9,7 @@ import com.google.android.filament.*
 import com.pxr.beatball.engine.*
 import com.pxr.beatball.mechanicsv2.*
 import com.pxr.beatball.audio.MechanicalAudio
+import com.pxr.beatball.audio.PianoContactPlan
 import com.pxr.beatball.render.PlannedLook
 import com.pxr.beatball.render.SceneFilter
 import com.pxr.beatball.render.ShotMode
@@ -519,7 +520,7 @@ class FilamentStage(
             val weights=DoubleArray(tl.beats.size){tl.impactAt(it)}
             fun wall(o:PhysicsOptions)=MechanicalCourseBuilder.build(tl.beats,key.radius,tl.seed,o,weights,tl.music,tl.pathStyle,tl.pathDesign)
             val primary=if(!key.floor)wall(options) else null
-            val fallback=!key.floor && options.adaptiveMusic && primary==null
+            val fallback=!key.floor && options.adaptiveMusic && primary==null && !PianoContactPlan.isPiano(tl.music)
             val recovered=if(fallback)wall(options.copy(adaptiveMusic=false,musicFirst=true,musicSync=true)) else primary
             return PlannedCourse(recovered,floor,floor?.takeIf{it.adaptive}?.let{PlanarHardware.Cache(it)},fallback && recovered!=null)
         }
@@ -544,7 +545,7 @@ class FilamentStage(
             onCourseStateChanged?.invoke()
         }
         courseCache[key]?.let{apply(Result.success(it));return}
-        if(planningExecutor!=null && options.adaptiveMusic){
+        if(planningExecutor!=null && (options.adaptiveMusic || PianoContactPlan.isPiano(tl.music))){
             planning=true
             onCourseStateChanged?.invoke()
             planningTask=planningExecutor.submit{
@@ -567,6 +568,7 @@ class FilamentStage(
         planningError!=null -> planningError!!
         floorRequested -> floorCourse?.status() ?: "Planar Physics V2 • load music or choose more contact cues"
         timeline.beats.size<2 && (timeline.music?.notes?.size ?: 0)<2 -> "Physics V2 enabled • load a song"
+        physicsCourse==null && PianoContactPlan.isPiano(timeline.music) -> "Piano Wall • no safe exact-onset course; try Planar or a different path"
         physicsCourse==null -> if(studioOptions.physicsV2.adaptiveMusic) "Music Adaptive could not fit a safe wall course; try Planar or turn Adaptive off" else "Physics V2 could not fit a safe course; choose Original or change beat detection"
         adaptiveFallback -> "Wall: standard Music First fallback • Adaptive unavailable • "+physicsCourse!!.status()
         else -> physicsCourse!!.status()
@@ -983,6 +985,8 @@ class FilamentStage(
 
     /** Foley events from the retained wall guides, not the requested guides that may have been rejected. */
     internal fun mechanicalEvents(offset: Double): List<MechanicalAudio.Event> {
+        // Piano score already contains the intended soundtrack. Never add extra metal hits in export.
+        if(PianoContactPlan.isPiano(timeline.music))return emptyList()
         if(floorRequested) return floorCourse?.let { course ->
             val director=if(studioOptions.physicsV2.adaptiveMusic)timeline.music?.let{AdaptiveMusicDirector(it)} else null
             course.pads.filter{director?.isQuiet(it.time)!=true && (director==null || course.isScoredImpact(course.index(it.time)))}.map { p ->
@@ -1215,11 +1219,12 @@ class FilamentStage(
         val capture=if(lab?.advanced==true) lab.lastCapture(t) else null
         val musicCue=lab?.lastMusicCue(t)?.takeIf{!studioOptions.physicsV2.adaptiveMusic || it.scored}
         val floorHit=floor?.pads?.getOrNull(floor.index(t))?.takeIf{!floor.adaptive || floor.isScoredImpact(floor.index(t))}
-        val adaptiveQuiet=studioOptions.physicsV2.adaptiveMusic && timeline.music?.let{m->m.frameAt(t)?.quiet==true || m.silence.any{t in it.start..it.end}}==true
+        val pianoSync=PianoContactPlan.isPiano(timeline.music)
+        val adaptiveQuiet=(studioOptions.physicsV2.adaptiveMusic || pianoSync) && timeline.music?.let{m->m.frameAt(t)?.quiet==true || m.silence.any{t in it.start..it.end}}==true
         val pulse = if(adaptiveQuiet)0.0 else if(floor!=null) {
             if(timeline.music?.frameAt(t)?.quiet==true)0.0
             else floorHit?.let{it.strength*exp(-(t-it.time).coerceAtLeast(0.0)*12.0)}?:0.0
-        } else if(lab?.musicalMap?.frameAt(t)?.quiet==true) 0.0 else if(musicCue!=null) musicCue.strength*exp(-(t-musicCue.t).coerceAtLeast(0.0)*12.0) else if(lab?.advanced==true) max(lastPhysical?.let { exp(-(t-it.time).coerceAtLeast(0.0)*7.0)*(if(it.beat>=0) timeline.impactAt(it.beat) else .65) } ?: 0.0,
+        } else if(lab?.musicalMap?.frameAt(t)?.quiet==true) 0.0 else if(pianoSync && lab!=null && musicCue==null)0.0 else if(musicCue!=null) musicCue.strength*exp(-(t-musicCue.t).coerceAtLeast(0.0)*12.0) else if(lab?.advanced==true) max(lastPhysical?.let { exp(-(t-it.time).coerceAtLeast(0.0)*7.0)*(if(it.beat>=0) timeline.impactAt(it.beat) else .65) } ?: 0.0,
             capture?.let { .58*exp(-(t-it.start).coerceAtLeast(0.0)*7.0) } ?: 0.0)
             else exp(-since * 7.0) * timeline.impactAt(bi)
         val compression = timeline.compressionAt(bi, since)
@@ -1701,7 +1706,7 @@ class FilamentStage(
             val x=p.x.toFloat();val y=p.y.toFloat()
             val color=palette[Math.floorMod(course.index(p.time),palette.size)]
             val age=t-p.time
-            val flash=if((!course.adaptive || course.isScoredImpact(course.index(p.time))) && age in 0.0.. .22 && timeline.music?.frameAt(t)?.quiet!=true && !(studioOptions.physicsV2.adaptiveMusic && timeline.music?.silence?.any{t in it.start..it.end}==true)) exp(-age*12).toFloat() else 0f
+            val flash=if((!course.adaptive || course.isScoredImpact(course.index(p.time))) && age in 0.0.. .22 && timeline.music?.frameAt(t)?.quiet!=true && !((studioOptions.physicsV2.adaptiveMusic || course.piano) && timeline.music?.silence?.any{t>=it.start && t<it.end}==true)) exp(-age*12).toFloat() else 0f
             val padRadius=if(course.adaptive) .25f else .34f
             setTransform(slot.padEntity,x,y,Z_PAD_FRONT-PlanarContact.frontHeight(PadShape.DRUM_DISC),0f,0f,0f,padRadius,padRadius,.12f)
             placeMountingPair(slot,x,y,0f,0f,Z_PAD_FRONT-.12f,false)
@@ -1763,7 +1768,7 @@ class FilamentStage(
             val x=position.x.toFloat();val y=position.y.toFloat()
             val angle=Math.toDegrees(p.angleAt(t)).toFloat()
             val age=t-p.time
-            val flash=if(age in 0.0.. .22 && (!studioOptions.physicsV2.adaptiveMusic || (p.beat>=0 && timeline.music?.frameAt(t)?.quiet!=true && timeline.music?.silence?.none{t in it.start..it.end}!=false))) exp(-age*12).toFloat() else 0f
+            val flash=if(age in 0.0.. .22 && (!(studioOptions.physicsV2.adaptiveMusic || PianoContactPlan.isPiano(timeline.music)) || (p.beat>=0 && timeline.music?.frameAt(t)?.quiet!=true && timeline.music?.silence?.none{t in it.start..it.end}!=false))) exp(-age*12).toFloat() else 0f
             val col=palette[Math.floorMod(if(p.beat>=0) p.beat else i,palette.size)]
             setTransform(slot.padEntity,x,y,Z_PAD_FRONT,0f,0f,angle,.60f*p.sizeScale.toFloat(),.82f*p.sizeScale.toFloat(),.92f)
             // Single fixed pivot for hinged paddles; ordinary pads use two fixed rods.
