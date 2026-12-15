@@ -39,7 +39,7 @@ internal object YamnetClassifier {
                 for(j in 0 until WINDOW){val x=audio.getOrElse(start+j){0f};input.putFloat(x);energy+=x*x}
                 if(energy/WINDOW<1e-8)continue
                 input.rewind();interpreter.run(input,output);output.rewind()
-                for(k in 0 until CLASSES){val x=output.float;require(x.isFinite());scores[k]+=x.coerceIn(0f,1f)}
+                for(k in 0 until CLASSES){val x=output.float;require(x.isFinite());scores[k]+=x.coerceIn(0f,1f).toDouble()}
                 count++
             }
         }
