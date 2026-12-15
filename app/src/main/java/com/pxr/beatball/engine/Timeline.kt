@@ -15,6 +15,7 @@ class Timeline(input: DoubleArray, val pathStyle: PathStyle = PathStyle.CLASSIC,
     }
 
     fun motionAfter(index: Int): Motion {
+        if(com.pxr.beatball.audio.PianoContactPlan.isPiano(music))return Motion.BOUNCE
         if (DirectionalPaths.supports(pathStyle) || GenerativePaths.custom(pathStyle,pathDesign)) return Motion.BOUNCE
         val hits = score?.hits
         if (hits == null) {
