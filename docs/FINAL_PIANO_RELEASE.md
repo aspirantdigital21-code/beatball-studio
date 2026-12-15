@@ -24,7 +24,7 @@ a selected stem and does not modify transcription notes.
   Model asset and original embedded label list are verified in CI.
 - LAME 3.100: LGPL, encoder-only portable build, dynamically linked as
   libbeatball_lame.so. Original source archive and COPYING included in APK
-  under assets/piano/licenses. Source download pinned by SHA-256. Build
+  under assets/piano/licenses (lame-3.100-source.bin is the original tar.gz bytes; rename before extraction). Source download pinned by SHA-256. Build
   instructions: after installing the pinned Android NDK, run
   bash tools/piano/prepare_lame.sh then Gradle. Users may replace/rebuild
   the library under its license; debugging modifications is permitted.
