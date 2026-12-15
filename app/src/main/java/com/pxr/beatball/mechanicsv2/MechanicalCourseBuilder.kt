@@ -109,6 +109,27 @@ internal object MechanicalCourseBuilder {
         return false
     }
     fun build(beats:DoubleArray,radius:Double,seed:Long,options:PhysicsOptions,weights:DoubleArray=DoubleArray(beats.size){1.0},music:MusicMap?=null,path:PathStyle?=null,design:PathDesign=PathDesign()):PhysicsCourse? {
+        if(options.enabled && PianoContactPlan.isPiano(music)){
+            val map=requireNotNull(music);val score=requireNotNull(map.pocketScore)
+            // No synthetic impact times. Try two feasible cadences and alternate layouts.
+            for(gap in listOf(PianoContactPlan.gap(radius,false),.43,.50).distinct()){
+                val selected=PianoContactPlan.choose(score,gap)
+                if(selected.size<2)continue
+                val times=selected.map{PianoContactPlan.time(it)}.toDoubleArray()
+                val energy=selected.map{it.strength}.toDoubleArray()
+                val tuned=options.copy(musicFirst=true,musicSync=true,compact=true,advanced=true,adaptiveMusic=false,machines=true)
+                for(candidate in listOf(seed,seed xor 1L,seed+17L)){
+                    val c=attempt(times,radius,candidate,tuned,energy,map,true,false,path,design,true)
+                        ?:continue
+                    val scored=c.musicCues.filter{it.scored}.distinctBy{it.t}
+                    val impacts=c.pads.count{it.beat>=0}
+                    return PhysicsCourse(c.travels,c.pads,c.rails,c.radius,PianoContactPlan.cues(score).size,scored.size,c.advanced,
+                        c.carriers,c.linear,scored,c.compactCadence,map,
+                        "Piano Wall • $impacts pad impacts • ${scored.size}/${selected.size} selected onset contacts • ${PianoContactPlan.cues(score).size} total onset groups")
+                }
+            }
+            return null
+        }
         if(options.adaptiveMusic && options.enabled && (!options.musicFirst || !options.musicSync || !options.rails || !options.machines || !options.advanced))
             return build(beats,radius,seed,options.copy(musicFirst=true,musicSync=true,rails=true,machines=true,advanced=true),weights,music,path,design)
         if(options.musicFirst && options.enabled && music==null) return null
@@ -155,7 +176,8 @@ internal object MechanicalCourseBuilder {
             val byTime=music.notes.groupBy{it.time}
             DoubleArray(beats.size){i->byTime[beats[i]]?.maxOfOrNull{director.priority(it)} ?: weights.getOrElse(i){1.0}}
         } else weights
-        val rawEvents=if(options.musicSync && options.compact) MusicContactClock.contacts(beats,priorities,radius,fast).map{Event(it.t,it.beat)} else events(beats)
+        val piano=PianoContactPlan.isPiano(music)
+        val rawEvents=if(piano)beats.mapIndexed{i,t->Event(t,i)} else if(options.musicSync && options.compact) MusicContactClock.contacts(beats,priorities,radius,fast).map{Event(it.t,it.beat)} else events(beats)
         val events=if(director!=null) rawEvents.filter{!director.isQuiet(it.t)} else if(strictQuiet && music!=null) rawEvents.filter{e->e.beat>=0 || music.silence.none{e.t in it.start..it.end}} else rawEvents
         if(events.size<2) return null
         val travels=ArrayList<Travel>();val pads=ArrayList<ContactPad>();val rails=ArrayList<RollingGuide>()
@@ -193,17 +215,18 @@ internal object MechanicalCourseBuilder {
             val musicalFrame=music?.frameAt(e.t)
             val decision=director?.at(e.t,end)
             val pause=music?.silence?.firstOrNull{
-                if(director!=null)it.start<end-.025 && it.end>e.t+.10 && it.end<music.duration-.04
+                if(piano)it.start<end-.025 && it.end>e.t+.10 && it.end<music.duration-.04
+                else if(director!=null)it.start<end-.025 && it.end>e.t+.10 && it.end<music.duration-.04
                 else it.start>=e.t-.08 && it.start<=end+.06 && it.end>e.t+.24 && it.end<(music?.duration ?: 0.0)-.04
             }
             if(pause!=null && e.beat>=0 && options.machines) {
                 var held=false
-                for(j in (i+1..min(i+8,events.lastIndex)).filter{events[it].beat>=0 && events[it].t>pause.end+.20}) {
+                for(j in (i+1..min(i+8,events.lastIndex)).filter{events[it].beat>=0 && (if(piano)it==i+1 && events[it].t>=pause.end-.001 else events[it].t>pause.end+.20)}) {
                     val landingTime=events[j].t
                     val scoredReleases=MusicContactClock.releases(beats,e.t,landingTime,.48,8.0,.22,pause.end).filter{it>=pause.end-.02}
                     // A silent mechanical release need not produce a scored
                     // impact. The following landing still uses a real note.
-                    val releases=if(director!=null) (scoredReleases+
+                    val releases=if(piano) listOf(.24,.32,.42,.54).map{landingTime-it}.filter{it-e.t in .48..8.0} else if(director!=null) (scoredReleases+
                         listOf(.24,.32,.42,.54).map{landingTime-it}.filter{it>=pause.end+.17 && it-e.t in .48..8.0}).distinct() else scoredReleases
                     for(release in releases) {
                         val gate=LinearCarrier.create(e.t,release,incoming,radius,TransferKind.GATE,longHold=true) ?: continue
@@ -247,7 +270,7 @@ internal object MechanicalCourseBuilder {
                 }
             }
             // Machine mode plans a longer contact interval around a complete powered transfer.
-            if((!options.musicSync || e.beat>=0) && musicWantsMachine && options.advanced && options.machines && machineCycle%4!=3 && sinceCarrier>=4 && i+2<events.size) {
+            if(!piano && (!options.musicSync || e.beat>=0) && musicWantsMachine && options.advanced && options.machines && machineCycle%4!=3 && sinceCarrier>=4 && i+2<events.size) {
                 val desired=TransferKind.entries[machineCycle%4]
                 var admitted=false
                 for(j in listOf(i+2,i+3).filter{it<events.size && (!options.musicSync || events[it].beat>=0)}) {
@@ -323,7 +346,7 @@ internal object MechanicalCourseBuilder {
                 if(admitted) continue
             }
             // Music mode may reserve an extra beat for a loop or rolling guide.
-            if(options.musicSync && musicWantsRail && options.rails && e.beat>=0 && i<events.lastIndex && sinceRail>=(if(director!=null) 0 else 3) &&
+            if(!piano && options.musicSync && musicWantsRail && options.rails && e.beat>=0 && i<events.lastIndex && sinceRail>=(if(director!=null) 0 else 3) &&
                 (abs(incoming.p.x)<1.4 || incoming.p.x*incoming.v.x<0 || director!=null && abs(incoming.p.x)<2.0)) {
                 var admitted=false
                 val destinations=(if(director!=null)listOf(i+1,i+2,i+3) else listOf(i+1,i+2)).filter{it<events.size && events[it].beat>=0 && (director==null || (director.at(e.t,events[it].t).guide && !director.protectedBetween(e.t,events[it].t)))}
