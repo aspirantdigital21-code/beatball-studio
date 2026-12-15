@@ -1481,14 +1481,11 @@ class MainActivity : AppCompatActivity() {
         score=null;savedRun=null;analysis=null;result=null
         musicMap=map;currentAudioUri=uri;currentDurationSec=map.duration;currentTimeline=timeline
         beatView.totalDuration=map.duration
-        val options=settings.studioOptions
-        if(options.physicsV2.enabled){
-            settings.studioOptions=options.copy(physicsV2=options.physicsV2.copy(musicFirst=true,musicSync=true,musicMode=MusicMode.MELODY))
-            beatView.setStudioOptions(settings.studioOptions)
-        }
+        // Piano sources use score-aware physics automatically when V2 is enabled.
+        // Do not mutate the user’s persistent engine settings.
         ready=true;beatView.setTimeline(timeline)
         sync()
-        info.text="Piano • ${session.score.notes.size} notes • ${timeline.beats.size} feasible anchors"
+        info.text=if(settings.studioOptions.physicsV2.enabled)beatView.physicsV2Status() else "Piano • ${session.score.notes.size} notes • ${timeline.beats.size} planned anchors (Original engine)"
     }
 
     private fun showNativeMusicStudio() {
