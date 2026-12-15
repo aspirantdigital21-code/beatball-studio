@@ -143,14 +143,21 @@ internal object DemucsSeparator {
             File(folder,"frames.txt").writeText(frames.toString())
             val finished=File(root,folder.name.removePrefix("pending-"))
             require(folder.renameTo(finished)){"Could not commit separated stems"}
-            require(context.getSharedPreferences("demucs_stems",Context.MODE_PRIVATE).edit().putString("last",finished.name).commit())
+            context.getSharedPreferences("demucs_stems",Context.MODE_PRIVATE).edit().putString("last",finished.name).commit()
             return Session(finished,frames)
         }catch(e:Throwable){
             outputs.forEach{runCatching{it.close()}};folder.deleteRecursively();throw e
         }
     }
+    fun entries(context:Context):List<File> = File(context.filesDir,"demucs-stems").listFiles().orEmpty().filter{it.isDirectory && it.name.matches(Regex("[a-f0-9-]{36}")) && File(it,"frames.txt").isFile}.sortedByDescending{it.lastModified()}
     fun last(context:Context):Session?{
-        val id=context.getSharedPreferences("demucs_stems",Context.MODE_PRIVATE).getString("last",null)?:return null
+        val id=context.getSharedPreferences("demucs_stems",Context.MODE_PRIVATE).getString("last",null)
+        for(name in (listOfNotNull(id)+entries(context).map{it.name}).distinct()){
+            val session=runCatching{open(context,name)}.getOrNull();if(session!=null)return session
+        }
+        return null
+    }
+    fun open(context:Context,id:String):Session{
         require(id.matches(Regex("[a-f0-9-]{36}")))
         val folder=File(File(context.filesDir,"demucs-stems"),id)
         val frames=File(folder,"frames.txt").readText().toInt()
