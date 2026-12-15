@@ -29,7 +29,7 @@ internal object PianoSessionStore {
                 .put("pitch",n.pitch).put("velocity",n.velocity).put("pan",n.pan)
                 .put("beat",n.startSample.toDouble()/score.sampleRate*score.bpm/60.0)
                 .put("duration",(n.endSample-n.startSample).toDouble()/score.sampleRate*score.bpm/60.0)
-                .put("channel",0).put("instrument","piano"))
+                .put("channel",n.channel).put("role",n.role.name).put("instrument","piano"))
             File(folder,"project.json").writeText(JSONObject().put("format","beatball-piano-v1").put("sample_rate",score.sampleRate)
                 .put("samples",score.samples).put("wav_sha256",verified.wavSha256).put("mode",mode.name).put("voice",voice.name)
                 .put("settings",JSONObject().put("bpm",score.bpm).put("seed",score.seed).put("style",score.style))
@@ -52,7 +52,9 @@ internal object PianoSessionStore {
         val notes=(0 until arr.length()).map{i->
             val n=arr.getJSONObject(i);val a=n.getLong("start_sample");val b=n.getLong("end_sample");val p=n.getInt("pitch");val v=n.getInt("velocity")
             require(a>=0 && b>a && b<=count && p in 21..108 && v in 1..127)
-            PocketNote(a,b,p,v,"piano",0,PocketRole.MELODY,n.getDouble("pan").coerceIn(-1.0,1.0),0.0)
+            val ch=n.optInt("channel",0).coerceIn(0,2)
+            val role=runCatching{PocketRole.valueOf(n.optString("role",PocketScoreImporter.role(ch).name))}.getOrDefault(PocketRole.MELODY)
+            PocketNote(a,b,p,v,"piano",ch,role,n.getDouble("pan").coerceIn(-1.0,1.0),0.0)
         }.sortedBy{it.startSample}
         val cfg=meta.getJSONObject("settings")
         return Session(PocketScore("Song to Piano",cfg.getInt("bpm"),cfg.getLong("seed"),44100,count,notes,emptyList(),false,digest),wav,folder)
