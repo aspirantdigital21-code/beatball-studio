@@ -34,7 +34,7 @@ internal object MultiStemPiano {
             android.system.Os.rename(tmp.absolutePath,file.absolutePath)
         }finally{tmp.delete()}
     }
-    fun transcribe(context:Context,session:DemucsSeparator.Session,selection:List<Selection>,sensitivity:Int,check:()->Unit={},progress:(String,Int)->Unit={}):List<Detected>{
+    fun transcribe(context:Context,session:DemucsSeparator.Session,selection:List<Selection>,sensitivity:Int,check:()->Unit={},progress:(String,Int)->Unit={_,_->}):List<Detected>{
         val active=selection.filter{it.gain>0 && it.stem in PITCHED}.distinctBy{it.stem}
         require(active.isNotEmpty()){"Select at least one pitched stem (drums are preview only)."}
         val all=ArrayList<Detected>()
