@@ -29,11 +29,13 @@ internal object PianoSessionStore {
                 .put("pitch",n.pitch).put("velocity",n.velocity).put("pan",n.pan)
                 .put("beat",n.startSample.toDouble()/score.sampleRate*score.bpm/60.0)
                 .put("duration",(n.endSample-n.startSample).toDouble()/score.sampleRate*score.bpm/60.0)
-                .put("channel",n.channel).put("role",n.role.name).put("instrument","piano"))
+                .put("channel",n.channel).put("role",n.role.name).put("generated",n.generated).put("instrument","piano"))
+            val pedals=JSONArray();for(p in score.pedals)pedals.put(JSONObject().put("start_sample",p.startSample).put("end_sample",p.endSample))
+            val sections=JSONArray();for(p in score.sections)sections.put(JSONObject().put("name",p.name).put("start_sample",p.startSample).put("end_sample",p.endSample))
             File(folder,"project.json").writeText(JSONObject().put("format","beatball-piano-v1").put("sample_rate",score.sampleRate)
                 .put("samples",score.samples).put("wav_sha256",verified.wavSha256).put("mode",mode.name).put("voice",voice.name)
                 .put("settings",JSONObject().put("bpm",score.bpm).put("seed",score.seed).put("style",score.style))
-                .put("notes",arr).toString(2))
+                .put("notes",arr).put("pedals",pedals).put("phrases",sections).toString(2))
             check()
             require(context.getSharedPreferences("piano_session",Context.MODE_PRIVATE).edit().putString("last",folder.name).commit()){"Unable to save session index"}
             return Session(verified,wav,folder)
@@ -54,10 +56,15 @@ internal object PianoSessionStore {
             require(a>=0 && b>a && b<=count && p in 21..108 && v in 1..127)
             val ch=n.optInt("channel",0).coerceIn(0,2)
             val role=runCatching{PocketRole.valueOf(n.optString("role",PocketScoreImporter.role(ch).name))}.getOrDefault(PocketRole.MELODY)
-            PocketNote(a,b,p,v,"piano",ch,role,n.getDouble("pan").coerceIn(-1.0,1.0),0.0)
+            PocketNote(a,b,p,v,"piano",ch,role,n.getDouble("pan").coerceIn(-1.0,1.0),0.0,n.optBoolean("generated",false))
         }.sortedBy{it.startSample}
+        val pedalData=meta.optJSONArray("pedals")?:JSONArray()
+        val pedals=(0 until pedalData.length()).map{i->val p=pedalData.getJSONObject(i);val a=p.getLong("start_sample");val b=p.getLong("end_sample");require(a>=0 && b>a && b<=count);PianoPedal(a,b)}.sortedBy{it.startSample}
+        require(pedals.zipWithNext().all{(a,b)->a.endSample<=b.startSample})
+        val phraseData=meta.optJSONArray("phrases")?:JSONArray()
+        val phrases=(0 until phraseData.length()).map{i->val p=phraseData.getJSONObject(i);val a=p.getLong("start_sample");val b=p.getLong("end_sample");require(a>=0 && b>a && b<=count);PocketSection(p.getString("name"),a,b)}
         val cfg=meta.getJSONObject("settings")
-        return Session(PocketScore("Song to Piano",cfg.getInt("bpm"),cfg.getLong("seed"),44100,count,notes,emptyList(),false,digest),wav,folder)
+        return Session(PocketScore("Song to Piano",cfg.getInt("bpm"),cfg.getLong("seed"),44100,count,notes,phrases,false,digest,pedals),wav,folder)
     }
     fun export(session:Session,out:java.io.OutputStream){
         ZipOutputStream(out).use{zip->
