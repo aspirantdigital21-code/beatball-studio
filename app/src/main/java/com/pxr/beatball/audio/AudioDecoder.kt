@@ -9,7 +9,7 @@ import java.nio.ByteOrder
 
 object AudioDecoder {
     data class Pcm(val samples: FloatArray, val sampleRate: Int)
-    suspend fun decode(context: Context, uri: Uri, maxSeconds: Int = BeatDetector.MAX_ANALYSIS_SECONDS, startSeconds:Double?=null, portionSeconds:Double=maxSeconds.toDouble()): Pcm {
+    suspend fun decode(context: Context, uri: Uri, maxSeconds: Int = BeatDetector.MAX_ANALYSIS_SECONDS, startSeconds:Double?=null, portionSeconds:Double=maxSeconds.toDouble(), stereo:Boolean=false): Pcm {
         require(maxSeconds in 1..185)
         require(startSeconds==null || (startSeconds.isFinite() && startSeconds>=0 && portionSeconds.isFinite() && portionSeconds in .5..90.0))
         val startUs=((startSeconds?:0.0)*1_000_000).toLong()
@@ -29,10 +29,11 @@ object AudioDecoder {
             var rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
             var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
             var encoding = AudioFormat.ENCODING_PCM_16BIT
-            var samples = FloatArray(if(startSeconds==null)rate*maxSeconds else kotlin.math.ceil(rate*portionSeconds).toInt())
+            var samples = FloatArray((if(startSeconds==null)rate*maxSeconds else kotlin.math.ceil(rate*portionSeconds).toInt())*(if(stereo)2 else 1))
+            val outputChannels=if(stereo)2 else 1
             var size = 0; var inputDone = false; var outputDone = false
             val info = MediaCodec.BufferInfo()
-            while (!outputDone && size < samples.size) {
+            while (!outputDone && size < samples.size/outputChannels) {
                 currentCoroutineContext().ensureActive()
                 if (!inputDone) {
                     val index = decoder.dequeueInputBuffer(10_000)
@@ -50,7 +51,7 @@ object AudioDecoder {
                     MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                         val output = decoder.outputFormat
                         val newRate = output.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                        if (newRate != rate) { check(size == 0); rate = newRate; samples = FloatArray(if(startSeconds==null)rate*maxSeconds else kotlin.math.ceil(rate*portionSeconds).toInt()) }
+                        if (newRate != rate) { check(size == 0); rate = newRate; samples = FloatArray((if(startSeconds==null)rate*maxSeconds else kotlin.math.ceil(rate*portionSeconds).toInt())*(if(stereo)2 else 1)) }
                         channels = output.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
                         encoding = if (output.containsKey(MediaFormat.KEY_PCM_ENCODING)) output.getInteger(MediaFormat.KEY_PCM_ENCODING) else AudioFormat.ENCODING_PCM_16BIT
                         require(encoding == AudioFormat.ENCODING_PCM_16BIT || encoding == AudioFormat.ENCODING_PCM_FLOAT)
@@ -60,10 +61,21 @@ object AudioDecoder {
                         buffer.position(info.offset); buffer.limit(info.offset + info.size)
                         val bytesPerSample = if (encoding == AudioFormat.ENCODING_PCM_FLOAT) 4 else 2
                         var frameIndex=if(startSeconds==null)size else ((info.presentationTimeUs-startUs)*rate/1_000_000.0).let{kotlin.math.round(it).toInt()}
-                        while (buffer.remaining() >= channels * bytesPerSample && frameIndex < samples.size) {
-                            var sum = 0f
-                            repeat(channels) { sum += (if (bytesPerSample == 4) buffer.float else buffer.short / 32768f) / channels }
-                            if(frameIndex>=0){samples[frameIndex]=sum;size=maxOf(size,frameIndex+1)}
+                        while (buffer.remaining() >= channels * bytesPerSample && frameIndex < samples.size/outputChannels) {
+                            var sum=0f;var l=0f;var r=0f
+                            repeat(channels){ch->
+                                val x=if(bytesPerSample==4)buffer.float else buffer.short/32768f
+                                sum+=x/channels
+                                if(ch==0)l=x
+                                if(ch==1)r=x
+                            }
+                            if(frameIndex>=0){
+                                if(stereo){
+                                    samples[frameIndex*2]=if(channels<=2)l else sum
+                                    samples[frameIndex*2+1]=when(channels){1->l;2->r;else->sum}
+                                }else samples[frameIndex]=sum
+                                size=maxOf(size,frameIndex+1)
+                            }
                             frameIndex++
                         }
                         outputDone = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
@@ -72,7 +84,7 @@ object AudioDecoder {
                 }
             }
             require(startSeconds==null || size>0){"Selected portion contains no decodable audio"}
-            return Pcm(samples.copyOf(size), rate)
+            return Pcm(samples.copyOf(size*outputChannels), rate)
         } finally { codec?.release(); extractor.release() }
     }
 }
