@@ -990,10 +990,11 @@ class MainActivity : AppCompatActivity() {
         }
     }
     private fun showDemucsStems(session:DemucsSeparator.Session){
-        val labels=DemucsSeparator.SOURCES.map{it.replaceFirstChar{c->c.uppercaseChar()}}+listOf("Multi-stem piano mixer")
+        val labels=DemucsSeparator.SOURCES.map{it.replaceFirstChar{c->c.uppercaseChar()}}+listOf("Multi-stem piano mixer","YAMNet • classify audio stem")
         AlertDialog.Builder(this).setTitle("Six stems • select source for piano")
             .setItems(labels.toTypedArray()){_,index->
                 if(index==DemucsSeparator.SOURCES.size)showMultiStemMixer(session)
+                else if(index==DemucsSeparator.SOURCES.size+1)classifyStem(session)
                 else{
                     val stem=DemucsSeparator.SOURCES[index]
                     showPianoRange(Uri.fromFile(session.file(stem)),session.frames.toDouble()/DemucsSeparator.RATE)
@@ -1189,6 +1190,106 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+
+    private var pendingMp3Id:String?=null
+    private val pianoMp3Picker=registerForActivityResult(ActivityResultContracts.CreateDocument("audio/mpeg")){uri->
+        val id=pendingMp3Id;pendingMp3Id=null
+        if(uri!=null && id!=null && !pianoBusy()){
+            val dialog=AlertDialog.Builder(this).setTitle("MP3 export").setMessage("Encoding 192 kbps stereo MP3…").setCancelable(false)
+                .setNegativeButton("Cancel"){_,_->job?.cancel()}.show()
+            dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            job=lifecycleScope.launch{
+                var temp:File?=null
+                try{
+                    withContext(Dispatchers.IO){
+                        val ctx=currentCoroutineContext()
+                        val session=PianoSessionStore.open(this@MainActivity,id)
+                        val target=File.createTempFile("piano-mp3-",".mp3",cacheDir);temp=target
+                        PianoMp3Export.encode(session.wav,target){ctx.ensureActive()}
+                        requireNotNull(contentResolver.openOutputStream(uri,"wt")).use{out->
+                            target.inputStream().use{input->val buf=ByteArray(65536);while(true){ctx.ensureActive();val n=input.read(buf);if(n<0)break;out.write(buf,0,n)}}
+                        }
+                    }
+                    Toast.makeText(this@MainActivity,"MP3 exported",Toast.LENGTH_LONG).show()
+                }catch(e:CancellationException){throw e}
+                catch(e:Exception){Toast.makeText(this@MainActivity,e.message?:"MP3 export failed",Toast.LENGTH_LONG).show()}
+                catch(e:LinkageError){Toast.makeText(this@MainActivity,"Native MP3 encoder unavailable",Toast.LENGTH_LONG).show()}
+                finally{temp?.delete();dialog.dismiss();sync()}
+            }
+        }
+    }
+    private fun showPianoLibrary(){
+        if(pianoBusy())return
+        job=lifecycleScope.launch{
+            val entries=withContext(Dispatchers.IO){PianoSessionStore.entries(this@MainActivity)}
+            if(entries.isEmpty()){Toast.makeText(this@MainActivity,"No saved piano projects",Toast.LENGTH_SHORT).show();return@launch}
+            val labels=entries.map{java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it.modified))+" • "+String.format(java.util.Locale.US,"%.1f MiB",it.bytes/1048576.0)}.toTypedArray()
+            AlertDialog.Builder(this@MainActivity).setTitle("Saved piano projects").setItems(labels){_,i->
+                val id=entries[i].id
+                AlertDialog.Builder(this@MainActivity).setTitle(labels[i]).setItems(arrayOf("Open project","Export MP3")){_,action->
+                    if(action==1){pendingMp3Id=id;pianoMp3Picker.launch("BeatBall-Piano.mp3")}
+                    else if(!pianoBusy())job=lifecycleScope.launch{
+                        try{val session=withContext(Dispatchers.IO){PianoSessionStore.open(this@MainActivity,id)}
+                            usePianoSession(session)
+                            getSharedPreferences("piano_session",MODE_PRIVATE).edit().putString("last",id).apply()
+                        }catch(e:CancellationException){throw e}
+                        catch(e:Exception){Toast.makeText(this@MainActivity,e.message?:"Project cannot be opened",Toast.LENGTH_LONG).show()}
+                    }
+                }.setNegativeButton("Close",null).show()
+            }.setNegativeButton("Close",null).show()
+        }
+    }
+    private fun showStemLibrary(){
+        if(pianoBusy())return
+        job=lifecycleScope.launch{
+            val entries=withContext(Dispatchers.IO){DemucsSeparator.entries(this@MainActivity)}
+            if(entries.isEmpty()){Toast.makeText(this@MainActivity,"No saved stem sessions",Toast.LENGTH_SHORT).show();return@launch}
+            AlertDialog.Builder(this@MainActivity).setTitle("Saved stem sessions")
+                .setItems(entries.map{java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it.lastModified()))}.toTypedArray()){_,i->
+                    if(!pianoBusy())job=lifecycleScope.launch{
+                        try{val session=withContext(Dispatchers.IO){DemucsSeparator.open(this@MainActivity,entries[i].name)};showDemucsStems(session)}
+                        catch(e:CancellationException){throw e}
+                        catch(e:Exception){Toast.makeText(this@MainActivity,e.message?:"Stem session incomplete",Toast.LENGTH_LONG).show()}
+                    }
+                }.setNegativeButton("Close",null).show()
+        }
+    }
+    private fun showPianoMaintenance(){
+        if(pianoBusy())return
+        job=lifecycleScope.launch{
+            val stats=withContext(Dispatchers.IO){PianoMaintenance.stats(this@MainActivity)}
+            val mb={n:Long->String.format(java.util.Locale.US,"%.1f MiB",n/1048576.0)}
+            AlertDialog.Builder(this@MainActivity).setTitle("Storage & recovery")
+                .setMessage("Saved projects: ${stats.projects}\nSaved stem sessions: ${stats.stems}\nRebuildable note caches: ${mb(stats.cacheBytes)}\nStale temporary files: ${mb(stats.temporaryBytes)}\n\nCleanup keeps completed projects, models and SoundFonts.")
+                .setPositiveButton("Clean caches"){_,_->if(!pianoBusy())job=lifecycleScope.launch{
+                    val freed=withContext(Dispatchers.IO){PianoMaintenance.clean(this@MainActivity,true)}
+                    Toast.makeText(this@MainActivity,"Freed "+mb(freed),Toast.LENGTH_LONG).show()
+                }}
+                .setNegativeButton("Close",null).show()
+        }
+    }
+    private fun classifyStem(session:DemucsSeparator.Session){
+        if(pianoBusy())return
+        AlertDialog.Builder(this).setTitle("YAMNet • choose stem").setItems(DemucsSeparator.SOURCES.toTypedArray()){_,i->
+            val stem=DemucsSeparator.SOURCES[i]
+            val dialog=AlertDialog.Builder(this).setTitle("YAMNet classification").setMessage("Analyzing "+stem+"…").setCancelable(false).setNegativeButton("Cancel"){_,_->job?.cancel()}.show()
+            job=lifecycleScope.launch{
+                try{
+                    val labels=withContext(Dispatchers.IO){
+                        val ctx=currentCoroutineContext()
+                        val pcm=session.mono(stem){ctx.ensureActive()}
+                        YamnetClassifier.classify(this@MainActivity,pcm){ctx.ensureActive()}
+                    }
+                    dialog.dismiss()
+                    val result=labels.joinToString("\n"){it.name+" • "+String.format(java.util.Locale.US,"%.1f%%",it.score*100)}.ifBlank{"No non-silent analysis windows"}
+                    AlertDialog.Builder(this@MainActivity).setTitle("Estimated audio events").setMessage(result+"\n\nScores are independent classifier estimates, not proof of instrument identity. Notes are unchanged.").setPositiveButton("OK",null).show()
+                }catch(e:CancellationException){throw e}
+                catch(e:Exception){Toast.makeText(this@MainActivity,e.message?:"Classification failed",Toast.LENGTH_LONG).show()}
+                finally{dialog.dismiss();sync()}
+            }
+        }.setNegativeButton("Cancel",null).show()
+    }
+
     private val pianoSongPicker=registerForActivityResult(ActivityResultContracts.OpenDocument()){uri->
         if(uri!=null)showPianoRange(uri)
     }
@@ -1206,7 +1307,7 @@ class MainActivity : AppCompatActivity() {
     private fun showPianoStudio(){
         if(exporting || ExportController.isRunning || job?.isActive==true)return
         AlertDialog.Builder(this).setTitle("AI Song to Piano Studio")
-            .setItems(arrayOf("Convert song portion (offline Basic Pitch)","Open last converted piano session","Export last piano WAV + MIDI + JSON","AI Model Manager • Demucs","Separate song • six neural stems","Open last separated stems","SoundFont Manager • Import SF2","Advanced Models • Import transcription MIDI")){
+            .setItems(arrayOf("Convert song portion (offline Basic Pitch)","Open last converted piano session","Export last piano WAV + MIDI + JSON","AI Model Manager • Demucs","Separate song • six neural stems","Open last separated stems","SoundFont Manager • Import SF2","Advanced Models • Import transcription MIDI","Saved piano projects • MP3 export","Saved stem library","Storage & recovery")){
                 _,which->when(which){
                     0->pianoSongPicker.launch(arrayOf("audio/*"))
                     1->lifecycleScope.launch{
@@ -1221,6 +1322,9 @@ class MainActivity : AppCompatActivity() {
                     5->openLastDemucs()
                     6->showSoundFontManager()
                     7->showAdvancedModels()
+                    8->showPianoLibrary()
+                    9->showStemLibrary()
+                    10->showPianoMaintenance()
                 }
             }.setNegativeButton("Close",null).show()
     }
