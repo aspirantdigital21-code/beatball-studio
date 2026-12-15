@@ -8,6 +8,10 @@ import android.content.Context
 import java.io.File
 import java.io.BufferedOutputStream
 import java.io.OutputStream
+import java.io.DataInputStream
+import java.io.DataOutputStream
+import java.io.FileOutputStream
+import java.io.RandomAccessFile
 import java.nio.FloatBuffer
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -44,6 +48,15 @@ internal object DemucsSeparator {
         private val weight=FloatArray(segment)
         private val overlap=segment-stride
         init{require(sources>0 && stride in (segment/2+1)..segment)}
+        fun writeState(out:DataOutputStream){
+            for(i in 0 until overlap)out.writeFloat(weight[i])
+            for(s in 0 until sources)for(i in 0 until overlap*2)out.writeFloat(acc[s][i])
+        }
+        fun readState(input:DataInputStream){
+            weight.fill(0f);acc.forEach{it.fill(0f)}
+            for(i in 0 until overlap){val w=input.readFloat();require(w.isFinite() && w in 0f..2f);weight[i]=w}
+            for(s in 0 until sources)for(i in 0 until overlap*2){val v=input.readFloat();require(v.isFinite());acc[s][i]=v}
+        }
         fun push(values:FloatArray,valid:Int,first:Boolean,last:Boolean,emit:(Int,FloatArray,Int)->Unit){
             require(values.size==sources*2*segment && valid in 1..segment)
             for(i in 0 until valid){
@@ -85,68 +98,122 @@ internal object DemucsSeparator {
         for(v in block)bytes.putShort((v.coerceIn(-1f,1f)*32767).roundToInt().toShort())
         out.write(bytes.array())
     }
+    private const val MAGIC=0x42424431
+    private const val STRIDE=SEGMENT*3/4
+    private fun root(context:Context)=File(context.filesDir,"demucs-stems")
+    private fun checkpoint(folder:File,frames:Int,offset:Int,adder:Overlap){
+        val temp=File(folder,"checkpoint.part")
+        FileOutputStream(temp).use{file->
+            val out=DataOutputStream(BufferedOutputStream(file))
+            out.writeInt(MAGIC);out.writeInt(frames);out.writeInt(offset)
+            adder.writeState(out);out.flush();file.fd.sync()
+        }
+        android.system.Os.rename(temp.absolutePath,File(folder,"checkpoint.bin").absolutePath)
+    }
+    private fun restore(folder:File,adder:Overlap):Pair<Int,Int>{
+        return DataInputStream(File(folder,"checkpoint.bin").inputStream().buffered()).use{input->
+            require(input.readInt()==MAGIC){"Unsupported separation checkpoint"}
+            val frames=input.readInt();val offset=input.readInt()
+            require(frames in 1..RATE*MAX_SECONDS && offset in 0..frames && (offset==frames || offset%STRIDE==0))
+            adder.readState(input);require(input.read()==-1)
+            frames to offset
+        }
+    }
+    fun pending(context:Context):List<File> = root(context).listFiles().orEmpty().filter{
+        it.isDirectory && it.name.matches(Regex("pending-[a-f0-9-]{36}")) && File(it,"checkpoint.bin").isFile && File(it,"source.f32").isFile
+    }.sortedByDescending{it.lastModified()}
     fun separate(context:Context,stereo:AudioDecoder.Pcm,check:()->Unit={},progress:(Int)->Unit={}):Session{
         val model=DemucsModelStore.verified(context,check)
-        val audio=stereoAt44100(stereo)
-        val frames=audio.size/2
+        val audio=stereoAt44100(stereo);val frames=audio.size/2
         require(frames in 1..RATE*MAX_SECONDS){"Neural mode supports up to 30 seconds per selection"}
-        val root=File(context.filesDir,"demucs-stems")
-        require(root.isDirectory || root.mkdirs())
-        require(root.usableSpace>frames*4L*SOURCES.size+64L*1024*1024){"Not enough storage for six stems"}
+        val root=root(context);require(root.isDirectory || root.mkdirs())
+        require(root.usableSpace>frames*4L*(SOURCES.size+2)+96L*1024*1024){"Not enough storage for checkpoint and six stems"}
         val folder=File(root,"pending-"+java.util.UUID.randomUUID().toString())
         require(folder.mkdir())
-        val outputs=ArrayList<OutputStream>()
+        try{
+            FileOutputStream(File(folder,"source.f32")).use{file->
+                val out=DataOutputStream(BufferedOutputStream(file))
+                for(i in audio.indices){if(i%8192==0)check();require(audio[i].isFinite());out.writeFloat(audio[i])}
+                out.flush();file.fd.sync()
+            }
+            for(stem in SOURCES)FileOutputStream(File(folder,"$stem.wav")).use{out->wavHeader(out,frames);out.fd.sync()}
+            checkpoint(folder,frames,0,Overlap(SOURCES.size,SEGMENT,STRIDE))
+        }catch(e:Throwable){folder.deleteRecursively();throw e}
+        return run(context,folder,model,audio,check,progress)
+    }
+    fun resume(context:Context,id:String,check:()->Unit={},progress:(Int)->Unit={}):Session{
+        require(id.matches(Regex("pending-[a-f0-9-]{36}")))
+        val folder=File(root(context),id)
+        val model=DemucsModelStore.verified(context,check)
+        val (frames,_)=restore(folder,Overlap(SOURCES.size,SEGMENT,STRIDE))
+        val source=File(folder,"source.f32")
+        require(source.length()==frames*8L){"Incomplete saved source"}
+        val audio=DataInputStream(source.inputStream().buffered()).use{input->
+            FloatArray(frames*2){i->if(i%8192==0)check();input.readFloat().also{require(it.isFinite())}}
+        }
+        return run(context,folder,model,audio,check,progress)
+    }
+    private fun run(context:Context,folder:File,model:File,audio:FloatArray,check:()->Unit,progress:(Int)->Unit):Session{
+        val adder=Overlap(SOURCES.size,SEGMENT,STRIDE)
+        val (frames,initial)=restore(folder,adder)
+        require(audio.size==frames*2)
+        var offset=initial
+        val files=ArrayList<FileOutputStream>()
+        val outputs=ArrayList<BufferedOutputStream>()
         try{
             for(s in SOURCES){
-                val out=BufferedOutputStream(File(folder,"$s.wav").outputStream())
-                outputs.add(out);wavHeader(out,frames)
+                val file=File(folder,"$s.wav")
+                val length=44L+offset*4L
+                require(file.length()>=length){"Incomplete checkpoint stem $s"}
+                RandomAccessFile(file,"rw").use{it.setLength(length)}
+                val stream=FileOutputStream(file,true);files.add(stream);outputs.add(BufferedOutputStream(stream))
             }
-            val env=OrtEnvironment.getEnvironment()
-            val stride=SEGMENT*3/4
-            val adder=Overlap(SOURCES.size,SEGMENT,stride)
-            OrtSession.SessionOptions().use{options->
-                options.setMemoryPatternOptimization(false)
-                options.setCPUArenaAllocator(false)
-                options.setIntraOpNumThreads(2)
-                options.setInterOpNumThreads(1)
-                env.createSession(model.absolutePath,options).use{session->
-                    val inputInfo=session.inputInfo["mixture"]?.info as? TensorInfo
-                    val outputInfo=session.outputInfo["stems"]?.info as? TensorInfo
-                    val inputShape=longArrayOf(1,2,SEGMENT.toLong())
-                    val outputShape=longArrayOf(1,6,2,SEGMENT.toLong())
-                    require(inputInfo?.shape?.contentEquals(inputShape)==true && outputInfo?.shape?.contentEquals(outputShape)==true){"Unexpected Demucs graph shape"}
-                    var offset=0
-                    while(offset<frames){
-                        check()
-                        val valid=min(SEGMENT,frames-offset)
-                        val last=offset+valid>=frames
-                        val input=FloatArray(2*SEGMENT)
-                        for(i in 0 until valid){input[i]=audio[2*(offset+i)];input[SEGMENT+i]=audio[2*(offset+i)+1]}
-                        val values=OnnxTensor.createTensor(env,FloatBuffer.wrap(input),inputShape).use{tensor->
-                            session.run(mapOf("mixture" to tensor)).use{result->
-                                val fb=(result[0] as OnnxTensor).floatBuffer
-                                require(fb.remaining()==SOURCES.size*2*SEGMENT){"Unexpected Demucs output length"}
-                                FloatArray(fb.remaining()).also{fb.get(it)}
+            progress((100L*offset/frames).toInt())
+            if(offset<frames){
+                val env=OrtEnvironment.getEnvironment()
+                OrtSession.SessionOptions().use{options->
+                    options.setMemoryPatternOptimization(false);options.setCPUArenaAllocator(false)
+                    options.setIntraOpNumThreads(2);options.setInterOpNumThreads(1)
+                    env.createSession(model.absolutePath,options).use{session->
+                        val inputInfo=session.inputInfo["mixture"]?.info as? TensorInfo
+                        val outputInfo=session.outputInfo["stems"]?.info as? TensorInfo
+                        val inputShape=longArrayOf(1,2,SEGMENT.toLong())
+                        val outputShape=longArrayOf(1,6,2,SEGMENT.toLong())
+                        require(inputInfo?.shape?.contentEquals(inputShape)==true && outputInfo?.shape?.contentEquals(outputShape)==true){"Unexpected Demucs graph shape"}
+                        while(offset<frames){
+                            check()
+                            val valid=min(SEGMENT,frames-offset);val last=offset+valid>=frames
+                            val input=FloatArray(2*SEGMENT)
+                            for(i in 0 until valid){input[i]=audio[2*(offset+i)];input[SEGMENT+i]=audio[2*(offset+i)+1]}
+                            val values=OnnxTensor.createTensor(env,FloatBuffer.wrap(input),inputShape).use{tensor->
+                                session.run(mapOf("mixture" to tensor)).use{result->
+                                    val fb=(result[0] as OnnxTensor).floatBuffer
+                                    require(fb.remaining()==SOURCES.size*2*SEGMENT)
+                                    FloatArray(fb.remaining()).also{fb.get(it)}
+                                }
                             }
+                            check()
+                            adder.push(values,valid,offset==0,last){s,block,_->writeBlock(outputs[s],block)}
+                            // Commit PCM before the checkpoint. On recovery, uncommitted bytes are truncated.
+                            outputs.forEach{it.flush()};files.forEach{it.fd.sync()}
+                            offset=if(last)frames else offset+STRIDE
+                            checkpoint(folder,frames,offset,adder)
+                            progress((100L*offset/frames).toInt())
                         }
-                        check()
-                        adder.push(values,valid,offset==0,last){s,block,_->writeBlock(outputs[s],block)}
-                        progress(if(last)100 else ((offset+stride)*100L/frames).toInt().coerceAtMost(99))
-                        if(last)break
-                        offset+=stride
                     }
                 }
             }
-            outputs.forEach{it.close()};outputs.clear()
+            outputs.forEach{it.close()};outputs.clear();files.clear()
             for(s in SOURCES)require(File(folder,"$s.wav").length()==44L+frames*4L){"Stem duration mismatch"}
-            check()
             File(folder,"frames.txt").writeText(frames.toString())
-            val finished=File(root,folder.name.removePrefix("pending-"))
+            val finished=File(root(context),folder.name.removePrefix("pending-"))
             require(folder.renameTo(finished)){"Could not commit separated stems"}
+            File(finished,"source.f32").delete();File(finished,"checkpoint.bin").delete();File(finished,"checkpoint.part").delete()
             context.getSharedPreferences("demucs_stems",Context.MODE_PRIVATE).edit().putString("last",finished.name).commit()
             return Session(finished,frames)
-        }catch(e:Throwable){
-            outputs.forEach{runCatching{it.close()}};folder.deleteRecursively();throw e
+        }finally{
+            outputs.forEach{runCatching{it.close()}};files.forEach{runCatching{it.close()}}
+            // Keep the last durable checkpoint on cancellation or crash.
         }
     }
     fun entries(context:Context):List<File> = File(context.filesDir,"demucs-stems").listFiles().orEmpty().filter{it.isDirectory && it.name.matches(Regex("[a-f0-9-]{36}")) && File(it,"frames.txt").isFile}.sortedByDescending{it.lastModified()}
