@@ -10,11 +10,12 @@ import kotlin.math.*
 
 enum class PocketRole { MELODY, HARMONY, BASS, PERCUSSION, UNKNOWN }
 data class PocketNote(val startSample: Long, val endSample: Long, val pitch: Int, val velocity: Int,
-    val instrument: String, val channel: Int, val role: PocketRole, val pan: Double, val bendCents: Double)
+    val instrument: String, val channel: Int, val role: PocketRole, val pan: Double, val bendCents: Double, val generated: Boolean = false)
 data class PocketSection(val name: String, val startSample: Long, val endSample: Long)
+data class PianoPedal(val startSample: Long, val endSample: Long)
 data class PocketScore(val style: String, val bpm: Int, val seed: Long, val sampleRate: Int,
     val samples: Long, val notes: List<PocketNote>, val sections: List<PocketSection>,
-    val reconstructedSections: Boolean, val wavSha256: String)
+    val reconstructedSections: Boolean, val wavSha256: String, val pedals: List<PianoPedal> = emptyList())
 
 /** Reads original Pocket V20 PCM16 WAV and its matching project JSON.
  * No MIDI conversion, time shift or note quantization. */
