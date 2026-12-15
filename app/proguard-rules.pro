@@ -11,3 +11,5 @@
 
 # SoundFont JNI entry points.
 -keep class com.pxr.beatball.audio.SoundFontNative { *; }
+
+-keep class com.pxr.beatball.audio.Mp3Native { *; }
