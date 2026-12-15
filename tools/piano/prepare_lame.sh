@@ -9,7 +9,12 @@ curl --retry 3 -fsSL 'https://deb.debian.org/debian/pool/main/l/lame/lame_3.100.
 echo "ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e  $archive" | sha256sum -c -
 tar -xzf "$archive" -C "$dst"
 src="$dst/lame-3.100"
-cp "$archive" "$root/app/src/main/assets/piano/licenses/lame-3.100.tar.gz"
+# Use an opaque asset extension to avoid Android gzip asset handling.
+license_dir="$root/app/src/main/assets/piano/licenses"
+rm -f "$license_dir/lame-3.100.tar.gz"
+cp "$archive" "$license_dir/lame-3.100-source.bin"
+cmp "$archive" "$license_dir/lame-3.100-source.bin"
+printf '%s\n' 'lame-3.100-source.bin is the original, unmodified LAME 3.100 tar.gz archive. Rename to lame-3.100.tar.gz before extracting.' 'SHA-256: ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e' 'Source: https://deb.debian.org/debian/pool/main/l/lame/lame_3.100.orig.tar.gz' > "$license_dir/LAME-SOURCE-README.txt"
 cp "$src/COPYING" "$root/app/src/main/assets/piano/licenses/LAME-COPYING.txt"
 ndk="${ANDROID_HOME:?}/ndk/26.3.11579264/toolchains/llvm/prebuilt/linux-x86_64/bin"
 for spec in 'arm64-v8a:aarch64-linux-android:aarch64-linux-android' 'armeabi-v7a:arm-linux-androideabi:armv7a-linux-androideabi' 'x86:i686-linux-android:i686-linux-android' 'x86_64:x86_64-linux-android:x86_64-linux-android'; do
