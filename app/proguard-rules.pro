@@ -5,3 +5,6 @@
     native <methods>;
 }
 # Android component and AndroidX consumer rules are supplied by AGP/dependencies.
+
+# ONNX Runtime JNI types are accessed by native code.
+-keep class ai.onnxruntime.** { *; }
