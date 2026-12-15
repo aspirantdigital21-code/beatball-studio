@@ -46,7 +46,7 @@ class PianoIntelligenceTest {
         val first=result.notes.first{it.pitch==60}
         assertEquals(20000L,ends[first]!!)
         val midi=PianoArrangement.midi(result)
-        assertTrue(midi.indices.dropLast(2).any{i->(midi[i].toInt() and 255)==0xb0 && midi[i+1].toInt()==64 && midi[i+2].toInt()==127})
-        assertTrue(midi.indices.dropLast(2).any{i->(midi[i].toInt() and 255)==0xb0 && midi[i+1].toInt()==64 && midi[i+2].toInt()==0})
+        assertTrue((0 until midi.size-2).any{i->(midi[i].toInt() and 255)==0xb0 && midi[i+1].toInt()==64 && midi[i+2].toInt()==127})
+        assertTrue((0 until midi.size-2).any{i->(midi[i].toInt() and 255)==0xb0 && midi[i+1].toInt()==64 && midi[i+2].toInt()==0})
     }
 }
