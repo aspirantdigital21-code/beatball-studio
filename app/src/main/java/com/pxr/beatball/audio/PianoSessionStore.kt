@@ -15,13 +15,16 @@ internal object PianoSessionStore {
         file.inputStream().use{input->val b=ByteArray(65536);while(true){val n=input.read(b);if(n<0)break;d.update(b,0,n)}}
         return d.digest().joinToString(""){"%02x".format(it.toInt() and 255)}
     }
-    fun save(context:Context,score:PocketScore,mode:PianoArrangement.Mode,voice:PianoArrangement.Voice,pcm:AudioDecoder.Pcm?,check:()->Unit):Session{
+    fun save(context:Context,score:PocketScore,mode:PianoArrangement.Mode,voice:PianoArrangement.Voice,pcm:AudioDecoder.Pcm?,soundFont:SoundFontBank.Choice?=null,check:()->Unit):Session{
         val root=File(context.filesDir,"piano-sessions").apply{mkdirs()}
         val folder=File(root,java.util.UUID.randomUUID().toString()).apply{require(mkdir())}
         try{
             val wav=File(folder,"music.wav")
-            val bank=if(voice==PianoArrangement.Voice.ELECTRIC)null else SampledPiano.load(context,check)
-            PianoArrangement.render(score,wav,voice,mode,pcm,bank,check)
+            if(soundFont!=null)SoundFontBank.render(score,wav,soundFont,mode,pcm,check)
+            else{
+                val bank=if(voice==PianoArrangement.Voice.ELECTRIC)null else SampledPiano.load(context,check)
+                PianoArrangement.render(score,wav,voice,mode,pcm,bank,check)
+            }
             File(folder,"music.mid").writeBytes(PianoArrangement.midi(score))
             val verified=score.copy(wavSha256=hash(wav))
             val arr=JSONArray()
@@ -34,6 +37,7 @@ internal object PianoSessionStore {
             val sections=JSONArray();for(p in score.sections)sections.put(JSONObject().put("name",p.name).put("start_sample",p.startSample).put("end_sample",p.endSample))
             File(folder,"project.json").writeText(JSONObject().put("format","beatball-piano-v1").put("sample_rate",score.sampleRate)
                 .put("samples",score.samples).put("wav_sha256",verified.wavSha256).put("mode",mode.name).put("voice",voice.name)
+                .put("renderer",if(soundFont==null)"compact" else "TinySoundFont").put("sf2_bank",soundFont?.file?.name?:"").put("sf2_preset",soundFont?.label?:"").put("sf2_preset_index",soundFont?.index?:-1)
                 .put("settings",JSONObject().put("bpm",score.bpm).put("seed",score.seed).put("style",score.style))
                 .put("notes",arr).put("pedals",pedals).put("phrases",sections).toString(2))
             check()
