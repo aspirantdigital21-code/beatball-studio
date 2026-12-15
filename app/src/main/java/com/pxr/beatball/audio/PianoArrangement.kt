@@ -36,9 +36,10 @@ internal object PianoArrangement {
         }
         val quiet=ArrayList<QuietSpan>()
         var end=0L
+        val sustained=if(score.pedals.isEmpty())emptyMap() else PianoIntelligence.effectiveEnds(score)
         for(n in score.notes.sortedBy{it.startSample}){
             if(n.startSample-end>=RATE*.16)quiet.add(QuietSpan(end.toDouble()/RATE,n.startSample.toDouble()/RATE))
-            end=max(end,n.endSample)
+            end=max(end,sustained[n]?:n.endSample)
         }
         if(score.samples-end>=RATE*.16)quiet.add(QuietSpan(end.toDouble()/RATE,score.samples.toDouble()/RATE))
         return MusicMap(score.samples.toDouble()/RATE,notes,emptyList(),quiet,score.bpm,score)
@@ -63,9 +64,10 @@ internal object PianoArrangement {
     fun render(score:PocketScore,file:File,voice:Voice,mode:Mode,original:AudioDecoder.Pcm?=null,bank:SampledPiano?=null,check:()->Unit={}){
         val count=score.samples.toInt()
         val left=FloatArray(count);val right=FloatArray(count)
+        val sustained=if(score.pedals.isEmpty())emptyMap() else PianoIntelligence.effectiveEnds(score)
         for(n in score.notes){
             check()
-            val len=(n.endSample-n.startSample).toInt()
+            val len=((sustained[n]?:n.endSample)-n.startSample).toInt()
             val tail=if(mode==Mode.CINEMATIC).45 else .13
             val stop=min(count-n.startSample.toInt(),len+(tail*RATE).toInt())
             val f=440*2.0.pow((n.pitch-69)/12.0)
@@ -136,7 +138,7 @@ internal object PianoArrangement {
         val data=java.io.ByteArrayOutputStream()
         fun vlq(value:Int){var v=value;var b=v and 127;while(v ushr 7!=0){v=v ushr 7;b=(b shl 8) or ((v and 127) or 128)};while(true){data.write(b and 255);if(b and 128==0)break;b=b ushr 8}}
         data.write(byteArrayOf(0,0xff.toByte(),0x51,3,0x07,0xa1.toByte(),0x20,0,0xc0.toByte(),0))
-        data class Event(val tick:Int,val pitch:Int,val velocity:Int)
+        data class Event(val tick:Int,val status:Int,val key:Int,val value:Int,val order:Int)
         val events=score.notes.groupBy{it.pitch}.values.flatMap{group->
             val sorted=group.sortedBy{it.startSample}
             sorted.flatMapIndexed{i,n->
@@ -144,11 +146,13 @@ internal object PianoArrangement {
                 val next=sorted.getOrNull(i+1)?.startSample?:Long.MAX_VALUE
                 val end=min(n.endSample,next)
                 val b=(end*2000.0/RATE).roundToInt().coerceAtLeast(a+1)
-                listOf(Event(a,n.pitch,n.velocity),Event(b,n.pitch,0))
+                listOf(Event(a,0x90,n.pitch,n.velocity,3),Event(b,0x80,n.pitch,0,2))
             }
-        }.sortedWith(compareBy<Event>{it.tick}.thenBy{it.velocity})
+        }
+        val pedalEvents=score.pedals.flatMap{p->listOf(Event((p.startSample*2000.0/RATE).roundToInt(),0xb0,64,127,1),Event((p.endSample*2000.0/RATE).roundToInt(),0xb0,64,0,0))}
+        val ordered=(events+pedalEvents).sortedWith(compareBy<Event>{it.tick}.thenBy{it.order})
         var last=0
-        for(e in events){vlq(e.tick-last);data.write(if(e.velocity==0)0x80 else 0x90);data.write(e.pitch);data.write(e.velocity);last=e.tick}
+        for(e in ordered){vlq(e.tick-last);data.write(e.status);data.write(e.key);data.write(e.value);last=e.tick}
         vlq(((score.samples*2000.0/RATE).roundToInt()-last).coerceAtLeast(0));data.write(byteArrayOf(0xff.toByte(),0x2f,0))
         val out=java.io.ByteArrayOutputStream()
         DataOutputStream(out).use{d->d.writeBytes("MThd");d.writeInt(6);d.writeShort(0);d.writeShort(1);d.writeShort(1000);d.writeBytes("MTrk");d.writeInt(data.size());data.writeTo(d)}
