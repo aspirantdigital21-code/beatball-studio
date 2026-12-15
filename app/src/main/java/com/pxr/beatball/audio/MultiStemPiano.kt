@@ -10,7 +10,7 @@ internal object MultiStemPiano {
     enum class Mode { SOLO, SELECTIVE, FULL }
     data class Selection(val stem:String,val gain:Int)
     data class Detected(val stem:String,val note:BasicPitchPiano.Note,val velocity:Int)
-    private const val CACHE_VERSION="bp04-onsetfirst-v1"
+    private const val CACHE_VERSION="bp04-onsetfirst-grid-v2"
     val PITCHED=DemucsSeparator.SOURCES.filter{it!="drums"}
     private fun cache(session:DemucsSeparator.Session,stem:String,sensitivity:Int,hash:String)=
         File(session.folder,"notes-$CACHE_VERSION-$stem-$sensitivity-$hash.bin")
