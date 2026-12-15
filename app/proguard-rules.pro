@@ -8,3 +8,6 @@
 
 # ONNX Runtime JNI types are accessed by native code.
 -keep class ai.onnxruntime.** { *; }
+
+# SoundFont JNI entry points.
+-keep class com.pxr.beatball.audio.SoundFontNative { *; }
