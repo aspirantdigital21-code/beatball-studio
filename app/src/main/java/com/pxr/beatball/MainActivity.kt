@@ -990,12 +990,126 @@ class MainActivity : AppCompatActivity() {
         }
     }
     private fun showDemucsStems(session:DemucsSeparator.Session){
-        val labels=DemucsSeparator.SOURCES.map{it.replaceFirstChar{c->c.uppercaseChar()}}.toTypedArray()
+        val labels=DemucsSeparator.SOURCES.map{it.replaceFirstChar{c->c.uppercaseChar()}}+listOf("Multi-stem piano mixer")
         AlertDialog.Builder(this).setTitle("Six stems • select source for piano")
-            .setItems(labels){_,index->
-                val stem=DemucsSeparator.SOURCES[index]
-                showPianoRange(Uri.fromFile(session.file(stem)),session.frames.toDouble()/DemucsSeparator.RATE)
+            .setItems(labels.toTypedArray()){_,index->
+                if(index==DemucsSeparator.SOURCES.size)showMultiStemMixer(session)
+                else{
+                    val stem=DemucsSeparator.SOURCES[index]
+                    showPianoRange(Uri.fromFile(session.file(stem)),session.frames.toDouble()/DemucsSeparator.RATE)
+                }
             }.setNegativeButton("Close",null).show()
+    }
+    private fun showMultiStemMixer(session:DemucsSeparator.Session){
+        val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(14),dp(8),dp(14),dp(8))}
+        val defaults=mapOf("vocals" to 100,"piano" to 85,"guitar" to 65,"bass" to 55,"other" to 35,"drums" to 70)
+        val checks=ArrayList<CheckBox>();val gains=ArrayList<SeekBar>()
+        val previewButtons=ArrayList<Button>()
+        var previewPlayer:android.media.MediaPlayer?=null
+        var previewJob:Job?=null
+        var previewFile:File?=null
+        var previewButton:Button?=null
+        var previewLabel=""
+        fun stopPreview(){
+            previewJob?.cancel();previewJob=null
+            previewPlayer?.release();previewPlayer=null
+            previewFile?.delete();previewFile=null
+            previewButton?.text=previewLabel;previewButton=null
+        }
+        fun playFile(file:File,button:Button){
+            val p=android.media.MediaPlayer();previewPlayer=p
+            p.setDataSource(file.absolutePath)
+            p.setOnPreparedListener{if(previewPlayer===it)it.start()}
+            p.setOnCompletionListener{stopPreview()}
+            p.setOnErrorListener{_,_,_->stopPreview();true}
+            p.prepareAsync()
+        }
+        fun selected()=DemucsSeparator.SOURCES.mapIndexed{i,stem->MultiStemPiano.Selection(stem,if(checks[i].isChecked)gains[i].progress else 0)}
+        player.pause();sync()
+        for(stem in DemucsSeparator.SOURCES){
+            val row=LinearLayout(this).apply{orientation=LinearLayout.HORIZONTAL;gravity=Gravity.CENTER_VERTICAL}
+            val check=CheckBox(this).apply{text=stem.replaceFirstChar{it.uppercaseChar()}+if(stem=="drums")" (listen only)" else "";isChecked=stem!="drums"}
+            val playStem=Button(this).apply{text="Solo"}
+            row.addView(check,LinearLayout.LayoutParams(0,-2,1f));row.addView(playStem)
+            panel.addView(row);checks.add(check);previewButtons.add(playStem)
+            val gain=SeekBar(this).apply{max=100;progress=defaults[stem]?:60;isEnabled=check.isChecked}
+            val level=TextView(this).apply{text="${gain.progress}%"}
+            panel.addView(level);panel.addView(gain);gains.add(gain)
+            check.setOnCheckedChangeListener{_,v->gain.isEnabled=v}
+            gain.setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener{
+                override fun onProgressChanged(bar:SeekBar?,value:Int,user:Boolean){level.text="$value%"}
+                override fun onStartTrackingTouch(bar:SeekBar?){}
+                override fun onStopTrackingTouch(bar:SeekBar?){}
+            })
+            playStem.setOnClickListener{
+                if(previewButton===playStem){stopPreview();return@setOnClickListener}
+                stopPreview();previewButton=playStem;previewLabel="Solo";playStem.text="Stop"
+                try{playFile(session.file(stem),playStem)}catch(e:Exception){stopPreview();Toast.makeText(this,e.message?:"Preview failed",Toast.LENGTH_SHORT).show()}
+            }
+        }
+        fun previewMix(button:Button,all:Boolean){
+            if(previewButton===button){stopPreview();return}
+            stopPreview();previewButton=button;previewLabel=button.text.toString();button.text="Stop"
+            val selection=if(all)DemucsSeparator.SOURCES.map{MultiStemPiano.Selection(it,100)} else selected()
+            previewJob=lifecycleScope.launch{
+                var file:File?=null
+                try{
+                    val target=File.createTempFile("stem-mix-",".wav",cacheDir);file=target
+                    withContext(Dispatchers.IO){
+                        val ctx=currentCoroutineContext()
+                        val pcm=MultiStemPiano.mix(session,selection){ctx.ensureActive()}
+                        MultiStemPiano.writePreview(target,pcm){ctx.ensureActive()}
+                    }
+                    previewFile=target;playFile(target,button)
+                }catch(e:CancellationException){throw e}
+                catch(e:Exception){stopPreview();Toast.makeText(this@MainActivity,e.message?:"Mix preview failed",Toast.LENGTH_SHORT).show()}
+                finally{if(file!=previewFile)file?.delete()}
+            }
+        }
+        panel.addView(Button(this).apply{text="Preview selected mix";setOnClickListener{previewMix(this,false)}})
+        panel.addView(Button(this).apply{text="Preview all stems (reconstructed)";setOnClickListener{previewMix(this,true)}})
+        fun spinner(label:String,items:List<String>):Spinner{
+            panel.addView(TextView(this).apply{text=label})
+            return Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,items);panel.addView(this)}
+        }
+        val mode=spinner("Piano conversion",listOf("Solo Melody","Selective Piano","Full Piano Cover")).apply{setSelection(2)}
+        val voice=spinner("Piano voice",listOf("Sampled Yamaha C5 Grand","Soft sampled piano","Felt-style filtered piano","Electric (synthesized)"))
+        val sensitivity=SeekBar(this).apply{max=100;progress=60}
+        panel.addView(TextView(this).apply{text="Note sensitivity"});panel.addView(sensitivity)
+        panel.addView(TextView(this).apply{text="Each pitched stem is transcribed separately. Cached notes are reused when gains, selected stems or arrangement change. Drums are audio-preview only; no artificial piano pitches are assigned."})
+        val dialog=AlertDialog.Builder(this).setTitle("Multi-stem piano mixer").setView(ScrollView(this).apply{addView(panel)})
+            .setNegativeButton("Cancel",null).setPositiveButton("Extract & combine",null).create()
+        dialog.setOnDismissListener{stopPreview()}
+        dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+            val selection=selected()
+            if(selection.none{it.gain>0 && it.stem in MultiStemPiano.PITCHED}){
+                Toast.makeText(this,"Select a pitched stem first",Toast.LENGTH_LONG).show();return@setOnClickListener
+            }
+            dialog.dismiss()
+            convertMultiStem(session,selection,MultiStemPiano.Mode.entries[mode.selectedItemPosition],PianoArrangement.Voice.entries[voice.selectedItemPosition],sensitivity.progress)
+        }
+    }
+    private fun convertMultiStem(session:DemucsSeparator.Session,selection:List<MultiStemPiano.Selection>,mode:MultiStemPiano.Mode,voice:PianoArrangement.Voice,sensitivity:Int){
+        if(pianoBusy())return
+        player.pause();sync()
+        val dialog=AlertDialog.Builder(this).setTitle("Multi-stem piano").setMessage("Checking saved note cache…")
+            .setCancelable(false).setNegativeButton("Cancel"){_,_->job?.cancel()}.show()
+        job=lifecycleScope.launch{
+            try{
+                val score=withContext(Dispatchers.IO){
+                    val ctx=currentCoroutineContext()
+                    val raw=MultiStemPiano.transcribe(this@MainActivity,session,selection,sensitivity,{ctx.ensureActive()}){stage,p->
+                        runOnUiThread{if(dialog.isShowing)dialog.setMessage("$stage • $p%")}
+                    }
+                    MultiStemPiano.arrange(raw,selection,session.frames,mode)
+                }
+                dialog.dismiss()
+                reviewPiano(score,if(mode==MultiStemPiano.Mode.SOLO)PianoArrangement.Mode.PURE else PianoArrangement.Mode.FULL,voice,null)
+            }catch(e:CancellationException){throw e}
+            catch(e:Exception){AlertDialog.Builder(this@MainActivity).setTitle("Multi-stem conversion failed").setMessage(e.message?:e.javaClass.simpleName).setPositiveButton("OK",null).show()}
+            finally{dialog.dismiss();sync()}
+        }
     }
 
     private val pianoSongPicker=registerForActivityResult(ActivityResultContracts.OpenDocument()){uri->
@@ -1100,8 +1214,8 @@ class MainActivity : AppCompatActivity() {
                 val h=height.toFloat()/(maxPitch-minPitch+1)
                 paint.color=Color.rgb(65,70,82);paint.strokeWidth=1f
                 for(k in minPitch..maxPitch)canvas.drawLine(0f,(maxPitch-k)*h,width.toFloat(),(maxPitch-k)*h,paint)
-                paint.color=Color.rgb(68,211,199)
                 for(n in notes){
+                    paint.color=when(n.role){PocketRole.BASS->Color.rgb(230,164,94);PocketRole.HARMONY->Color.rgb(153,133,219);else->Color.rgb(68,211,199)}
                     val x=(n.startSample.toDouble()/initial.samples*width).toFloat()
                     val end=(n.endSample.toDouble()/initial.samples*width).toFloat()
                     val y=(maxPitch-n.pitch)*h
@@ -1117,7 +1231,7 @@ class MainActivity : AppCompatActivity() {
         panel.addView(list,LinearLayout.LayoutParams(-1,dp(230)))
         fun refresh(){
             notes.sortBy{it.startSample};labels.clear()
-            notes.forEachIndexed{i,n->labels.add(String.format(java.util.Locale.US,"%d. %.3fs  MIDI %d  %.3fs  velocity %d",i+1,n.startSample/44100.0,n.pitch,(n.endSample-n.startSample)/44100.0,n.velocity))}
+            notes.forEachIndexed{i,n->labels.add(String.format(java.util.Locale.US,"%d. %s  %.3fs  MIDI %d  %.3fs  v%d",i+1,n.role.name,n.startSample/44100.0,n.pitch,(n.endSample-n.startSample)/44100.0,n.velocity))}
             caption.text="${notes.size} notes • Tap a note to edit or remove";adapter.notifyDataSetChanged();roll.invalidate()
         }
         list.setOnItemClickListener{_,_,index,_->
