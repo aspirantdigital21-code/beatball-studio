@@ -19,7 +19,9 @@ for spec in 'arm64-v8a:aarch64-linux-android:aarch64-linux-android' 'armeabi-v7a
       cd "$dst/config/$abi"
       CC="$ndk/${target}26-clang" AR="$ndk/llvm-ar" RANLIB="$ndk/llvm-ranlib" CFLAGS="-O2 -fPIC" "$src/configure" --build=x86_64-pc-linux-gnu --host="$host" --disable-decoder --disable-frontend --disable-nasm --disable-gtktest --disable-analyzer-hooks
       test -s config.h
+      # Portable encoder: do not require optional NASM or SSE helper objects.
+      printf '\n#undef HAVE_XMMINTRIN_H\n#undef MIN_ARCH_SSE\n#undef HAVE_NASM\n' >> config.h
     )
 done
 mkdir -p "$dst/config/host"
-(cd "$dst/config/host" && "$src/configure" --disable-decoder --disable-frontend --disable-nasm --disable-gtktest --disable-analyzer-hooks)
+(cd "$dst/config/host" && "$src/configure" --disable-decoder --disable-frontend --disable-nasm --disable-gtktest --disable-analyzer-hooks && printf '\n#undef HAVE_XMMINTRIN_H\n#undef MIN_ARCH_SSE\n#undef HAVE_NASM\n' >> config.h)
