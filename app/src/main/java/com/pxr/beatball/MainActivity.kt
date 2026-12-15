@@ -886,6 +886,118 @@ class MainActivity : AppCompatActivity() {
     }
 
 
+
+    private val demucsModelPicker=registerForActivityResult(ActivityResultContracts.OpenDocument()){uri->
+        if(uri!=null)installDemucs(uri)
+    }
+    private val demucsSongPicker=registerForActivityResult(ActivityResultContracts.OpenDocument()){uri->
+        if(uri!=null)showDemucsRange(uri)
+    }
+    private fun pianoBusy()=exporting || ExportController.isRunning || job?.isActive==true
+    private fun showAiModelManager(){
+        if(pianoBusy())return
+        val file=DemucsModelStore.model(this)
+        val status=if(file.isFile)"Model file present • checksum verified before each use" else "Not installed • approx. 235 MB"
+        AlertDialog.Builder(this).setTitle("AI Model Manager")
+            .setMessage("Basic Pitch: built in\nDemucs htdemucs_6s v1: "+status+"\n\nDownload once, or import the exact ONNX model. Audio processing stays on-device. No paid API.")
+            .setPositiveButton("Download"){_,_->installDemucs(null)}
+            .setNeutralButton("Import ONNX"){_,_->demucsModelPicker.launch(arrayOf("application/octet-stream","*/*"))}
+            .setNegativeButton("Manage / close"){_,_->
+                if(file.isFile)AlertDialog.Builder(this).setTitle("Demucs model")
+                    .setMessage("Delete the downloaded model? Saved stems and piano sessions are kept.")
+                    .setPositiveButton("Delete"){_,_->if(!pianoBusy()){file.delete();showAiModelManager()}}
+                    .setNegativeButton("Close",null).show()
+            }.show()
+    }
+    private fun installDemucs(uri:Uri?){
+        if(pianoBusy())return
+        val dialog=AlertDialog.Builder(this).setTitle("Install Demucs")
+            .setMessage("Preparing model transfer…").setCancelable(false)
+            .setNegativeButton("Cancel"){_,_->job?.cancel()}.show()
+        job=lifecycleScope.launch{
+            try{
+                withContext(Dispatchers.IO){
+                    val ctx=currentCoroutineContext()
+                    val update:(Int)->Unit={p->runOnUiThread{if(dialog.isShowing)dialog.setMessage("Model transfer / verification: "+p+"%")}}
+                    if(uri==null)DemucsModelStore.download(this@MainActivity,{ctx.ensureActive()},update)
+                    else DemucsModelStore.importModel(this@MainActivity,uri,{ctx.ensureActive()},update)
+                }
+                Toast.makeText(this@MainActivity,"Demucs model verified and installed",Toast.LENGTH_LONG).show()
+            }catch(e:CancellationException){throw e}
+            catch(e:Exception){AlertDialog.Builder(this@MainActivity).setTitle("Model installation failed").setMessage(e.message?:e.javaClass.simpleName).setPositiveButton("OK",null).show()}
+            finally{dialog.dismiss();sync()}
+        }
+    }
+    private fun showDemucsRange(uri:Uri){
+        if(pianoBusy())return
+        if(!DemucsModelStore.model(this).isFile){showAiModelManager();return}
+        val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(18),dp(8),dp(18),dp(8))}
+        fun field(label:String,value:String):EditText{
+            panel.addView(TextView(this).apply{text=label})
+            return EditText(this).apply{setText(value);inputType=InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL;setSingleLine(true);panel.addView(this)}
+        }
+        val start=field("Start time in seconds","0")
+        val end=field("End time in seconds (max 30-second selection)","15")
+        panel.addView(TextView(this).apply{text="Experimental CPU neural separation. Six stereo WAV stems will be saved. Requires substantial free RAM; use a short selection first. Keep the app open during separation."})
+        val dialog=AlertDialog.Builder(this).setTitle("Demucs • six-stem separation").setView(panel)
+            .setNegativeButton("Cancel",null).setPositiveButton("Separate",null).create()
+        dialog.show()
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
+            val a=start.text.toString().toDoubleOrNull();val b=end.text.toString().toDoubleOrNull()
+            if(a==null || b==null || !a.isFinite() || !b.isFinite() || a<0 || a>86400 || b-a !in .5..DemucsSeparator.MAX_SECONDS.toDouble()){
+                end.error="Choose a valid 0.5–30 second interval";return@setOnClickListener
+            }
+            dialog.dismiss();separateDemucs(uri,a,b)
+        }
+    }
+    private fun separateDemucs(uri:Uri,a:Double,b:Double){
+        if(pianoBusy())return
+        val am=getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        val memory=android.app.ActivityManager.MemoryInfo()
+        am.getMemoryInfo(memory)
+        if(memory.lowMemory || memory.availMem<1200L*1024*1024){
+            AlertDialog.Builder(this).setTitle("Insufficient available RAM")
+                .setMessage("Demucs needs substantial native memory. Close other apps or use Basic Pitch instead. This conservative limit protects the existing scene.")
+                .setPositiveButton("OK",null).show();return
+        }
+        player.pause();sync()
+        val dialog=AlertDialog.Builder(this).setTitle("Demucs neural separation").setMessage("Decoding stereo audio and loading model…")
+            .setCancelable(false).setNegativeButton("Cancel after current chunk"){_,_->job?.cancel()}.show()
+        job=lifecycleScope.launch{
+            try{
+                val session=withContext(Dispatchers.IO){
+                    val ctx=currentCoroutineContext()
+                    val audio=AudioDecoder.decode(this@MainActivity,uri,startSeconds=a,portionSeconds=b-a,stereo=true)
+                    DemucsSeparator.separate(this@MainActivity,audio,{ctx.ensureActive()}){p->
+                        runOnUiThread{if(dialog.isShowing)dialog.setMessage("Separating six sources: "+p+"%")}
+                    }
+                }
+                dialog.dismiss()
+                showDemucsStems(session)
+            }catch(e:CancellationException){throw e}
+            catch(e:Exception){AlertDialog.Builder(this@MainActivity).setTitle("Separation failed").setMessage(e.message?:e.javaClass.simpleName).setPositiveButton("OK",null).show()}
+            finally{dialog.dismiss();sync()}
+        }
+    }
+    private fun openLastDemucs(){
+        if(pianoBusy())return
+        job=lifecycleScope.launch{
+            try{
+                val session=withContext(Dispatchers.IO){DemucsSeparator.last(this@MainActivity)}?:error("No separated stem session")
+                showDemucsStems(session)
+            }catch(e:CancellationException){throw e}
+            catch(e:Exception){Toast.makeText(this@MainActivity,e.message?:"Could not reopen stems",Toast.LENGTH_LONG).show()}
+        }
+    }
+    private fun showDemucsStems(session:DemucsSeparator.Session){
+        val labels=DemucsSeparator.SOURCES.map{it.replaceFirstChar{c->c.uppercaseChar()}}.toTypedArray()
+        AlertDialog.Builder(this).setTitle("Six stems • select source for piano")
+            .setItems(labels){_,index->
+                val stem=DemucsSeparator.SOURCES[index]
+                showPianoRange(Uri.fromFile(session.file(stem)),session.frames.toDouble()/DemucsSeparator.RATE)
+            }.setNegativeButton("Close",null).show()
+    }
+
     private val pianoSongPicker=registerForActivityResult(ActivityResultContracts.OpenDocument()){uri->
         if(uri!=null)showPianoRange(uri)
     }
@@ -903,7 +1015,7 @@ class MainActivity : AppCompatActivity() {
     private fun showPianoStudio(){
         if(exporting || ExportController.isRunning || job?.isActive==true)return
         AlertDialog.Builder(this).setTitle("AI Song to Piano Studio")
-            .setItems(arrayOf("Convert song portion (offline Basic Pitch)","Open last converted piano session","Export last piano WAV + MIDI + JSON")){
+            .setItems(arrayOf("Convert song portion (offline Basic Pitch)","Open last converted piano session","Export last piano WAV + MIDI + JSON","AI Model Manager • Demucs","Separate song • six neural stems","Open last separated stems")){
                 _,which->when(which){
                     0->pianoSongPicker.launch(arrayOf("audio/*"))
                     1->lifecycleScope.launch{
@@ -913,17 +1025,20 @@ class MainActivity : AppCompatActivity() {
                         }catch(e:Exception){Toast.makeText(this@MainActivity,e.message?:"Could not open piano",Toast.LENGTH_LONG).show()}
                     }
                     2->pianoZipPicker.launch("BeatBall-Piano.zip")
+                    3->showAiModelManager()
+                    4->if(DemucsModelStore.model(this).isFile)demucsSongPicker.launch(arrayOf("audio/*")) else showAiModelManager()
+                    5->openLastDemucs()
                 }
             }.setNegativeButton("Close",null).show()
     }
-    private fun showPianoRange(uri:Uri){
+    private fun showPianoRange(uri:Uri,defaultEnd:Double=20.0){
         val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(18),dp(8),dp(18),dp(8))}
         fun field(label:String,value:String):EditText{
             panel.addView(TextView(this).apply{text=label})
             return EditText(this).apply{setText(value);inputType=InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL;setSingleLine(true);panel.addView(this)}
         }
         val start=field("Start time (seconds)","0")
-        val end=field("End time (seconds; maximum 90-second selection)","20")
+        val end=field("End time (seconds; maximum 90-second selection)",defaultEnd.toString())
         fun spinner(label:String,items:List<String>):Spinner{
             panel.addView(TextView(this).apply{text=label})
             return Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,items);panel.addView(this)}
