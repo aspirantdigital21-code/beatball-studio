@@ -950,32 +950,65 @@ class MainActivity : AppCompatActivity() {
             dialog.dismiss();separateDemucs(uri,a,b)
         }
     }
-    private fun separateDemucs(uri:Uri,a:Double,b:Double){
+    private fun separateDemucs(uri:Uri,a:Double,b:Double)=runDemucs(uri,a,b,null)
+    private fun resumeDemucs(){
+        if(pianoBusy())return
+        job=lifecycleScope.launch{
+            val pending=withContext(Dispatchers.IO){DemucsSeparator.pending(this@MainActivity)}
+            if(pending.isEmpty()){Toast.makeText(this@MainActivity,"No resumable separations",Toast.LENGTH_SHORT).show();return@launch}
+            AlertDialog.Builder(this@MainActivity).setTitle("Resume separation")
+                .setItems(pending.map{java.text.DateFormat.getDateTimeInstance().format(java.util.Date(it.lastModified()))}.toTypedArray()){_,i->
+                    val file=pending[i]
+                    AlertDialog.Builder(this@MainActivity).setTitle("Incomplete separation")
+                        .setItems(arrayOf("Resume from last saved chunk","Discard checkpoint")){_,action->
+                            if(action==0)runDemucs(null,0.0,0.0,file.name)
+                            else AlertDialog.Builder(this@MainActivity).setTitle("Discard saved incomplete separation?")
+                                .setMessage("Only this incomplete job will be removed.")
+                                .setNegativeButton("Cancel",null).setPositiveButton("Discard"){_,_->if(!pianoBusy())job=lifecycleScope.launch{withContext(Dispatchers.IO){file.deleteRecursively()}}}.show()
+                        }.setNegativeButton("Close",null).show()
+                }.setNegativeButton("Close",null).show()
+        }
+    }
+    private fun runDemucs(uri:Uri?,a:Double,b:Double,resumeId:String?){
         if(pianoBusy())return
         val am=getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
-        val memory=android.app.ActivityManager.MemoryInfo()
-        am.getMemoryInfo(memory)
+        val memory=android.app.ActivityManager.MemoryInfo();am.getMemoryInfo(memory)
         if(memory.lowMemory || memory.availMem<1200L*1024*1024){
             AlertDialog.Builder(this).setTitle("Insufficient available RAM")
-                .setMessage("Demucs needs substantial native memory. Close other apps or use Basic Pitch instead. This conservative limit protects the existing scene.")
+                .setMessage("Demucs needs substantial native memory. Close other apps or use Basic Pitch instead.")
                 .setPositiveButton("OK",null).show();return
         }
         player.pause();sync()
-        val dialog=AlertDialog.Builder(this).setTitle("Demucs neural separation").setMessage("Decoding stereo audio and loading model…")
+        val dialog=AlertDialog.Builder(this).setTitle("Demucs neural separation")
+            .setMessage(if(resumeId==null)"Decoding stereo audio and loading model…" else "Restoring completed chunks…")
             .setCancelable(false).setNegativeButton("Cancel after current chunk"){_,_->job?.cancel()}.show()
+        dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         job=lifecycleScope.launch{
             try{
                 val session=withContext(Dispatchers.IO){
                     val ctx=currentCoroutineContext()
-                    val audio=AudioDecoder.decode(this@MainActivity,uri,startSeconds=a,portionSeconds=b-a,stereo=true)
-                    DemucsSeparator.separate(this@MainActivity,audio,{ctx.ensureActive()}){p->
-                        runOnUiThread{if(dialog.isShowing)dialog.setMessage("Separating six sources: "+p+"%")}
+                    val pm=getSystemService(android.content.Context.POWER_SERVICE) as android.os.PowerManager
+                    var lastCheck=0L
+                    val guard:()->Unit={
+                        ctx.ensureActive()
+                        val now=android.os.SystemClock.elapsedRealtime()
+                        if(now-lastCheck>=2000){
+                            lastCheck=now;am.getMemoryInfo(memory)
+                            require(!memory.lowMemory && memory.availMem>=256L*1024*1024){"Low available RAM. Resume later from the saved checkpoint."}
+                            if(Build.VERSION.SDK_INT>=29)require(pm.currentThermalStatus<android.os.PowerManager.THERMAL_STATUS_SEVERE){"Device is too hot. Resume after cooling."}
+                        }
+                    }
+                    val progress:(Int)->Unit={p->runOnUiThread{if(dialog.isShowing)dialog.setMessage("Separating six sources: "+p+"%")}}
+                    if(resumeId!=null)DemucsSeparator.resume(this@MainActivity,resumeId,guard,progress)
+                    else{
+                        val audio=AudioDecoder.decode(this@MainActivity,requireNotNull(uri),startSeconds=a,portionSeconds=b-a,stereo=true)
+                        DemucsSeparator.separate(this@MainActivity,audio,guard,progress)
                     }
                 }
-                dialog.dismiss()
-                showDemucsStems(session)
+                dialog.dismiss();showDemucsStems(session)
             }catch(e:CancellationException){throw e}
-            catch(e:Exception){AlertDialog.Builder(this@MainActivity).setTitle("Separation failed").setMessage(e.message?:e.javaClass.simpleName).setPositiveButton("OK",null).show()}
+            catch(e:OutOfMemoryError){Toast.makeText(this@MainActivity,"Not enough memory. Resume after freeing RAM, or use Basic Pitch.",Toast.LENGTH_LONG).show()}
+            catch(e:Exception){AlertDialog.Builder(this@MainActivity).setTitle("Separation paused or failed").setMessage((e.message?:e.javaClass.simpleName)+"\nCheck Resume separation for a saved checkpoint.").setPositiveButton("OK",null).show()}
             finally{dialog.dismiss();sync()}
         }
     }
@@ -1307,7 +1340,7 @@ class MainActivity : AppCompatActivity() {
     private fun showPianoStudio(){
         if(exporting || ExportController.isRunning || job?.isActive==true)return
         AlertDialog.Builder(this).setTitle("AI Song to Piano Studio")
-            .setItems(arrayOf("Convert song portion (offline Basic Pitch)","Open last converted piano session","Export last piano WAV + MIDI + JSON","AI Model Manager • Demucs","Separate song • six neural stems","Open last separated stems","SoundFont Manager • Import SF2","Advanced Models • Import transcription MIDI","Saved piano projects • MP3 export","Saved stem library","Storage & recovery")){
+            .setItems(arrayOf("Convert song portion (offline Basic Pitch)","Open last converted piano session","Export last piano WAV + MIDI + JSON","AI Model Manager • Demucs","Separate song • six neural stems","Open last separated stems","SoundFont Manager • Import SF2","Advanced Models • Import transcription MIDI","Saved piano projects • MP3 export","Saved stem library","Storage & recovery","Resume incomplete separation")){
                 _,which->when(which){
                     0->pianoSongPicker.launch(arrayOf("audio/*"))
                     1->lifecycleScope.launch{
@@ -1325,6 +1358,7 @@ class MainActivity : AppCompatActivity() {
                     8->showPianoLibrary()
                     9->showStemLibrary()
                     10->showPianoMaintenance()
+                    11->resumeDemucs()
                 }
             }.setNegativeButton("Close",null).show()
     }
