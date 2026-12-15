@@ -10,7 +10,7 @@ internal object MultiStemPiano {
     enum class Mode { SOLO, SELECTIVE, FULL }
     data class Selection(val stem:String,val gain:Int)
     data class Detected(val stem:String,val note:BasicPitchPiano.Note,val velocity:Int)
-    private const val CACHE_VERSION="bp04-decoder2-v1"
+    private const val CACHE_VERSION="bp04-onsetfirst-v1"
     val PITCHED=DemucsSeparator.SOURCES.filter{it!="drums"}
     private fun cache(session:DemucsSeparator.Session,stem:String,sensitivity:Int,hash:String)=
         File(session.folder,"notes-$CACHE_VERSION-$stem-$sensitivity-$hash.bin")
@@ -51,7 +51,7 @@ internal object MultiStemPiano {
                 for(v in pcm.samples)peak=max(peak,abs(v))
                 val result=if(peak<.002f)emptyList() else{
                     val dynamics=PianoMelodyCleaner.Dynamics(pcm)
-                    val raw=BasicPitchPiano.transcribe(context,pcm.samples,pcm.sampleRate,sensitivity,check){p->
+                    val raw=BasicPitchPiano.transcribeAdvanced(context,pcm.samples,pcm.sampleRate,sensitivity,check){p->
                         progress("Transcribing ${sel.stem}",(index*100+p)/active.size)
                     }
                     raw.filter{it.start>=0 && it.end>it.start && it.pitch in 21..108}.map{
