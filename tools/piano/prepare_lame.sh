@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# Original LAME 3.100 source, encoder-only, dynamically linked.
+set -euo pipefail
+root="$(cd "$(dirname "$0")/../.." && pwd)"
+dst="$root/app/src/main/cpp/lame_vendor"
+mkdir -p "$dst" "$root/app/src/main/assets/piano/licenses"
+archive="$dst/lame-3.100.tar.gz"
+curl --retry 3 -fsSL 'https://deb.debian.org/debian/pool/main/l/lame/lame_3.100.orig.tar.gz' -o "$archive"
+echo "ddfe36cab873794038ae2c1210557ad34857a4b6bdc515785d1da9e175b1da1e  $archive" | sha256sum -c -
+tar -xzf "$archive" -C "$dst"
+src="$dst/lame-3.100"
+cp "$archive" "$root/app/src/main/assets/piano/licenses/lame-3.100.tar.gz"
+cp "$src/COPYING" "$root/app/src/main/assets/piano/licenses/LAME-COPYING.txt"
+ndk="${ANDROID_HOME:?}/ndk/26.3.11579264/toolchains/llvm/prebuilt/linux-x86_64/bin"
+for spec in 'arm64-v8a:aarch64-linux-android:aarch64-linux-android' 'armeabi-v7a:arm-linux-androideabi:armv7a-linux-androideabi' 'x86:i686-linux-android:i686-linux-android' 'x86_64:x86_64-linux-android:x86_64-linux-android'; do
+    IFS=: read -r abi host target <<< "$spec"
+    mkdir -p "$dst/config/$abi"
+    (
+      cd "$dst/config/$abi"
+      CC="$ndk/${target}26-clang" AR="$ndk/llvm-ar" RANLIB="$ndk/llvm-ranlib" CFLAGS="-O2 -fPIC" "$src/configure" --build=x86_64-pc-linux-gnu --host="$host" --disable-decoder --disable-frontend --disable-nasm --disable-gtktest --disable-analyzer-hooks
+      test -s config.h
+    )
+done
+mkdir -p "$dst/config/host"
+(cd "$dst/config/host" && "$src/configure" --disable-decoder --disable-frontend --disable-nasm --disable-gtktest --disable-analyzer-hooks)
