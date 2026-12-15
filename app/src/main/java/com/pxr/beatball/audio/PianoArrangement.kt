@@ -31,9 +31,7 @@ internal object PianoArrangement {
         return PocketScore("Song to Piano",bpm,0L,RATE,samples,notes,emptyList(),false,"")
     }
     fun map(score:PocketScore):MusicMap{
-        val notes=score.notes.groupBy{it.startSample}.toSortedMap().map{(sample,chord)->
-            MusicalNote(sample.toDouble()/RATE,chord.maxOf{it.velocity}/127.0,MusicKind.MELODY)
-        }
+        val notes=PianoContactPlan.cues(score).map{MusicalNote(PianoContactPlan.time(it),it.strength,it.kind)}
         val quiet=ArrayList<QuietSpan>()
         var end=0L
         val sustained=if(score.pedals.isEmpty())emptyMap() else PianoIntelligence.effectiveEnds(score)
@@ -45,21 +43,10 @@ internal object PianoArrangement {
         return MusicMap(score.samples.toDouble()/RATE,notes,emptyList(),quiet,score.bpm,score)
     }
     fun timeline(map:MusicMap,path:PathStyle,seed:Long,design:PathDesign):Timeline{
-        // Simultaneous chord notes share one landing. Dense note clusters
-        // retain the strongest cue within a bounded physical contact window.
-        val selected=ArrayList<MusicalNote>()
-        var i=0
-        while(i<map.notes.size){
-            val a=map.notes[i]
-            var j=i+1
-            while(j<map.notes.size && map.notes[j].time-a.time<.26)j++
-            val n=map.notes.subList(i,j).maxByOrNull{it.strength}!!
-            selected.add(n)
-            i=j
-            while(i<map.notes.size && map.notes[i].time-n.time<.26)i++
-        }
+        val score=requireNotNull(map.pocketScore)
+        val selected=PianoContactPlan.choose(score,.26)
         require(selected.size>=2){"At least two separated notes are needed for a marble course."}
-        return Timeline(selected.map{it.time}.toDoubleArray(),path,seed,selected.map{it.strength}.toDoubleArray(),music=map,pathDesign=design)
+        return Timeline(selected.map{PianoContactPlan.time(it)}.toDoubleArray(),path,seed,selected.map{it.strength}.toDoubleArray(),music=map,pathDesign=design)
     }
     fun render(score:PocketScore,file:File,voice:Voice,mode:Mode,original:AudioDecoder.Pcm?=null,bank:SampledPiano?=null,check:()->Unit={}){
         val count=score.samples.toInt()
