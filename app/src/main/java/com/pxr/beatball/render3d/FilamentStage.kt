@@ -535,7 +535,7 @@ class FilamentStage(
                     while(courseCache.size>4)courseCache.remove(courseCache.keys.first())
                 }
                 physicsCourse=wall;floorCourse=floor;floorHardware=hardware
-                persistentHardware=if(options.musicFirst || options.adaptiveMusic)wall?.let{PersistentHardware(it)} else null
+                persistentHardware=if(options.musicFirst || options.adaptiveMusic || PianoContactPlan.isPiano(tl.music))wall?.let{PersistentHardware(it)} else null
             }.onFailure{error->
                 planningError="Course planning failed: "+(error.message?:error.javaClass.simpleName).take(140)
                 android.util.Log.e("BeatBallPhysicsV2","Course planning failed",error)
@@ -1220,7 +1220,7 @@ class FilamentStage(
         val musicCue=lab?.lastMusicCue(t)?.takeIf{!studioOptions.physicsV2.adaptiveMusic || it.scored}
         val floorHit=floor?.pads?.getOrNull(floor.index(t))?.takeIf{!floor.adaptive || floor.isScoredImpact(floor.index(t))}
         val pianoSync=PianoContactPlan.isPiano(timeline.music)
-        val adaptiveQuiet=(studioOptions.physicsV2.adaptiveMusic || pianoSync) && timeline.music?.let{m->m.frameAt(t)?.quiet==true || m.silence.any{t in it.start..it.end}}==true
+        val adaptiveQuiet=(studioOptions.physicsV2.adaptiveMusic || pianoSync) && timeline.music?.let{m->m.frameAt(t)?.quiet==true || m.silence.any{if(pianoSync)t>=it.start && t<it.end else t in it.start..it.end}}==true
         val pulse = if(adaptiveQuiet)0.0 else if(floor!=null) {
             if(timeline.music?.frameAt(t)?.quiet==true)0.0
             else floorHit?.let{it.strength*exp(-(t-it.time).coerceAtLeast(0.0)*12.0)}?:0.0
@@ -1768,7 +1768,7 @@ class FilamentStage(
             val x=position.x.toFloat();val y=position.y.toFloat()
             val angle=Math.toDegrees(p.angleAt(t)).toFloat()
             val age=t-p.time
-            val flash=if(age in 0.0.. .22 && (!(studioOptions.physicsV2.adaptiveMusic || PianoContactPlan.isPiano(timeline.music)) || (p.beat>=0 && timeline.music?.frameAt(t)?.quiet!=true && timeline.music?.silence?.none{t in it.start..it.end}!=false))) exp(-age*12).toFloat() else 0f
+            val flash=if(age in 0.0.. .22 && (!(studioOptions.physicsV2.adaptiveMusic || PianoContactPlan.isPiano(timeline.music)) || (p.beat>=0 && timeline.music?.frameAt(t)?.quiet!=true && timeline.music?.silence?.none{t>=it.start && t<it.end}!=false))) exp(-age*12).toFloat() else 0f
             val col=palette[Math.floorMod(if(p.beat>=0) p.beat else i,palette.size)]
             setTransform(slot.padEntity,x,y,Z_PAD_FRONT,0f,0f,angle,.60f*p.sizeScale.toFloat(),.82f*p.sizeScale.toFloat(),.92f)
             // Single fixed pivot for hinged paddles; ordinary pads use two fixed rods.
