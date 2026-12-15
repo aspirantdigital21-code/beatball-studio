@@ -33,7 +33,9 @@ internal object BasicPitchPiano {
             }
         }
     }
-    fun transcribe(context:Context,pcm:FloatArray,rate:Int,sensitivity:Int,check:()->Unit={},progress:(Int)->Unit={}):List<Note>{
+    fun transcribe(context:Context,pcm:FloatArray,rate:Int,sensitivity:Int,check:()->Unit={},progress:(Int)->Unit={}):List<Note> = infer(context,pcm,rate,sensitivity,false,check,progress)
+    fun transcribeAdvanced(context:Context,pcm:FloatArray,rate:Int,sensitivity:Int,check:()->Unit={},progress:(Int)->Unit={}):List<Note> = infer(context,pcm,rate,sensitivity,true,check,progress)
+    private fun infer(context:Context,pcm:FloatArray,rate:Int,sensitivity:Int,advanced:Boolean,check:()->Unit,progress:(Int)->Unit):List<Note>{
         val audio=resample(pcm,rate)
         require(audio.isNotEmpty())
         val bytes=context.assets.open("piano/nmp.tflite").use{it.readBytes()}
@@ -70,7 +72,7 @@ internal object BasicPitchPiano {
             }
         }
         for(i in 0 until count)if(used[i]>1f)for(p in 0 until PITCHES){activation[i][p]/=used[i];onsets[i][p]/=used[i]}
-        return decode(activation,onsets,audio.size.toDouble()/RATE,sensitivity)
+        return if(advanced)PianoPosteriorDecoder.decode(activation,onsets,audio.size.toDouble()/RATE,sensitivity) else decode(activation,onsets,audio.size.toDouble()/RATE,sensitivity)
     }
     fun decode(note:Array<FloatArray>,onset:Array<FloatArray>,duration:Double,sensitivity:Int):List<Note>{
         require(note.size==onset.size)
