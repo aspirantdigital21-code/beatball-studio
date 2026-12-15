@@ -14,12 +14,12 @@ internal object PianoMaintenance {
         }
         val cutoff=System.currentTimeMillis()-24L*60*60*1000
         val pending=listOf("piano-sessions","demucs-stems").flatMap{name->
-            File(context.filesDir,name).listFiles().orEmpty().filter{it.isDirectory && it.name.startsWith("pending-") && it.lastModified()<cutoff}
+            File(context.filesDir,name).listFiles().orEmpty().filter{it.isDirectory && it.name.startsWith("pending-") && !File(it,"checkpoint.bin").isFile && it.lastModified()<cutoff}
         }
         val parts=listOf("soundfonts","ai-models").flatMap{name->
             File(context.filesDir,name).listFiles().orEmpty().filter{it.isFile && it.extension=="part" && it.lastModified()<cutoff}
         }
-        val auditions=context.cacheDir.listFiles().orEmpty().filter{it.isFile && it.extension=="wav" && (it.name.startsWith("piano-audition-") || it.name.startsWith("stem-mix-")) && it.lastModified()<cutoff}
+        val auditions=context.cacheDir.listFiles().orEmpty().filter{it.isFile && (it.extension=="wav" && (it.name.startsWith("piano-audition-") || it.name.startsWith("stem-mix-")) || it.extension=="mp3" && it.name.startsWith("piano-mp3-")) && it.lastModified()<cutoff}
         return noteCaches to (pending+parts+auditions)
     }
     private fun size(file:File):Long=if(file.isDirectory)file.walkTopDown().filter{it.isFile}.sumOf{it.length()}else file.length()
