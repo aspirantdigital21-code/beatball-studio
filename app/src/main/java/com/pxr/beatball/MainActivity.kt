@@ -1112,6 +1112,49 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+
+    private val sf2Picker=registerForActivityResult(ActivityResultContracts.OpenDocument()){uri->
+        if(uri!=null)installSoundFont(uri)
+    }
+    private fun soundFontMemoryOk():Boolean{
+        val am=getSystemService(android.content.Context.ACTIVITY_SERVICE) as android.app.ActivityManager
+        val mem=android.app.ActivityManager.MemoryInfo();am.getMemoryInfo(mem)
+        if(mem.lowMemory || mem.availMem<768L*1024*1024){
+            Toast.makeText(this,"Free more RAM or use compact piano",Toast.LENGTH_LONG).show();return false
+        }
+        return true
+    }
+    private fun showSoundFontManager(){
+        if(pianoBusy())return
+        val installed=SoundFontBank.available(this)
+        AlertDialog.Builder(this).setTitle("SoundFont Manager")
+            .setMessage((if(installed)"Custom bank installed." else "No custom bank installed.")+"\nImport a licensed SF2 file (up to 192 MiB). Compact piano is always available. Choose a preset in Review Piano Roll before rendering.")
+            .setPositiveButton("Import SF2"){_,_->sf2Picker.launch(arrayOf("*/*"))}
+            .setNeutralButton("Remove banks"){_,_->
+                AlertDialog.Builder(this).setTitle("Remove imported SF2 banks?")
+                    .setMessage("Saved WAV, MIDI and projects will remain.")
+                    .setPositiveButton("Remove"){_,_->if(!pianoBusy())runCatching{SoundFontBank.clear(this)}.onFailure{Toast.makeText(this,it.message?:"Remove failed",Toast.LENGTH_SHORT).show()}}
+                    .setNegativeButton("Cancel",null).show()
+            }.setNegativeButton("Close",null).show()
+    }
+    private fun installSoundFont(uri:Uri){
+        if(pianoBusy() || !soundFontMemoryOk())return
+        val progress=AlertDialog.Builder(this).setTitle("Import SoundFont").setMessage("Copying and validating SF2…")
+            .setCancelable(false).setNegativeButton("Cancel"){_,_->job?.cancel()}.show()
+        job=lifecycleScope.launch{
+            try{
+                val catalog=withContext(Dispatchers.IO){
+                    val ctx=currentCoroutineContext()
+                    SoundFontBank.install(this@MainActivity,uri,{ctx.ensureActive()}){p->runOnUiThread{if(progress.isShowing)progress.setMessage("Import and verification: $p%")}}
+                }
+                Toast.makeText(this@MainActivity,"Installed ${catalog.names.size} presets",Toast.LENGTH_LONG).show()
+            }catch(e:CancellationException){throw e}
+            catch(e:Exception){AlertDialog.Builder(this@MainActivity).setTitle("SF2 import failed").setMessage(e.message?:e.javaClass.simpleName).setPositiveButton("OK",null).show()}
+            catch(e:LinkageError){Toast.makeText(this@MainActivity,"Native SoundFont renderer unavailable on this device",Toast.LENGTH_LONG).show()}
+            finally{progress.dismiss();sync()}
+        }
+    }
+
     private val pianoSongPicker=registerForActivityResult(ActivityResultContracts.OpenDocument()){uri->
         if(uri!=null)showPianoRange(uri)
     }
@@ -1129,7 +1172,7 @@ class MainActivity : AppCompatActivity() {
     private fun showPianoStudio(){
         if(exporting || ExportController.isRunning || job?.isActive==true)return
         AlertDialog.Builder(this).setTitle("AI Song to Piano Studio")
-            .setItems(arrayOf("Convert song portion (offline Basic Pitch)","Open last converted piano session","Export last piano WAV + MIDI + JSON","AI Model Manager • Demucs","Separate song • six neural stems","Open last separated stems")){
+            .setItems(arrayOf("Convert song portion (offline Basic Pitch)","Open last converted piano session","Export last piano WAV + MIDI + JSON","AI Model Manager • Demucs","Separate song • six neural stems","Open last separated stems","SoundFont Manager • Import SF2")){
                 _,which->when(which){
                     0->pianoSongPicker.launch(arrayOf("audio/*"))
                     1->lifecycleScope.launch{
@@ -1142,6 +1185,7 @@ class MainActivity : AppCompatActivity() {
                     3->showAiModelManager()
                     4->if(DemucsModelStore.model(this).isFile)demucsSongPicker.launch(arrayOf("audio/*")) else showAiModelManager()
                     5->openLastDemucs()
+                    6->showSoundFontManager()
                 }
             }.setNegativeButton("Close",null).show()
     }
@@ -1296,6 +1340,10 @@ class MainActivity : AppCompatActivity() {
         val arrangeButton=Button(this).apply{text="Arrangement presets"}
         panel.addView(arrangeButton)
         refresh()
+        var sfChoice:SoundFontBank.Choice?=null
+        val sfButton=Button(this).apply{text="Sound: compact piano"}
+        panel.addView(sfButton)
+        var sfJob:Job?=null
         var arrangementJob:Job?=null
         var auditionJob:Job?=null
         var auditionPlayer:android.media.MediaPlayer?=null
@@ -1307,8 +1355,40 @@ class MainActivity : AppCompatActivity() {
         }
         val dialog=AlertDialog.Builder(this).setTitle("Review piano roll").setView(ScrollView(this).apply{addView(panel)})
             .setNegativeButton("Cancel",null).setNeutralButton("Preview audio",null).setPositiveButton("Render & use",null).create()
-        dialog.setOnDismissListener{stopAudition();arrangementJob?.cancel()}
+        dialog.setOnDismissListener{stopAudition();arrangementJob?.cancel();sfJob?.cancel()}
         dialog.show()
+        sfButton.setOnClickListener{
+            if(sfJob?.isActive==true || arrangementJob?.isActive==true)return@setOnClickListener
+            if(!SoundFontBank.available(this)){
+                Toast.makeText(this,"Import an SF2 in SoundFont Manager first",Toast.LENGTH_LONG).show();return@setOnClickListener
+            }
+            if(!soundFontMemoryOk())return@setOnClickListener
+            stopAudition();dialog.getButton(AlertDialog.BUTTON_NEUTRAL).text="Preview audio"
+            sfButton.isEnabled=false
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled=false
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled=false
+            arrangeButton.isEnabled=false
+            sfJob=lifecycleScope.launch{
+                try{
+                    val catalog=withContext(Dispatchers.IO){SoundFontBank.catalog(this@MainActivity)}
+                    if(dialog.isShowing){
+                        val labels=(listOf("Compact piano (existing voice)") + catalog.names.mapIndexed{i,name->"$i • $name"}).toTypedArray()
+                        val default=sfChoice?.takeIf{it.file==catalog.file}?.index?.plus(1)?:catalog.defaultIndex+1
+                        var choice=default
+                        AlertDialog.Builder(this@MainActivity).setTitle("Piano sound preset")
+                            .setSingleChoiceItems(labels,default){_,i->choice=i}
+                            .setNegativeButton("Cancel",null)
+                            .setPositiveButton("Apply"){_,_->
+                                sfChoice=if(choice==0)null else SoundFontBank.Choice(catalog.file,choice-1,catalog.names[choice-1])
+                                sfButton.text="Sound: "+(sfChoice?.label?:"compact piano")
+                            }.show()
+                    }
+                }catch(e:CancellationException){throw e}
+                catch(e:Exception){caption.text=e.message?:"SoundFont loading failed"}
+                catch(e:LinkageError){caption.text="Native SoundFont renderer unavailable"}
+                finally{if(dialog.isShowing){sfButton.isEnabled=true;arrangeButton.isEnabled=true;dialog.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled=true;dialog.getButton(AlertDialog.BUTTON_NEUTRAL).isEnabled=true}}
+            }
+        }
         arrangeButton.setOnClickListener{
             if(arrangementJob?.isActive==true)return@setOnClickListener
             AlertDialog.Builder(this).setTitle("Arrange extracted score • Undo restores edits")
@@ -1335,6 +1415,8 @@ class MainActivity : AppCompatActivity() {
             }
             if(notes.isEmpty())return@setOnClickListener
             val snapshot=snapshot()
+            val selectedFont=sfChoice
+            if(selectedFont!=null && !soundFontMemoryOk())return@setOnClickListener
             val renderMode=if(arranged && preset==PianoIntelligence.Preset.CINEMATIC)PianoArrangement.Mode.CINEMATIC else mode
             dialog.getButton(AlertDialog.BUTTON_NEUTRAL).text="Stop"
             auditionJob=lifecycleScope.launch{
@@ -1343,8 +1425,11 @@ class MainActivity : AppCompatActivity() {
                     val target=File.createTempFile("piano-audition-",".wav",cacheDir);file=target
                     withContext(Dispatchers.IO){
                         val ctx=currentCoroutineContext()
-                        val bank=if(voice==PianoArrangement.Voice.ELECTRIC)null else SampledPiano.load(this@MainActivity){ctx.ensureActive()}
-                        PianoArrangement.render(snapshot,target,voice,renderMode,pcm,bank){ctx.ensureActive()}
+                        if(selectedFont!=null)SoundFontBank.render(snapshot,target,selectedFont,renderMode,pcm){ctx.ensureActive()}
+                        else{
+                            val bank=if(voice==PianoArrangement.Voice.ELECTRIC)null else SampledPiano.load(this@MainActivity){ctx.ensureActive()}
+                            PianoArrangement.render(snapshot,target,voice,renderMode,pcm,bank){ctx.ensureActive()}
+                        }
                     }
                     if(!dialog.isShowing)return@launch
                     val p=android.media.MediaPlayer();auditionPlayer=p;auditionFile=target
@@ -1360,6 +1445,8 @@ class MainActivity : AppCompatActivity() {
         }
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
             val edited=snapshot()
+            val selectedFont=sfChoice
+            if(selectedFont!=null && !soundFontMemoryOk())return@setOnClickListener
             val renderMode=if(arranged && preset==PianoIntelligence.Preset.CINEMATIC)PianoArrangement.Mode.CINEMATIC else mode
             if(notes.size<2 || notes.last().startSample-notes.first().startSample<.26*44100){
                 caption.text="Need at least two separated notes";return@setOnClickListener
@@ -1372,7 +1459,7 @@ class MainActivity : AppCompatActivity() {
                     val session=withContext(Dispatchers.IO){
                         val ctx=currentCoroutineContext()
                         PianoArrangement.timeline(PianoArrangement.map(edited),settings.path,settings.seed,settings.pathDesign)
-                        PianoSessionStore.save(this@MainActivity,edited,renderMode,voice,pcm){ctx.ensureActive()}
+                        PianoSessionStore.save(this@MainActivity,edited,renderMode,voice,pcm,selectedFont){ctx.ensureActive()}
                     }
                     usePianoSession(session)
                 }catch(e:CancellationException){throw e}
