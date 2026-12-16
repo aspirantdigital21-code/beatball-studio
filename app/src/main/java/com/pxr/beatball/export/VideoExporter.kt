@@ -36,6 +36,10 @@ import com.pxr.beatball.theme.BackgroundId
 import com.pxr.beatball.theme.Theme
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.withContext
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
@@ -87,7 +91,15 @@ object VideoExporter {
     ): Uri {
         val fileName = "BeatBall_${System.currentTimeMillis()}.mp4"
         val handle = createMediaStoreMuxer(context, fileName)
-        try { return runExport(context, handle, req, onProgress) }
+        try {
+            val result=runOnExportThread(context,handle,req,onProgress)
+            if(Build.VERSION.SDK_INT>=29 && result.scheme=="content") {
+                val values=ContentValues().apply{put(MediaStore.Video.Media.IS_PENDING,0)}
+                check(context.contentResolver.update(result,values,null,null)>0){"Could not publish exported video"}
+            }
+            onProgress(1f)
+            return result
+        }
         catch(e:Throwable) {
             // This destination was created by this export, not selected by the user.
             runCatching { if(handle.uri.scheme=="file") File(requireNotNull(handle.uri.path)).delete() else context.contentResolver.delete(handle.uri,null,null) }
@@ -107,7 +119,20 @@ object VideoExporter {
         }
         val muxer = try { MediaMuxer(pfd.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4) }
         catch(e:Throwable){pfd.close();throw e}
-        return runExport(context, MuxerHandle(targetUri, muxer, pfd), req, onProgress)
+        val result=runOnExportThread(context,MuxerHandle(targetUri,muxer,pfd),req,onProgress)
+        onProgress(1f)
+        return result
+    }
+
+    private suspend fun runOnExportThread(context:Context,handle:MuxerHandle,req:Request,onProgress:(Float)->Unit):Uri {
+        // Filament objects must be created, used and destroyed on one thread.
+        val dispatcher=Executors.newSingleThreadExecutor().asCoroutineDispatcher()
+        var entered=false
+        try{return withContext(dispatcher){entered=true;runExport(context,handle,req,onProgress)}}
+        finally {
+            dispatcher.close()
+            if(!entered){runCatching{handle.muxer.release()};runCatching{handle.pfd?.close()}}
+        }
     }
 
     private suspend fun runExport(
@@ -124,7 +149,9 @@ object VideoExporter {
         val safeDuration = if(req.audioUri!=null) req.durationSec.coerceAtLeast(1.0/req.fps)
             else max(2.0, req.durationSec)
         com.pxr.beatball.audio.AudioDurationPolicy.requireMediaDuration(safeDuration)
-        val totalFrames = ceil(safeDuration * req.fps).toInt().coerceAtLeast(1)
+        require(req.width>0 && req.height>0 && req.width.toLong()*req.height<=3840L*2160 && req.bitRate>0)
+        val clock=ExportFrameClock(safeDuration,req.fps,req.offset)
+        val totalFrames=clock.count
 
         onProgress(0.01f)
         var preparedAudio: PreparedAudio? = if (req.audioUri != null && !req.mechanicalAudio) {
@@ -154,7 +181,7 @@ object VideoExporter {
         val egl = eglExec.submit<EglSurfaceUploader> {
             EglSurfaceUploader(inputSurface, req.width, req.height)
         }.get()
-        cleanup.addFirst{eglExec.submit{egl.release()}.get()}
+        cleanup.addFirst{eglExec.submit{egl.release()}.get(5,TimeUnit.SECONDS)}
         val bitmap = Bitmap.createBitmap(req.width, req.height, Bitmap.Config.ARGB_8888)
         cleanup.addFirst{bitmap.recycle()}
         val canvas = Canvas(bitmap)
@@ -204,17 +231,20 @@ object VideoExporter {
         var videoTrack = -1
         var audioTrack = -1
         val bufferInfo = MediaCodec.BufferInfo()
+        val outInfo=MediaCodec.BufferInfo()
         var lastVideoPtsUs = -1L
 
         fun drainVideo(eos: Boolean) {
             if (eos) encoder.signalEndOfInputStream()
             val timeoutUs = if (eos) 10_000L else 0L
+            val watchdog=ExportWatchdog(30_000_000_000L)
             while (true) {
                 coroutine.ensureActive()
                 val idx = encoder.dequeueOutputBuffer(bufferInfo, timeoutUs)
                 when {
-                    idx == MediaCodec.INFO_TRY_AGAIN_LATER -> if (!eos) return
+                    idx == MediaCodec.INFO_TRY_AGAIN_LATER -> if (!eos) return else watchdog.check("Video EOS")
                     idx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        watchdog.progress()
                         if (!muxerStarted) {
                             videoTrack = muxer.addTrack(encoder.outputFormat)
                             preparedAudio?.let { audioTrack = muxer.addTrack(it.format) }
@@ -223,6 +253,7 @@ object VideoExporter {
                         }
                     }
                     idx >= 0 -> {
+                        watchdog.progress()
                         val encoded = encoder.getOutputBuffer(idx)
                         if (encoded != null && bufferInfo.size > 0 &&
                             (bufferInfo.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0 && muxerStarted
@@ -235,9 +266,7 @@ object VideoExporter {
                                 lastVideoPtsUs + 1L
                             }
                             lastVideoPtsUs = ptsUs
-                            val outInfo = MediaCodec.BufferInfo().apply {
-                                set(bufferInfo.offset, bufferInfo.size, ptsUs, bufferInfo.flags)
-                            }
+                            outInfo.set(bufferInfo.offset, bufferInfo.size, ptsUs, bufferInfo.flags)
                             muxer.writeSampleData(videoTrack, encoded, outInfo)
                         }
                         encoder.releaseOutputBuffer(idx, false)
@@ -268,8 +297,8 @@ object VideoExporter {
             }
             for (frame in 0 until totalFrames) {
                 currentCoroutineContext().ensureActive()
-                val t = com.pxr.beatball.audio.AudioTiming.sceneTime(frame.toDouble() / req.fps + req.offset,safeDuration)
-                val ptsNs = frame.toLong()*1_000_000_000L/req.fps
+                val t=clock.sceneTime(frame)
+                val ptsNs=clock.ptsNanos(frame)
                 if (stage3d != null) {
                     stage3d.renderToBitmap(t, started = true, bitmap, ptsNs)
                     val score = req.timeline.score
@@ -296,7 +325,15 @@ object VideoExporter {
                     fallback2d?.draw(canvas, req.width, req.height, t, started = true)
                 }
                 // Upload on isolated EGL thread with exact 60fps presentation timestamp
-                eglExec.submit { egl.drawBitmap(bitmap, ptsNs) }.get()
+                val upload=eglExec.submit { egl.drawBitmap(bitmap,ptsNs) }
+                val uploadWatchdog=ExportWatchdog(30_000_000_000L)
+                try{
+                    while(true){
+                        coroutine.ensureActive()
+                        try{upload.get(20,TimeUnit.MILLISECONDS);break}
+                        catch(_:TimeoutException){drainVideo(eos=false);uploadWatchdog.check("Encoder surface upload")}
+                    }
+                }catch(e:Throwable){upload.cancel(true);throw e}
                 drainVideo(eos = false)
                 if (frame % 6 == 0 || frame == totalFrames - 1) {
                     val ratio = (frame + 1f) / totalFrames
@@ -321,7 +358,7 @@ object VideoExporter {
                     info.set(pkt.offset, pkt.size, pts, pkt.flags)
                     muxer.writeSampleData(audioTrack, buf, info)
                 }
-                onProgress(1f)
+                onProgress(.99f)
             }
             coroutine.ensureActive()
             check(muxerStarted){"Video encoder did not produce an output track"}
@@ -411,13 +448,17 @@ object VideoExporter {
         var samplePos = 0
         var inputDone = false
         var outputDone = false
+        val watchdog=ExportWatchdog(30_000_000_000L)
+        val packetScratch=ByteArray(64*1024)
 
         try {
             while (!outputDone) {
                 currentCoroutineContext().ensureActive()
+                watchdog.check("AAC encoder")
                 if (!inputDone) {
                     val inIdx = aac.dequeueInputBuffer(10_000)
                     if (inIdx >= 0) {
+                        watchdog.progress()
                         val inBuf = requireNotNull(aac.getInputBuffer(inIdx)).order(ByteOrder.nativeOrder())
                         inBuf.clear()
                         val count = min(inBuf.capacity() / (2*channels), maxSamples - samplePos)
@@ -437,16 +478,19 @@ object VideoExporter {
                 }
                 val outIdx = aac.dequeueOutputBuffer(info, 10_000)
                 when {
-                    outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> outFormat = aac.outputFormat
+                    outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {outFormat = aac.outputFormat;watchdog.progress()}
                     outIdx >= 0 -> {
+                        watchdog.progress()
                         val enc = aac.getOutputBuffer(outIdx)
                         if (enc != null && info.size > 0 && (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
                             enc.position(info.offset)
                             enc.limit(info.offset + info.size)
-                            val chunk = ByteArray(info.size)
-                            enc.get(chunk)
                             val off = out.size()
-                            out.write(chunk)
+                            var remaining=info.size
+                            while(remaining>0){
+                                val n=min(remaining,packetScratch.size)
+                                enc.get(packetScratch,0,n);out.write(packetScratch,0,n);remaining-=n
+                            }
                             packets.add(AudioPacket(off, info.size, info.presentationTimeUs, info.flags))
                         }
                         if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) outputDone = true
@@ -473,10 +517,15 @@ object VideoExporter {
                 put(MediaStore.Video.Media.DISPLAY_NAME, fileName)
                 put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
                 put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/BeatBall")
+                put(MediaStore.Video.Media.IS_PENDING,1)
             }
             val uri = requireNotNull(context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values))
-            val pfd = requireNotNull(context.contentResolver.openFileDescriptor(uri, "rw"))
-            MuxerHandle(uri, MediaMuxer(pfd.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4), pfd)
+            var pfd:ParcelFileDescriptor?=null
+            try {
+                val opened=requireNotNull(context.contentResolver.openFileDescriptor(uri,"rw"))
+                pfd=opened
+                MuxerHandle(uri,MediaMuxer(opened.fileDescriptor,MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4),opened)
+            }catch(e:Throwable){runCatching{pfd?.close()};runCatching{context.contentResolver.delete(uri,null,null)};throw e}
         } else {
             val dir = File(context.getExternalFilesDir(Environment.DIRECTORY_MOVIES), "BeatBall").apply { mkdirs() }
             val file = File(dir, fileName)
@@ -543,6 +592,8 @@ object VideoExporter {
             GLES20.glLinkProgram(program)
             GLES20.glDeleteShader(vs)
             GLES20.glDeleteShader(fs)
+            val linked=IntArray(1);GLES20.glGetProgramiv(program,GLES20.GL_LINK_STATUS,linked,0)
+            check(linked[0]!=0){"Export shader link: ${GLES20.glGetProgramInfoLog(program)}"}
 
             posHandle = GLES20.glGetAttribLocation(program, "aPos")
             texHandle = GLES20.glGetAttribLocation(program, "aTex")
@@ -587,8 +638,8 @@ object VideoExporter {
             GLES20.glDisableVertexAttribArray(posHandle)
             GLES20.glDisableVertexAttribArray(texHandle)
 
-            EGLExt.eglPresentationTimeANDROID(display, eglSurface, ptsNs)
-            EGL14.eglSwapBuffers(display, eglSurface)
+            check(EGLExt.eglPresentationTimeANDROID(display,eglSurface,ptsNs)){"EGL presentation timestamp rejected"}
+            check(EGL14.eglSwapBuffers(display,eglSurface)){"Encoder surface swap failed"}
         }
 
         fun release() {
@@ -606,6 +657,8 @@ object VideoExporter {
             val shader = GLES20.glCreateShader(type)
             GLES20.glShaderSource(shader, source)
             GLES20.glCompileShader(shader)
+            val status=IntArray(1);GLES20.glGetShaderiv(shader,GLES20.GL_COMPILE_STATUS,status,0)
+            if(status[0]==0){val log=GLES20.glGetShaderInfoLog(shader);GLES20.glDeleteShader(shader);error("Export shader: $log")}
             return shader
         }
     }

@@ -276,13 +276,16 @@ class BeatView(
     fun captureFrame(): Bitmap? {
         if (width <= 0 || height <= 0 || !physicsV2Ready()) return null
         val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        val active=started()
+        val captureTime=lastSceneTime ?: if(active)com.pxr.beatball.audio.AudioTiming.sceneTime(time()+offset,totalDuration) else intro
         val fb = fallback2d
         if (fb != null) {
-            fb.renderer.draw(Canvas(bitmap), width, height, if (started()) time() + offset else intro, started())
+            fb.renderer.draw(Canvas(bitmap),width,height,captureTime,active)
             return bitmap
         }
+        var owned:FilamentStage?=null
         val headless = runCatching {
-            FilamentStage(context, width, height).apply {
+            FilamentStage(context,width,height).also{owned=it}.apply {
                 setTheme(currentTheme)
                 setPresetSelection(currentPresets)
                 setStudioOptions(currentStudio)
@@ -290,7 +293,7 @@ class BeatView(
                 setRealisticMode(this@BeatView.realisticMode)
                 setBackground(currentBackground)
                 propDirection=this@BeatView.propDirection
-                if(!setAiBackground(this@BeatView.aiBackgroundPath)) { destroy(); error("AI background unavailable") }
+                if(!setAiBackground(this@BeatView.aiBackgroundPath)) error("AI background unavailable")
                 setShot(currentShot)
                 setFilter(currentFilter)
                 setTransition(currentTransition)
@@ -299,17 +302,18 @@ class BeatView(
                 zoom = this@BeatView.zoom
                 trailLength = this@BeatView.trailLength
                 totalDuration = this@BeatView.totalDuration
+                check(physicsV2Ready()){physicsV2Status()}
             }
-        }.getOrNull()
+        }.onFailure{owned?.let{runCatching{it.destroy()}}}.getOrNull()
         if (headless != null) {
             try {
-                headless.renderToBitmap(if (started()) time() + offset else intro, started(), bitmap, System.nanoTime())
-                hudView.draw(Canvas(bitmap))
+                headless.renderToBitmap(captureTime,active,bitmap,System.nanoTime())
+                hudView.drawAt(Canvas(bitmap),captureTime)
                 return bitmap
-            } finally {
-                headless.destroy()
-            }
+            } catch(e:Exception){bitmap.recycle();android.util.Log.e("BeatBallCapture","Capture failed",e);return null}
+            finally {headless.destroy()}
         }
+        bitmap.recycle()
         return null
     }
 
@@ -333,10 +337,13 @@ class BeatView(
     private inner class HudOverlayView(context: Context) : View(context) {
         private val overlay = OverlayRenderer()
         override fun onDraw(canvas: Canvas) {
-            if (fallback2d != null) return
-            val timeline = currentTimeline
-            if (timeline.beats.size < 2 || width <= 0 || height <= 0) return
-            val t = lastSceneTime ?: if (started()) com.pxr.beatball.audio.AudioTiming.sceneTime(time()+offset,totalDuration) else intro
+            if(fallback2d!=null)return
+            val t=lastSceneTime ?: if(started())com.pxr.beatball.audio.AudioTiming.sceneTime(time()+offset,totalDuration) else intro
+            drawAt(canvas,t)
+        }
+        fun drawAt(canvas:Canvas,t:Double){
+            val timeline=currentTimeline
+            if(timeline.beats.size<2 || width<=0 || height<=0)return
             val score = timeline.score
             val bi = timeline.beatIndex(t)
             val section = if (score != null) score.hits[max(0, bi)].section else BackgroundSequence.section(bi)

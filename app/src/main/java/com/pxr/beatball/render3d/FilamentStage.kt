@@ -219,6 +219,8 @@ class FilamentStage(
     private var previewQualityApplied:Int?=null
     private var playingPreview=false
     private var readBuf: ByteBuffer? = null
+    private val visiblePadScratch=VisiblePadSelection(PAD_POOL)
+    private var destroyed=false
 
     init {
         ensureInit()
@@ -977,8 +979,7 @@ class FilamentStage(
         val w = outBitmap.width
         val h = outBitmap.height
         if (w != viewportW || h != viewportH) resize(w, h)
-        updateScene(t, started)
-
+        playingPreview=false
         val byteCount = w * h * 4
         val buf = readBuf?.takeIf { it.capacity() == byteCount }
             ?: ByteBuffer.allocateDirect(byteCount).order(ByteOrder.nativeOrder()).also { readBuf = it }
@@ -996,6 +997,7 @@ class FilamentStage(
         }
         check(accepted) { "GPU could not render export frame at $t seconds" }
         try {
+            updateScene(t,started)
             renderer.render(view)
             val desc=Texture.PixelBufferDescriptor(buf,Texture.Format.RGBA,Texture.Type.UBYTE)
             renderer.readPixels(0,0,w,h,desc)
@@ -1756,16 +1758,23 @@ class FilamentStage(
 
     private fun renderFloorPhysics(course:PlanarPhysicsCourse,t:Double,cx:Float,cy:Float,accent:Int) {
         val palette=padPreset?.colors ?: theme.pad.colors
-        val visible=course.pads.filter{course.isImpactPad(course.index(it.time)) && abs(it.x-cx)<9 && abs(it.y-cy)<13}
-            .sortedBy{hypot(it.x-cx,it.y-cy)}.take(PAD_POOL).sortedBy{it.time}
+        val visible=visiblePadScratch
+        visible.reset()
+        for(i in course.pads.indices){
+            val p=course.pads[i]
+            if(course.isImpactPad(i) && abs(p.x-cx)<9 && abs(p.y-cy)<13)
+                visible.offer(i,hypot(p.x-cx,p.y-cy))
+        }
+        visible.chronological()
         val lm=engine.lightManager;val hit=lm.getInstance(hitLightEntity)
         if(hit!=0)lm.setIntensity(hit,0f)
-        for((i,p) in visible.withIndex()){
+        for(i in 0 until visible.size){
+            val index=visible[i];val p=course.pads[index]
             val slot=padSlots[i];ensurePadMesh(slot,PadShape.DRUM_DISC)
             val x=p.x.toFloat();val y=p.y.toFloat()
-            val color=palette[Math.floorMod(course.index(p.time),palette.size)]
+            val color=palette[Math.floorMod(index,palette.size)]
             val age=t-p.time
-            val physicalFlash=if((!course.adaptive || course.isScoredImpact(course.index(p.time))) && age in 0.0.. .22 && timeline.music?.frameAt(t)?.quiet!=true && !((studioOptions.physicsV2.adaptiveMusic || course.piano) && timeline.music?.silence?.any{t>=it.start && t<it.end}==true)) exp(-age*12).toFloat() else 0f
+            val physicalFlash=if((!course.adaptive || course.isScoredImpact(index)) && age in 0.0.. .22 && timeline.music?.frameAt(t)?.quiet!=true && !((studioOptions.physicsV2.adaptiveMusic || course.piano) && timeline.music?.silence?.any{t>=it.start && t<it.end}==true)) exp(-age*12).toFloat() else 0f
             val flash=max(physicalFlash,if(timeline.music?.quietAt(t)==true)0f else (visualMusic?.padGlow(p.time,t)?:0f)*.85f)
             val padRadius=if(course.adaptive) .25f else .34f
             setTransform(slot.padEntity,x,y,Z_PAD_FRONT-PlanarContact.frontHeight(PadShape.DRUM_DISC),0f,0f,0f,padRadius,padRadius,.12f)
@@ -1815,9 +1824,18 @@ class FilamentStage(
 
     private fun renderPhysicsV2(course:PhysicsCourse,t:Double,cx:Float,cy:Float,accent:Int) {
         val stable=persistentHardware
-        val frame=if(stable!=null) MechanicalRendererBridge.Frame(course.pads.filter{abs(it.center.x-cx)<max(8.0,physicsHardwareDistance*.65+4) && abs(it.center.y-cy)<max(10.0,physicsHardwareDistance*.75+4)}
-            .sortedBy{hypot(it.center.x-cx,it.center.y-cy)}.take(PAD_POOL).sortedBy{it.time},emptyList(),emptyList())
-            else MechanicalRendererBridge.frame(course,t,cx.toDouble(),cy.toDouble())
+        val frame=if(stable!=null){
+            val visible=visiblePadScratch
+            visible.reset()
+            val width=max(8.0,physicsHardwareDistance*.65+4)
+            val height=max(10.0,physicsHardwareDistance*.75+4)
+            for(i in course.pads.indices){
+                val p=course.pads[i];val dx=p.center.x-cx;val dy=p.center.y-cy
+                if(abs(dx)<width && abs(dy)<height)visible.offer(i,hypot(dx,dy))
+            }
+            visible.chronological()
+            MechanicalRendererBridge.Frame(List(visible.size){course.pads[visible[it]]},emptyList(),emptyList())
+        }else MechanicalRendererBridge.frame(course,t,cx.toDouble(),cy.toDouble())
         val lm=engine.lightManager
         val hitLight=lm.getInstance(hitLightEntity)
         if(hitLight!=0) lm.setIntensity(hitLight,0f)
@@ -2508,6 +2526,8 @@ class FilamentStage(
     private fun srgb(v: Int): Float = linearColors[v.coerceIn(0,255)]
 
     fun destroy() {
+        if(destroyed)return
+        destroyed=true
         cancelPlanning();planningExecutor?.shutdownNow();onCourseStateChanged=null;courseCache.clear()
         clearPersistentHardware()
         detachSurface()
@@ -2560,5 +2580,8 @@ class FilamentStage(
         engine.destroyCameraComponent(cameraEntity); em.destroy(cameraEntity)
         engine.destroyView(view); engine.destroyScene(scene); engine.destroyRenderer(renderer)
         engine.destroy()
+        readBuf=null;litStamps.clear();transformStamps.clear()
+        visualMusic=null;visualDirector=null;floorCourse=null;physicsCourse=null
+        floorHardware=null;persistentHardware=null
     }
 }
