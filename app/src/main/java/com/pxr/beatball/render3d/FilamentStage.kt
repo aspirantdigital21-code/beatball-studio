@@ -538,10 +538,10 @@ class FilamentStage(
                     while(courseCache.size>4)courseCache.remove(courseCache.keys.first())
                 }
                 physicsCourse=wall;floorCourse=floor;floorHardware=hardware
-                if((options.musicFirst || options.adaptiveMusic || PianoContactPlan.isPiano(tl.music)) && tl.music!=null && (wall!=null || floor!=null)){
+                if((options.musicFirst || options.musicSync || options.adaptiveMusic || PianoContactPlan.isPiano(tl.music)) && tl.music!=null && (wall!=null || floor!=null)){
                     val map=tl.music
-                    val pads=floor?.pads?.filter{floor.isImpactPad(floor.index(it.time))}?.map{it.time}?:wall?.pads?.map{it.time}.orEmpty()
-                    val primary=floor?.pads?.map{it.time}?:wall?.musicCues?.filter{it.scored}?.map{it.t}.orEmpty()
+                    val pads=floor?.let{f->f.pads.filter{f.isImpactPad(f.index(it.time))}.map{it.time}}?:wall?.pads?.map{it.time}.orEmpty()
+                    val primary=floor?.let{f->f.pads.filter{f.isScoredImpact(f.index(it.time))}.map{it.time}}?:wall?.musicCues?.filter{it.scored}?.map{it.t}.orEmpty()
                     visualMusic=MusicContactClock.visualTrack(map,primary.toDoubleArray(),pads.toDoubleArray())
                     visualDirector=if(options.adaptiveMusic)AdaptiveMusicDirector(map) else null
                 }

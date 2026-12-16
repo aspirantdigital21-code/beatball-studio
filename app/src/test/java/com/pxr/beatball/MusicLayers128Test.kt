@@ -12,7 +12,7 @@ class MusicLayers128Test {
             val times=DoubleArray(48){.2+it*interval}
             val map=MusicMap(4.0+times.last(),times.map{MusicalNote(it,.8,MusicKind.PERCUSSION)},emptyList(),emptyList())
             val primary=MusicContactClock.contacts(times,DoubleArray(times.size){.8},.17,true,fillGaps=false).map{it.t}.toDoubleArray()
-            assertTrue(primary.zipWithNext().all{(a,b)->b-a>=.26-1e-9})
+            assertTrue(primary.asList().zipWithNext().all{(a,b)->b-a>=.26-1e-9})
             val track=MusicContactClock.visualTrack(map,primary,primary)
             assertEquals(times.toList(),track.events.map{it.t})
             val secondary=track.events.filter{!it.primary}
@@ -48,6 +48,7 @@ class MusicLayers128Test {
         val track=MusicContactClock.visualTrack(map,primary,primary)
         assertTrue(track.events.filter{map.quietAt(it.t)}.all{it.muted})
         assertEquals(0f,track.pulse(2.0),0f)
+        assertEquals(0f,track.pulse(1.1),0f)
     }
     @Test fun phraseAndEnergyTrendChangeChoreographyDeterministically(){
         fun map(trend:Double)=MusicMap(3.0,listOf(MusicalNote(.8,.8,MusicKind.PERCUSSION),MusicalNote(1.0,1.0,MusicKind.PHRASE)),

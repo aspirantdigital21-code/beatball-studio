@@ -37,7 +37,7 @@ internal object MusicContactClock {
     data class VisualEvent(val t:Double,val strength:Double,val kind:com.pxr.beatball.audio.MusicKind,
         val primary:Boolean,val padTime:Double?,val muted:Boolean)
 
-    class VisualTrack(val events:List<VisualEvent>) {
+    class VisualTrack(val events:List<VisualEvent>,private val quietAt:(Double)->Boolean={false}) {
         private val secondary=events.filter{!it.primary && !it.muted}
         private val byPad=secondary.filter{it.padTime!=null}.groupBy{it.padTime!!}
         private fun glow(list:List<VisualEvent>,t:Double):Float {
@@ -50,8 +50,8 @@ internal object MusicContactClock {
             }
             return peak.coerceIn(0.0,1.0).toFloat()
         }
-        fun padGlow(padTime:Double,t:Double):Float=glow(byPad[padTime]?:emptyList(),t)
-        fun pulse(t:Double):Float=glow(secondary,t)
+        fun padGlow(padTime:Double,t:Double):Float=if(quietAt(t))0f else glow(byPad[padTime]?:emptyList(),t)
+        fun pulse(t:Double):Float=if(quietAt(t))0f else glow(secondary,t)
     }
 
     fun visualTrack(map:com.pxr.beatball.audio.MusicMap,primaryTimes:DoubleArray,padTimes:DoubleArray):VisualTrack {
@@ -70,7 +70,7 @@ internal object MusicContactClock {
                 val scored=isBeat(primary,n.time,1e-8)
                 VisualEvent(n.time,n.strength.coerceIn(0.0,1.0),n.kind,scored,nearest(n.time),map.quietAt(n.time))
             }
-        return VisualTrack(events)
+        return VisualTrack(events,map::quietAt)
     }
 
     fun releases(beats:DoubleArray,start:Double,end:Double,minHold:Double,maxHold:Double,minFlight:Double,ideal:Double):List<Double> {
