@@ -397,9 +397,9 @@ class MainActivity : AppCompatActivity() {
         }
         createPage.addView(generate, LinearLayout.LayoutParams(-1, -2))
         createPage.addView(MaterialButton(this).apply {
-            text="Music Studio • Offline / Gemini"
+            text="Music Studio • Offline / Gemini / AI Music"
             cornerRadius=dp(12);tinted.add(this)
-            setOnClickListener { showNativeMusicStudio() }
+            setOnClickListener { showMusicStudioChooser() }
         }, LinearLayout.LayoutParams(-1,-2))
         createPage.addView(MaterialButton(this).apply {
             text="AI Song to Piano Studio"
@@ -1666,6 +1666,131 @@ class MainActivity : AppCompatActivity() {
         ready=true;beatView.setTimeline(timeline)
         sync()
         info.text=if(activeStudioOptions().physicsV2.enabled)beatView.physicsV2Status() else "Piano • ${session.score.notes.size} notes • ${timeline.beats.size} planned anchors (Original engine)"
+    }
+
+    private fun showMusicStudioChooser(){
+        if(ExportController.isRunning)return
+        AlertDialog.Builder(this).setTitle("Music Studio")
+            .setItems(arrayOf("Offline / Gemini Full Score","AI Music Generator • Upsampler","Import generated WAV")){
+                _,which->when(which){
+                    0->showNativeMusicStudio()
+                    1->showCloudMusicStudio()
+                    2->pickCloudMusic()
+                }
+            }.setNegativeButton("Close",null).show()
+    }
+
+    private fun cloudMusicBusy():Boolean {
+        if(exporting || ExportController.isRunning || job?.isActive==true || aiJob?.isActive==true){
+            Toast.makeText(this,"Finish or cancel the current operation first.",Toast.LENGTH_LONG).show()
+            return true
+        }
+        return false
+    }
+    private val cloudWavPicker=registerForActivityResult(ActivityResultContracts.OpenDocument()){uri->
+        if(uri!=null && !cloudMusicBusy())importCloudMusic(uri)
+    }
+    private fun pickCloudMusic(){
+        if(!cloudMusicBusy())cloudWavPicker.launch(arrayOf("audio/wav","audio/x-wav","audio/wave","audio/*","application/octet-stream"))
+    }
+    private fun showCloudMusicStudio(){
+        if(cloudMusicBusy())return
+        val panel=LinearLayout(this).apply{orientation=LinearLayout.VERTICAL;setPadding(dp(16),dp(8),dp(16),dp(8))}
+        panel.addView(TextView(this).apply{
+            text="Neural music generation by Upsampler (external website). Free shared GPU limits apply. Choose instrumental mode and 15 or 30 seconds on the website. Keep the browser open until generation completes, then download the WAV and return here. No BeatBall account or API key is sent."
+        })
+        val prefs=getSharedPreferences("cloud_music_studio",MODE_PRIVATE)
+        val brief=EditText(this).apply{
+            hint="Optional instrumental prompt"
+            inputType=InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE
+            minLines=4;maxLines=8;gravity=Gravity.TOP
+            filters=arrayOf(android.text.InputFilter.LengthFilter(2000))
+            setText(prefs.getString("prompt","Original cinematic piano instrumental, clear rhythmic attacks, deep bass, dynamic build and brief musical rests. No vocals."))
+        }
+        panel.addView(brief)
+        fun copyBrief(){
+            val text=brief.text.toString().trim()
+            prefs.edit().putString("prompt",text).apply()
+            if(text.isNotEmpty()){
+                val clipboard=getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+                clipboard.setPrimaryClip(android.content.ClipData.newPlainText("Music prompt",text))
+            }
+        }
+        panel.addView(Button(this).apply{
+            text="Copy prompt"
+            setOnClickListener{copyBrief();Toast.makeText(this@MainActivity,"Prompt copied",Toast.LENGTH_SHORT).show()}
+        })
+        AlertDialog.Builder(this).setTitle("AI Music Generator")
+            .setView(ScrollView(this).apply{addView(panel)})
+            .setPositiveButton("Open generator"){_,_->
+                if(!cloudMusicBusy()){
+                    copyBrief()
+                    player.pause()
+                    try{
+                        startActivity(Intent(Intent.ACTION_VIEW,Uri.parse(CloudMusicImport.URL)).addCategory(Intent.CATEGORY_BROWSABLE))
+                    }catch(e:Exception){
+                        AlertDialog.Builder(this).setTitle("Browser unavailable").setMessage(CloudMusicImport.URL)
+                            .setPositiveButton("OK",null).show()
+                    }
+                }
+            }
+            .setNeutralButton("Import WAV"){_,_->prefs.edit().putString("prompt",brief.text.toString()).apply();pickCloudMusic()}
+            .setNegativeButton("Close",null).show()
+    }
+
+    private fun importCloudMusic(source:Uri){
+        if(cloudMusicBusy())return
+        player.pause()
+        val wasReady=ready
+        ready=false;sync()
+        val progress=AlertDialog.Builder(this).setTitle("Import AI music")
+            .setMessage("Copying downloaded WAV and analysing music…").setCancelable(false)
+            .setNegativeButton("Cancel"){_,_->job?.cancel()}.show()
+        job=lifecycleScope.launch{
+            var file:File?=null
+            var committed=false
+            try{
+                val target=File.createTempFile("beatball-cloud-",".wav",cacheDir);file=target
+                val (detected,map)=withContext(Dispatchers.IO){
+                    val ctx=currentCoroutineContext()
+                    requireNotNull(contentResolver.openInputStream(source)){"Cannot open selected WAV"}.use{input->
+                        target.outputStream().buffered().use{out->CloudMusicImport.copy(input,out,check={ctx.ensureActive()})}
+                    }
+                    val header=CloudMusicImport.inspect(target){ctx.ensureActive()}
+                    val pcm=AudioDecoder.decode(this@MainActivity,Uri.fromFile(target),AudioDurationPolicy.MEDIA_SECONDS,requireComplete=true)
+                    require(pcm.samples.isNotEmpty() && kotlin.math.abs(pcm.samples.size.toDouble()/pcm.sampleRate-header.duration)<.025){"WAV could not be decoded completely"}
+                    val music=MusicIntelligence.analyze(pcm.samples,pcm.sampleRate){ctx.ensureActive()}
+                    val beats=BeatDetector.analyze(pcm.samples,pcm.sampleRate)
+                    ctx.ensureActive()
+                    require(music.notes.size>=2){"Not enough detected musical events; try another generated track"}
+                    beats to music
+                }
+                currentCoroutineContext().ensureActive()
+                layoutJob?.cancel()
+                val uri=Uri.fromFile(target)
+                val oldUri=currentAudioUri
+                try{player.load(uri)}catch(e:Exception){
+                    if(oldUri!=null)runCatching{player.load(oldUri)}
+                    throw e
+                }
+                ExportController.releaseGeneratedAudio(generatedAudio)
+                generatedAudio=target;committed=true
+                score=null;savedRun=null;analysis=detected;musicMap=map
+                currentAudioUri=uri;currentDurationSec=map.duration;beatView.totalDuration=map.duration
+                sessionPhysics=true;sessionMusicMode=MusicMode.COMBINED;applySessionOptions()
+                if(!settings.pathSeedLocked && settings.pathMode!=PathMode.PRESET)settings.seed=Random.nextLong()
+                repick()
+                Toast.makeText(this@MainActivity,"AI music imported • ${map.notes.size} detected cues",Toast.LENGTH_LONG).show()
+            }catch(e:CancellationException){throw e}
+            catch(e:Exception){
+                if(!committed)ready=wasReady && currentAudioUri!=null
+                AlertDialog.Builder(this@MainActivity).setTitle("AI music import failed")
+                    .setMessage(e.message?:e.javaClass.simpleName).setPositiveButton("OK",null).show()
+            }finally{
+                if(!committed){file?.delete();ready=wasReady && currentAudioUri!=null}
+                progress.dismiss();sync()
+            }
+        }
     }
 
     private fun showNativeMusicStudio() {

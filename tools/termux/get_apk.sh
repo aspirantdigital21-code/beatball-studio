@@ -3,12 +3,14 @@ set -euo pipefail
 repo=aspirantdigital21-code/beatball-studio
 gh auth status
 trap 'echo "FAILED at line $LINENO. APK not installed." >&2' ERR
-gh run list -R "$repo" --workflow android.yml --branch main -L 5
-if [[ $# -gt 0 ]]; then
-    [[ "$1" =~ ^[0-9]+$ ]] || { echo "Usage: $0 [build-number]"; exit 2; }
-    id=$(gh run list -R "$repo" --workflow android.yml --branch main -L 100 --json number,databaseId --jq ".[] | select(.number == $1) | .databaseId")
+if [[ ${1:-} == --run-id ]]; then
+    [[ $# == 2 && "$2" =~ ^[0-9]+$ ]] || { echo "Usage: $0 --run-id RUN_ID"; exit 2; }
+    id=$2
+elif [[ $# -gt 0 ]]; then
+    [[ $# == 1 && "$1" =~ ^[0-9]+$ ]] || { echo "Usage: $0 [build-number]"; exit 2; }
+    id=$(gh run list -R "$repo" --workflow android.yml -L 100 --json number,databaseId --jq ".[] | select(.number == $1) | .databaseId")
 else
-    id=$(gh run list -R "$repo" --workflow android.yml --branch main -L 1 --json databaseId --jq '.[0].databaseId')
+    id=$(gh run list -R "$repo" --workflow android.yml -L 1 --json databaseId --jq '.[0].databaseId')
 fi
 [[ "$id" =~ ^[0-9]+$ ]] || { echo "Build not found."; exit 1; }
 number=$(gh run view "$id" -R "$repo" --json number --jq .number)
