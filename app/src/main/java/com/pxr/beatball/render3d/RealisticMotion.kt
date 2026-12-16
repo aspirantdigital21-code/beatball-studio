@@ -80,7 +80,7 @@ internal object RealisticMotion {
 
     /**
      * Rung-to-rung contact path. At each rendered rung the marble is tangent to its
-     * cylindrical envelope. Between rungs a short parabolic hop follows the slope.
+     * cylindrical envelope. Between rungs a smooth lift follows the slope.
      * Beyond the last rung, taper the final hop to the original landing anchor.
      */
     fun ladderPoint(guide: WallMechanics.Guide, radius: Float, parameter: Float): WallMechanics.Point {
@@ -99,7 +99,7 @@ internal object RealisticMotion {
         val v=((u-lo)/(hi-lo).coerceAtLeast(1e-6f)).coerceIn(0f,1f)
         val distance=(hi-lo)*length
         val height=min(0.095f,min(radius*0.55f,distance*0.30f))
-        val lift=4f*height*v*(1f-v)
+        val lift=height*sin(PI*v).toFloat().pow(2)
         return WallMechanics.Point(p.x+nx*lift,p.y+ny*lift)
     }
 
@@ -142,10 +142,11 @@ internal object RealisticMotion {
         }
         val length: Float get() = lengths.last()
         private fun tangent(end:Boolean):Velocity {
-            val a=point(if(end) .999f else 0f)
-            val b=point(if(end) 1f else .001f)
-            val len=hypot(b.x-a.x,b.y-a.y).coerceAtLeast(1e-6f)
-            return Velocity((b.x-a.x)/len,(b.y-a.y)/len)
+            // Both smooth rung lift and bore offset have zero endpoint
+            // slope. Use the exact centerline tangent, not a finite
+            // difference contaminated by the first interior hop.
+            val tangent=guide.tangent(if(end)1f else 0f)
+            return Velocity(tangent.x,tangent.y)
         }
         private val duration=seconds.coerceAtLeast(.04f)
         private val startTangent=tangent(false)

@@ -68,8 +68,28 @@ internal object WallMechanics {
 
         fun center(u: Float): Point {
             val v = u.coerceIn(0f, 1f)
+            if(v==0f)return a
+            if(v==1f)return b
             val k = 4f * bend * v * (1f - v) / length
             return Point(a.x + dx * v - dy * k, a.y + dy * v + dx * k)
+        }
+
+        /** Centerline derivative normalized to a unit tangent. Smooth support
+         * offsets and ladder lifts have zero derivative at both endpoints. */
+        fun tangent(u:Float):Point {
+            val k=4f*bend*(1f-2f*u.coerceIn(0f,1f))/length
+            val tx=dx-dy*k;val ty=dy+dx*k
+            val norm=hypot(tx,ty).coerceAtLeast(1e-6f)
+            return Point(tx/norm,ty/norm)
+        }
+
+        /** Smooth nonnegative lift, tangent to the support at each rung. */
+        fun rungLift(u:Float,height:Float):Float {
+            if(u<=start || u>=end)return 0f
+            val spacing=(end-start)/(rungCount+1)
+            val cell=(u-start)/spacing
+            val phase=cell-floor(cell)
+            return height*sin(PI*phase).toFloat().pow(2)
         }
 
         private fun up(u: Float): Point {
@@ -102,7 +122,7 @@ internal object WallMechanics {
             val fade = min(1f, min(u / 0.08f, (1f - u) / (1f - end).coerceAtLeast(0.02f))).coerceIn(0f, 1f)
             val adjust = (supportDrop(radius) - supportDrop(supportRadius)) * fade
             val hop = if (motion == Motion.LADDER && u <= end) {
-                abs(sin(PI * (u / end) * (rungCount + 1))).toFloat() * 0.055f
+                rungLift(u,.055f)
             } else 0f
             return Point(p.x + n.x * (adjust + hop), p.y + n.y * (adjust + hop))
         }

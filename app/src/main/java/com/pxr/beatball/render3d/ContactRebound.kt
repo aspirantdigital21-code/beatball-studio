@@ -69,7 +69,7 @@ internal object ContactRebound {
      * A sharp bend is not a continuous unpowered joint; never pretend it is. */
     fun joinGuides(left:RealisticMotion.GuideTravel,right:RealisticMotion.GuideTravel):Pair<RealisticMotion.GuideTravel,RealisticMotion.GuideTravel>? {
         val before=joint(left,right)
-        if(before.continuous)return left to right
+        if(before.continuous)return if(left.peakSpeed()<=20f && right.peakSpeed()<=20f) left to right else null
         if(before.positionError>.002f)return null
         val a=left.exitVelocity;val b=right.entryVelocity
         val sa=hypot(a.x,a.y);val sb=hypot(b.x,b.y)
