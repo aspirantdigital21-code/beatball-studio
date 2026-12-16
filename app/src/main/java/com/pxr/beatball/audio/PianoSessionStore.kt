@@ -67,7 +67,7 @@ internal object PianoSessionStore {
         val meta=JSONObject(json.readText())
         require(meta.getString("format")=="beatball-piano-v1" && meta.getInt("sample_rate")==44100)
         val digest=hash(wav);require(digest==meta.getString("wav_sha256")){"Saved piano audio checksum mismatch"}
-        val count=meta.getLong("samples");require(count in 1..44100L*90 && wav.length()==44+count*4)
+        val count=meta.getLong("samples");require(count in 1..44100L*AudioDurationPolicy.PIANO_SECONDS && wav.length()==44+count*4)
         val arr=meta.getJSONArray("notes");require(arr.length() in 1..20000)
         val notes=(0 until arr.length()).map{i->
             val n=arr.getJSONObject(i);val a=n.getLong("start_sample");val b=n.getLong("end_sample");val p=n.getInt("pitch");val v=n.getInt("velocity")

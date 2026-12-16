@@ -5,13 +5,14 @@ import org.junit.Test
 
 class AudioTimingPolicyTest {
     @Test fun durationBoundariesAreExplicit() {
-        for (seconds in listOf(30.0,90.0,120.0,180.0,185.0))
+        for (seconds in listOf(30.0,90.0,120.0,180.0,300.0))
             AudioDurationPolicy.requireMediaDuration(seconds)
-        for (seconds in listOf(185.001,300.0)) {
+        for (seconds in listOf(300.001,301.0)) {
             try { AudioDurationPolicy.requireMediaDuration(seconds); fail("Expected explicit rejection") }
             catch (expected: IllegalArgumentException) { }
         }
-        assertEquals(90,AudioDurationPolicy.PIANO_SECONDS)
+        assertEquals(300,AudioDurationPolicy.PIANO_SECONDS)
+        for(rate in listOf(44100,48000))assertEquals(rate*300*2,AudioDurationPolicy.sampleCapacity(rate,300.0,2))
         assertEquals(30,AudioDurationPolicy.DEMUCS_CHUNK_SECONDS)
     }
 
@@ -39,7 +40,7 @@ class AudioTimingPolicyTest {
 
     @Test fun analyzerUsesAllSuppliedPcm() {
         val rate=1024
-        val duration=120
+        val duration=300
         val a=BeatDetector.analyze(FloatArray(rate*duration),rate)
         assertEquals(1+(rate*duration-BeatDetector.FFT_SIZE)/BeatDetector.HOP,a.flux.size)
     }

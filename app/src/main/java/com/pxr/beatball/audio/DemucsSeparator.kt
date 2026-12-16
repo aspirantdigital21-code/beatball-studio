@@ -114,7 +114,7 @@ internal object DemucsSeparator {
         return DataInputStream(File(folder,"checkpoint.bin").inputStream().buffered()).use{input->
             require(input.readInt()==MAGIC){"Unsupported separation checkpoint"}
             val frames=input.readInt();val offset=input.readInt()
-            require(frames in 1..RATE*MAX_SECONDS && offset in 0..frames && (offset==frames || offset%STRIDE==0))
+            require(frames in 1..RATE*AudioDurationPolicy.MEDIA_SECONDS && offset in 0..frames && (offset==frames || offset%STRIDE==0))
             adder.readState(input);require(input.read()==-1)
             frames to offset
         }
@@ -125,7 +125,7 @@ internal object DemucsSeparator {
     fun separate(context:Context,stereo:AudioDecoder.Pcm,check:()->Unit={},progress:(Int)->Unit={}):Session{
         val model=DemucsModelStore.verified(context,check)
         val audio=stereoAt44100(stereo);val frames=audio.size/2
-        require(frames in 1..RATE*MAX_SECONDS){"Neural mode supports up to 30 seconds per selection"}
+        require(frames in 1..RATE*AudioDurationPolicy.MEDIA_SECONDS){"Neural mode supports up to 300 seconds per selection"}
         val root=root(context);require(root.isDirectory || root.mkdirs())
         require(root.usableSpace>frames*4L*(SOURCES.size+2)+96L*1024*1024){"Not enough storage for checkpoint and six stems"}
         val folder=File(root,"pending-"+java.util.UUID.randomUUID().toString())
@@ -139,7 +139,43 @@ internal object DemucsSeparator {
             for(stem in SOURCES)FileOutputStream(File(folder,"$stem.wav")).use{out->wavHeader(out,frames);out.fd.sync()}
             checkpoint(folder,frames,0,Overlap(SOURCES.size,SEGMENT,STRIDE))
         }catch(e:Throwable){folder.deleteRecursively();throw e}
-        return run(context,folder,model,audio,check,progress)
+        return run(context,folder,model,check,progress)
+    }
+    /** Absolute selection-frame ranges; model windows remain shorter than 30 s.
+     * Stage the source on disk in bounded chunks before creating the neural session. */
+    internal fun sourceRanges(frames:Int, chunkFrames:Int=RATE*MAX_SECONDS):List<IntRange>{
+        require(frames in 1..RATE*AudioDurationPolicy.MEDIA_SECONDS && chunkFrames>0)
+        return (0 until frames step chunkFrames).map{it until min(frames,it+chunkFrames)}
+    }
+    suspend fun separateRange(context:Context,duration:Double,decode:suspend(Double,Double)->AudioDecoder.Pcm,
+        check:()->Unit={},progress:(Int)->Unit={}):Session{
+        AudioDurationPolicy.requireMediaDuration(duration)
+        val frames=(duration*RATE).roundToInt()
+        val model=DemucsModelStore.verified(context,check)
+        val root=root(context);require(root.isDirectory || root.mkdirs())
+        require(root.usableSpace>frames*4L*(SOURCES.size+2)+96L*1024*1024){"Not enough storage for checkpoint and six stems"}
+        val folder=File(root,"pending-"+java.util.UUID.randomUUID().toString())
+        require(folder.mkdir())
+        try{
+            FileOutputStream(File(folder,"source.f32")).use{file->
+                val out=DataOutputStream(BufferedOutputStream(file))
+                for(range in sourceRanges(frames)){
+                    check()
+                    val count=range.last-range.first+1
+                    val audio=stereoAt44100(decode(range.first.toDouble()/RATE,count.toDouble()/RATE))
+                    val actual=audio.size/2
+                    require(kotlin.math.abs(actual-count)<=2){"Decoded chunk duration mismatch; select an interval within the source"}
+                    for(i in 0 until count*2){
+                        if(i%8192==0)check()
+                        val v=audio.getOrElse(i){0f};require(v.isFinite());out.writeFloat(v)
+                    }
+                }
+                out.flush();file.fd.sync()
+            }
+            for(stem in SOURCES)FileOutputStream(File(folder,"$stem.wav")).use{out->wavHeader(out,frames);out.fd.sync()}
+            checkpoint(folder,frames,0,Overlap(SOURCES.size,SEGMENT,STRIDE))
+        }catch(e:Throwable){folder.deleteRecursively();throw e}
+        return run(context,folder,model,check,progress)
     }
     fun resume(context:Context,id:String,check:()->Unit={},progress:(Int)->Unit={}):Session{
         require(id.matches(Regex("pending-[a-f0-9-]{36}")))
@@ -148,18 +184,16 @@ internal object DemucsSeparator {
         val (frames,_)=restore(folder,Overlap(SOURCES.size,SEGMENT,STRIDE))
         val source=File(folder,"source.f32")
         require(source.length()==frames*8L){"Incomplete saved source"}
-        val audio=DataInputStream(source.inputStream().buffered()).use{input->
-            FloatArray(frames*2){i->if(i%8192==0)check();input.readFloat().also{require(it.isFinite())}}
-        }
-        return run(context,folder,model,audio,check,progress)
+        return run(context,folder,model,check,progress)
     }
-    private fun run(context:Context,folder:File,model:File,audio:FloatArray,check:()->Unit,progress:(Int)->Unit):Session{
+    private fun run(context:Context,folder:File,model:File,check:()->Unit,progress:(Int)->Unit):Session{
         val adder=Overlap(SOURCES.size,SEGMENT,STRIDE)
         val (frames,initial)=restore(folder,adder)
-        require(audio.size==frames*2)
+        require(File(folder,"source.f32").length()==frames*8L)
         var offset=initial
         val files=ArrayList<FileOutputStream>()
         val outputs=ArrayList<BufferedOutputStream>()
+        val source=RandomAccessFile(File(folder,"source.f32"),"r")
         try{
             for(s in SOURCES){
                 val file=File(folder,"$s.wav")
@@ -184,7 +218,10 @@ internal object DemucsSeparator {
                             check()
                             val valid=min(SEGMENT,frames-offset);val last=offset+valid>=frames
                             val input=FloatArray(2*SEGMENT)
-                            for(i in 0 until valid){input[i]=audio[2*(offset+i)];input[SEGMENT+i]=audio[2*(offset+i)+1]}
+                            source.seek(offset*8L)
+                            val bytes=ByteArray(valid*8);source.readFully(bytes)
+                            val pcm=ByteBuffer.wrap(bytes).order(ByteOrder.BIG_ENDIAN)
+                            for(i in 0 until valid){input[i]=pcm.float;input[SEGMENT+i]=pcm.float}
                             val values=OnnxTensor.createTensor(env,FloatBuffer.wrap(input),inputShape).use{tensor->
                                 session.run(mapOf("mixture" to tensor)).use{result->
                                     val fb=(result[0] as OnnxTensor).floatBuffer
@@ -212,6 +249,7 @@ internal object DemucsSeparator {
             context.getSharedPreferences("demucs_stems",Context.MODE_PRIVATE).edit().putString("last",finished.name).commit()
             return Session(finished,frames)
         }finally{
+            runCatching{source.close()}
             outputs.forEach{runCatching{it.close()}};files.forEach{runCatching{it.close()}}
             // Keep the last durable checkpoint on cancellation or crash.
         }
@@ -228,7 +266,7 @@ internal object DemucsSeparator {
         require(id.matches(Regex("[a-f0-9-]{36}")))
         val folder=File(File(context.filesDir,"demucs-stems"),id)
         val frames=File(folder,"frames.txt").readText().toInt()
-        require(frames in 1..RATE*MAX_SECONDS)
+        require(frames in 1..RATE*AudioDurationPolicy.MEDIA_SECONDS)
         for(s in SOURCES)require(File(folder,"$s.wav").length()==44L+frames*4L){"Saved stem is missing or incomplete"}
         return Session(folder,frames)
     }

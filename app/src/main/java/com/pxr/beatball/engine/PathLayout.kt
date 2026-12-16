@@ -110,7 +110,11 @@ internal object PathLayout {
                 }
                 extra+=24
             }
-            check(bestScore.isFinite()) { "No collision-free path placement within bounded search" }
+            if(!bestScore.isFinite()){
+                val p=OutwardPlacement.choose(pads.map{it.x to it.y}+(x to y),x,y,desired,max(WORLD_GAP,OTHER_GAP),TILT)
+                bestX=p.first;bestY=p.second;bestAngle=atan2(bestY-y,bestX-x)
+                check(clear(pads,bestX,bestY,x,y))
+            }
             pads.add(Timeline.Pad(x,y,bestAngle+PI/2,color))
             x=bestX;y=bestY;angle=bestAngle
         }

@@ -21,7 +21,7 @@ data class PocketScore(val style: String, val bpm: Int, val seed: Long, val samp
  * No MIDI conversion, time shift or note quantization. */
 object PocketScoreImporter {
     data class Imported(val score: PocketScore, val pcm: AudioDecoder.Pcm)
-    private const val MAX_WAV = 40L * 1024 * 1024
+    private const val MAX_WAV = 64L * 1024 * 1024
     private const val MAX_JSON = 4 * 1024 * 1024
     fun role(channel: Int): PocketRole = when(channel) {
         0 -> PocketRole.MELODY; 1 -> PocketRole.HARMONY; 2 -> PocketRole.BASS
@@ -81,7 +81,7 @@ object PocketScoreImporter {
         }
         require(dataAt>=0 && dataSize%align==0L)
         val frames=dataSize/align
-        require(frames in 1L..(rate*90L+rate)) { "Unsupported WAV duration" }
+        require(frames in 1L..(rate*AudioDurationPolicy.MEDIA_SECONDS.toLong()+rate)) { "Unsupported WAV duration" }
         f.seek(dataAt)
         val pcm=FloatArray(frames.toInt()*(if(stereo) 2 else 1))
         val buf=ByteArray(8192*align)
@@ -104,7 +104,7 @@ object PocketScoreImporter {
     fun parse(meta: JSONObject, rate: Int, count: Long, hash: String): PocketScore {
         val cfg=meta.getJSONObject("settings")
         val bpm=cfg.getInt("bpm"); require(bpm in 50..180)
-        require(rate==44100 && count in 1L..(rate*91L))
+        require(rate==44100 && count in 1L..(rate*(AudioDurationPolicy.MEDIA_SECONDS+1L)))
         val src=meta.getJSONArray("notes"); require(src.length() in 1..20000) { "No usable score notes" }
         val notes=(0 until src.length()).map { i ->
             val o=src.getJSONObject(i); val b=o.getDouble("beat"); val d=o.getDouble("duration")

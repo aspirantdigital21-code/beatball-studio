@@ -43,6 +43,25 @@ object ExportController {
     @Volatile
     internal var pending: PendingJob? = null
 
+    private val audioLeases=HashMap<String,Int>()
+    private val deferredDeletes=HashSet<String>()
+    @Synchronized private fun leaseAudio(uri:Uri?){
+        if(uri?.scheme=="file")uri.path?.let{audioLeases[it]=(audioLeases[it]?:0)+1}
+    }
+    @Synchronized internal fun finishAudioLease(uri:Uri?){
+        if(uri?.scheme!="file")return
+        val path=uri.path?:return
+        val n=audioLeases[path]?:return
+        if(n>1)audioLeases[path]=n-1 else {
+            audioLeases.remove(path)
+            if(deferredDeletes.remove(path))java.io.File(path).delete()
+        }
+    }
+    @Synchronized fun releaseGeneratedAudio(file:java.io.File?){
+        val path=file?.absolutePath?:return
+        if((audioLeases[path]?:0)>0)deferredDeletes.add(path) else file.delete()
+    }
+
     private val listeners = CopyOnWriteArraySet<(State) -> Unit>()
     private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -67,13 +86,14 @@ object ExportController {
     fun startMp4Export(context: Context, request: VideoExporter.Request, targetUri: Uri? = null, label: String = "") {
         if (isRunning) return
         val title = label.ifBlank { context.getString(R.string.export_mp4) }
+        leaseAudio(request.audioUri)
         pending = PendingJob(request, targetUri, title)
         update(State.Running(0f, title))
         val intent = Intent(context.applicationContext, ExportService::class.java).apply {
             action = ExportService.ACTION_START
         }
         try { ContextCompat.startForegroundService(context.applicationContext, intent) }
-        catch(e:Exception) { pending=null; update(State.Failed(e.message ?: "Unable to start export service")) }
+        catch(e:Exception) { pending=null; finishAudioLease(request.audioUri); update(State.Failed(e.message ?: "Unable to start export service")) }
     }
 
     fun cancel(context: Context) {
@@ -112,6 +132,7 @@ class ExportService : Service() {
                 val job=activeJob
                 if(job!=null && job.isActive) job.cancel()
                 else {
+                    ExportController.pending?.let{ExportController.finishAudioLease(it.request.audioUri)}
                     ExportController.pending=null
                     ExportController.update(ExportController.State.Cancelled)
                     stopSelfClean()
@@ -169,6 +190,7 @@ class ExportService : Service() {
                 ExportController.update(ExportController.State.Failed(msg))
                 postErrorNotification(msg)
             } finally {
+                ExportController.finishAudioLease(spec.request.audioUri)
                 releaseWakeLock()
                 stopSelfClean()
             }

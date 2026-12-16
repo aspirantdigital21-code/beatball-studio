@@ -99,7 +99,7 @@ internal object SoundFontBank {
     /** Same-pitch retriggers are clipped; simultaneous events have deterministic
      * pedal release, note release, pedal press, then note attack ordering. */
     fun events(score:PocketScore):List<Event>{
-        require(score.sampleRate==44100 && score.samples in 1..44100L*90)
+        require(score.sampleRate==44100 && score.samples in 1..44100L*AudioDurationPolicy.PIANO_SECONDS)
         val events=score.notes.groupBy{it.pitch}.values.flatMap{group->
             val sorted=group.groupBy{it.startSample}.values.map{it.maxByOrNull{n->n.velocity}!!}.sortedBy{it.startSample}
             sorted.flatMapIndexed{i,n->

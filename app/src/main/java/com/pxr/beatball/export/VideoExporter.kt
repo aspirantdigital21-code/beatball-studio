@@ -112,6 +112,7 @@ object VideoExporter {
     ): Uri {
         val safeDuration = if(req.audioUri!=null) req.durationSec.coerceAtLeast(1.0/req.fps)
             else max(2.0, req.durationSec)
+        com.pxr.beatball.audio.AudioDurationPolicy.requireMediaDuration(safeDuration)
         val totalFrames = ceil(safeDuration * req.fps).toInt().coerceAtLeast(1)
 
         onProgress(0.01f)
@@ -246,8 +247,8 @@ object VideoExporter {
                     val source = if (uri != null) requireNotNull(decodeAudioForExport(context,uri,safeDuration)) { "Unable to decode source audio" }
                         else AudioDecoder.Pcm(FloatArray(0),48_000)
                     val coroutine = currentCoroutineContext()
-                    val mixed = MechanicalAudio.mix(source.samples,source.sampleRate,safeDuration,events) { coroutine.ensureActive() }
-                    preparedAudio = requireNotNull(encodePcm(AudioDecoder.Pcm(mixed,source.sampleRate),safeDuration)) { "Unable to encode mechanical audio" }
+                    val mixed = MechanicalAudio.mixChannels(source.samples,source.sampleRate,safeDuration,events,2) { coroutine.ensureActive() }
+                    preparedAudio = requireNotNull(encodePcm(AudioDecoder.Pcm(mixed,source.sampleRate),safeDuration,2)) { "Unable to encode mechanical audio" }
                 }
             }
             for (frame in 0 until totalFrames) {
@@ -294,9 +295,11 @@ object VideoExporter {
                 val buf = ByteBuffer.wrap(finalAudio.bytes)
                 val info = MediaCodec.BufferInfo()
                 var lastAudioPts = -1L
+                val firstAudioPts=finalAudio.packets.firstOrNull()?.ptsUs?:0L
                 for (pkt in finalAudio.packets) {
                     currentCoroutineContext().ensureActive()
-                    val pts = if (pkt.ptsUs > lastAudioPts) pkt.ptsUs else lastAudioPts + 1L
+                    val relative=pkt.ptsUs-firstAudioPts
+                    val pts = if (relative > lastAudioPts) relative else lastAudioPts + 1L
                     lastAudioPts = pts
                     buf.position(pkt.offset)
                     buf.limit(pkt.offset + pkt.size)
@@ -339,7 +342,9 @@ object VideoExporter {
             }
             for (t in 0 until extractor.trackCount) {
                 val fmt = extractor.getTrackFormat(t)
-                if (fmt.getString(MediaFormat.KEY_MIME) == MediaFormat.MIMETYPE_AUDIO_AAC) {
+                if (fmt.getString(MediaFormat.KEY_MIME) == MediaFormat.MIMETYPE_AUDIO_AAC &&
+                    (!fmt.containsKey(MediaFormat.KEY_ENCODER_DELAY) || fmt.getInteger(MediaFormat.KEY_ENCODER_DELAY)==0) &&
+                    (!fmt.containsKey(MediaFormat.KEY_ENCODER_PADDING) || fmt.getInteger(MediaFormat.KEY_ENCODER_PADDING)==0)) {
                     extractor.selectTrack(t)
                     val out = ByteArrayOutputStream()
                     val packets = ArrayList<AudioPacket>()
@@ -369,7 +374,7 @@ object VideoExporter {
         }
 
         val pcm = decodeAudioForExport(context, uri, durationSec) ?: return null
-        return encodePcm(pcm,durationSec)
+        return encodePcm(pcm,durationSec,2)
     }
 
     private suspend fun encodePcm(pcm: AudioDecoder.Pcm,durationSec: Double,channels: Int=1): PreparedAudio? {
@@ -444,34 +449,9 @@ object VideoExporter {
     }
 
     private suspend fun decodeAudioForExport(context: Context, uri: Uri, durationSec: Double): AudioDecoder.Pcm? {
-        if (uri.scheme == "file" && uri.path != null) {
-            val file = File(requireNotNull(uri.path))
-            if (file.exists() && file.length() > 44) {
-                val bytes = file.readBytes()
-                if (String(bytes, 0, 4) == "RIFF" && String(bytes, 8, 4) == "WAVE") {
-                    val bb = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
-                    val sampleRate = bb.getInt(24)
-                    val channels = bb.getShort(22).toInt().coerceAtLeast(1)
-                    val dataSize = bytes.size - 44
-                    val totalFrames = min(dataSize / (2 * channels), ceil(durationSec * sampleRate).toInt())
-                    val samples = FloatArray(totalFrames)
-                    var off = 44
-                    for (i in 0 until totalFrames) {
-                        var sum = 0f
-                        for (ch in 0 until channels) {
-                            sum += bb.getShort(off) / 32768f
-                            off += 2
-                        }
-                        samples[i] = sum / channels
-                    }
-                    return AudioDecoder.Pcm(samples, sampleRate)
-                }
-            }
-        }
-        // Audio analysis is capped at 90 seconds, export decoding is not.
-        // The supported decoder bound is explicit rather than silently truncating audio.
+        // The platform decoder handles WAV chunk layouts and preserves stereo.
         com.pxr.beatball.audio.AudioDurationPolicy.requireMediaDuration(durationSec)
-        return AudioDecoder.decode(context,uri,ceil(durationSec).toInt().coerceIn(1,com.pxr.beatball.audio.AudioDurationPolicy.MEDIA_SECONDS))
+        return AudioDecoder.decode(context,uri,ceil(durationSec).toInt().coerceIn(1,com.pxr.beatball.audio.AudioDurationPolicy.MEDIA_SECONDS),stereo=true)
     }
 
     private fun createMediaStoreMuxer(context: Context, fileName: String): MuxerHandle {

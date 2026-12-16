@@ -12,8 +12,8 @@ object AudioDecoder {
     suspend fun decode(context: Context, uri: Uri, maxSeconds: Int = AudioDurationPolicy.PIANO_SECONDS, startSeconds:Double?=null, portionSeconds:Double=maxSeconds.toDouble(), stereo:Boolean=false, requireComplete:Boolean=false): Pcm {
         require(maxSeconds in 1..AudioDurationPolicy.MEDIA_SECONDS)
         require(startSeconds==null || (startSeconds.isFinite() && startSeconds>=0 && portionSeconds.isFinite() && portionSeconds in .5..AudioDurationPolicy.PIANO_SECONDS.toDouble()))
-        val startUs=((startSeconds?:0.0)*1_000_000).toLong()
-        var endUs=if(startSeconds!=null)startUs+(portionSeconds*1_000_000).toLong() else maxSeconds*1_000_000L
+        val selectionUs=((startSeconds?:0.0)*1_000_000).toLong()
+        val seconds=if(startSeconds!=null)portionSeconds else maxSeconds.toDouble()
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         try {
@@ -27,19 +27,29 @@ object AudioDecoder {
                 val durationUs=format.getLong(MediaFormat.KEY_DURATION)
                 if(durationUs>0) require(durationUs<=maxSeconds*1_000_000L) { "Audio exceeds the supported $maxSeconds-second limit" }
             }
-            if(startSeconds==null) endUs += extractor.sampleTime.coerceAtLeast(0L)
-            var originUs:Long?=if(startSeconds!=null) startUs else null
-            if(startSeconds!=null)extractor.seekTo(startUs,MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
+            val firstPts=extractor.sampleTime.coerceAtLeast(0L)
+            val sourceRate=format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+            val delay=if(format.containsKey(MediaFormat.KEY_ENCODER_DELAY)) format.getInteger(MediaFormat.KEY_ENCODER_DELAY).coerceAtLeast(0) else 0
+            val padding=if(format.containsKey(MediaFormat.KEY_ENCODER_PADDING)) format.getInteger(MediaFormat.KEY_ENCODER_PADDING).coerceAtLeast(0) else 0
+            // Request raw decoded PCM; apply declared gapless trim exactly once on the source clock.
+            if(format.containsKey(MediaFormat.KEY_ENCODER_DELAY)) format.setInteger(MediaFormat.KEY_ENCODER_DELAY,0)
+            if(format.containsKey(MediaFormat.KEY_ENCODER_PADDING)) format.setInteger(MediaFormat.KEY_ENCODER_PADDING,0)
+            val audibleStart=AudioTiming.audibleOrigin(firstPts,delay,sourceRate)
+            val originUs=audibleStart+selectionUs
+            val endUs=originUs+(seconds*1_000_000).toLong()
+            if(startSeconds!=null)extractor.seekTo(originUs,MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
             val decoder = MediaCodec.createDecoderByType(requireNotNull(format.getString(MediaFormat.KEY_MIME)))
             codec = decoder; decoder.configure(format, null, null, 0); decoder.start()
             var rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
             var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
             var encoding = AudioFormat.ENCODING_PCM_16BIT
-            var samples = FloatArray((if(startSeconds==null)rate*maxSeconds else kotlin.math.ceil(rate*portionSeconds).toInt())*(if(stereo)2 else 1))
             val outputChannels=if(stereo)2 else 1
+            var capacity=AudioDurationPolicy.sampleCapacity(rate,seconds,outputChannels)
+            var samples=FloatArray(minOf(capacity,rate*outputChannels*4))
+            var reachedSourceEnd=false
             var size = 0; var inputDone = false; var outputDone = false
             val info = MediaCodec.BufferInfo()
-            while (!outputDone && size < samples.size/outputChannels) {
+            while (!outputDone && size < capacity/outputChannels) {
                 currentCoroutineContext().ensureActive()
                 if (!inputDone) {
                     val index = decoder.dequeueInputBuffer(10_000)
@@ -47,7 +57,8 @@ object AudioDecoder {
                         val buffer = requireNotNull(decoder.getInputBuffer(index)); buffer.clear()
                         val bytes = extractor.readSampleData(buffer, 0)
                         if (bytes < 0 || extractor.sampleTime >= endUs) {
-                            decoder.queueInputBuffer(index, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); inputDone = true
+                            reachedSourceEnd=bytes<0
+                            decoder.queueInputBuffer(index, 0, 0, endUs, MediaCodec.BUFFER_FLAG_END_OF_STREAM); inputDone = true
                         } else {
                             decoder.queueInputBuffer(index, 0, bytes, extractor.sampleTime, 0); extractor.advance()
                         }
@@ -57,7 +68,7 @@ object AudioDecoder {
                     MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                         val output = decoder.outputFormat
                         val newRate = output.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                        if (newRate != rate) { check(size == 0); rate = newRate; samples = FloatArray((if(startSeconds==null)rate*maxSeconds else kotlin.math.ceil(rate*portionSeconds).toInt())*(if(stereo)2 else 1)) }
+                        if (newRate != rate) { check(size == 0); rate = newRate; capacity=AudioDurationPolicy.sampleCapacity(rate,seconds,outputChannels); samples=FloatArray(minOf(capacity,rate*outputChannels*4)) }
                         channels = output.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
                         encoding = if (output.containsKey(MediaFormat.KEY_PCM_ENCODING)) output.getInteger(MediaFormat.KEY_PCM_ENCODING) else AudioFormat.ENCODING_PCM_16BIT
                         require(encoding == AudioFormat.ENCODING_PCM_16BIT || encoding == AudioFormat.ENCODING_PCM_FLOAT)
@@ -66,11 +77,10 @@ object AudioDecoder {
                         val buffer = requireNotNull(decoder.getOutputBuffer(index)).order(ByteOrder.nativeOrder())
                         buffer.position(info.offset); buffer.limit(info.offset + info.size)
                         val bytesPerSample = if (encoding == AudioFormat.ENCODING_PCM_FLOAT) 4 else 2
-                        if(info.size>0 && originUs==null) originUs=info.presentationTimeUs
-                        var frameIndex=AudioTiming.frameIndex(info.presentationTimeUs,originUs?:info.presentationTimeUs,rate)
+                        var frameIndex=AudioTiming.frameIndex(info.presentationTimeUs,originUs,rate)
                         // Ignore rounding jitter of one frame, but preserve genuine PTS gaps.
                         if(size>0 && kotlin.math.abs(frameIndex.toLong()-size)<=1L) frameIndex=size
-                        while (buffer.remaining() >= channels * bytesPerSample && frameIndex < samples.size/outputChannels) {
+                        while (buffer.remaining() >= channels * bytesPerSample && frameIndex < capacity/outputChannels) {
                             var sum=0f;var l=0f;var r=0f
                             repeat(channels){ch->
                                 val x=if(bytesPerSample==4)buffer.float else buffer.short/32768f
@@ -79,6 +89,8 @@ object AudioDecoder {
                                 if(ch==1)r=x
                             }
                             if(frameIndex>=0 && frameIndex>=size){
+                                val needed=(frameIndex+1)*outputChannels
+                                if(needed>samples.size) samples=samples.copyOf(minOf(capacity,maxOf(needed,samples.size+rate*outputChannels*4)))
                                 if(stereo){
                                     samples[frameIndex*2]=if(channels<=2)l else sum
                                     samples[frameIndex*2+1]=when(channels){1->l;2->r;else->sum}
@@ -92,11 +104,12 @@ object AudioDecoder {
                     }
                 }
             }
-            if(requireComplete && startSeconds==null && size>=samples.size/outputChannels && extractor.sampleTime>=0 && extractor.sampleTime>=endUs) {
-                error("Audio reaches the $maxSeconds-second limit; select a shorter source")
+            if(requireComplete && startSeconds==null && extractor.sampleTime>=endUs && extractor.sampleTime-endUs>100_000L) {
+                error("Audio exceeds the $maxSeconds-second limit; select a shorter source")
             }
+            if(reachedSourceEnd && padding>0) size=(size-kotlin.math.round(padding.toDouble()*rate/sourceRate).toInt()).coerceAtLeast(0)
             require(startSeconds==null || size>0){"Selected portion contains no decodable audio"}
-            return Pcm(samples.copyOf(size*outputChannels), rate)
+            return Pcm(if(samples.size==size*outputChannels)samples else samples.copyOf(size*outputChannels), rate)
         } finally { codec?.release(); extractor.release() }
     }
 }

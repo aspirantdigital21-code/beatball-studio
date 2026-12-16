@@ -24,7 +24,7 @@ internal object PianoMp3Export {
         require(u16()==1 && u16()==2 && u32()==44100L && u32()==176400L && u16()==4 && u16()==16)
         require(tag()=="data")
         val size=u32()
-        require(size%4==0L && size+44==f.length() && size/4 in 1..44100L*90)
+        require(size%4==0L && size+44==f.length() && size/4 in 1..44100L*AudioDurationPolicy.PIANO_SECONDS)
         size/4
     }
     fun encode(wav:File,destination:File,check:()->Unit={}){

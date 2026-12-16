@@ -20,12 +20,14 @@ internal object MechanicalAudio {
 
     /** Mixed mono PCM, using headroom rather than clipping the source music. */
     fun mix(music: FloatArray, sampleRate: Int, duration: Double, events: List<Event>,
-            checkCancelled: () -> Unit = {}): FloatArray {
-        require(sampleRate in 8000..192000 && duration.isFinite() && duration in 0.0..185.0)
+            checkCancelled: () -> Unit = {}): FloatArray = mixChannels(music,sampleRate,duration,events,1,checkCancelled)
+
+    fun mixChannels(music:FloatArray,sampleRate:Int,duration:Double,events:List<Event>,channels:Int,checkCancelled:()->Unit={}):FloatArray {
+        require(sampleRate in 8000..192000 && duration.isFinite() && duration in 0.0..AudioDurationPolicy.MEDIA_SECONDS.toDouble() && channels in 1..2)
         val size=ceil(duration*sampleRate).toInt()
-        val out=FloatArray(size)
+        val out=FloatArray(if(size==0)0 else AudioDurationPolicy.sampleCapacity(sampleRate,duration,channels))
         if(events.isEmpty()) {
-            music.copyInto(out,endIndex=min(size,music.size))
+            music.copyInto(out,endIndex=min(out.size,music.size))
             return out
         }
         val kernels=Kind.values().associateWith { kind ->
@@ -49,7 +51,7 @@ internal object MechanicalAudio {
             val start=(event.time*sampleRate).roundToInt()
             val kernel=kernels.getValue(event.kind)
             val gain=event.strength.coerceIn(0f,1f)
-            for(k in max(0,-start) until min(kernel.size,size-start)) out[start+k]+=kernel[k]*gain
+            for(k in max(0,-start) until min(kernel.size,size-start)) for(ch in 0 until channels) out[(start+k)*channels+ch]+=kernel[k]*gain
         }
         for(i in out.indices) {
             if(i%8192==0) checkCancelled()

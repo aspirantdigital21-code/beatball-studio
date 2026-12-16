@@ -90,17 +90,21 @@ class MainActivity : AppCompatActivity() {
     private var currentAudioUri: Uri? = null
     private var currentTimeline: Timeline = Timeline(doubleArrayOf())
     private var currentDurationSec = 0.0
+    private var sessionPhysics=false
+    private var sessionMusicMode:MusicMode?=null
+    private fun activeStudioOptions()=com.pxr.beatball.theme.styles.SessionStudioOptions.effective(settings.studioOptions,sessionPhysics,sessionMusicMode)
+    private fun applySessionOptions(){beatView.setStudioOptions(activeStudioOptions())}
     // Retain the audio and already decoded analysis across Android activity
     // recreation (e.g. configuration changes), not across process death.
     private data class MusicSession(
         val uri:Uri,val file:File?,val duration:Double,val timeline:Timeline,
         val analysis:BeatDetector.Analysis?,val map:MusicMap?,val result:BeatDetector.Result?,
-        val score:GeneratedScore?,val run:SavedRun?
+        val score:GeneratedScore?,val run:SavedRun?,val sessionPhysics:Boolean,val sessionMusicMode:MusicMode?
     )
     override fun onRetainCustomNonConfigurationInstance():Any? {
         val uri=currentAudioUri?:return null
         if(currentTimeline.beats.size<2 && (currentTimeline.music?.notes?.size?:0)<2)return null
-        return MusicSession(uri,generatedAudio,currentDurationSec,currentTimeline,analysis,musicMap,result,score,savedRun)
+        return MusicSession(uri,generatedAudio,currentDurationSec,currentTimeline,analysis,musicMap,result,score,savedRun,sessionPhysics,sessionMusicMode)
     }
     private fun restoreMusicSession(){
         val session=lastCustomNonConfigurationInstance as? MusicSession ?: return
@@ -110,6 +114,7 @@ class MainActivity : AppCompatActivity() {
             generatedAudio=session.file;currentAudioUri=session.uri;currentDurationSec=session.duration
             currentTimeline=session.timeline;analysis=session.analysis;musicMap=session.map
             result=session.result;score=session.score;savedRun=session.run
+            sessionPhysics=session.sessionPhysics;sessionMusicMode=session.sessionMusicMode;applySessionOptions()
             ready=true
             beatView.totalDuration=session.duration;beatView.setTimeline(currentTimeline)
             info.text="Music retained • "+beatView.physicsV2Status()
@@ -222,9 +227,7 @@ class MainActivity : AppCompatActivity() {
                 currentDurationSec=hybrid.duration
                 beatView.totalDuration=currentDurationSec
                 analysis=detected; musicMap=hybrid
-                val o=settings.studioOptions
-                settings.studioOptions=o.copy(physicsV2=o.physicsV2.copy(enabled=true,musicFirst=true,musicSync=true,musicMode=MusicMode.COMBINED,advanced=o.physicsV2.advanced || !o.physicsV2.musicFirst,rotary=o.physicsV2.rotary || !o.physicsV2.musicFirst,machines=o.physicsV2.machines || !o.physicsV2.musicFirst))
-                beatView.setStudioOptions(settings.studioOptions)
+                sessionPhysics=true;sessionMusicMode=null;applySessionOptions()
                 if(!settings.pathSeedLocked && settings.pathMode!=PathMode.PRESET)settings.seed=Random.nextLong()
                 repick()
                 Toast.makeText(this@MainActivity,"Verified ${imported.score.style}: ${imported.score.notes.size} notes, ${imported.score.bpm} BPM",Toast.LENGTH_LONG).show()
@@ -296,14 +299,14 @@ class MainActivity : AppCompatActivity() {
         val root=FrameLayout(this); beatView=BeatView(this,{player.time},{player.playing},{player.started}); root.addView(beatView,FrameLayout.LayoutParams(-1,-1))
         beatView.onCourseStateChanged={
             if(!beatView.physicsV2Ready())player.pause()
-            if(::info.isInitialized && settings.studioOptions.physicsV2.enabled)info.text=beatView.physicsV2Status()
+            if(::info.isInitialized && activeStudioOptions().physicsV2.enabled)info.text=beatView.physicsV2Status()
             sync()
         }
         beatView.offset=settings.syncOffsetMs/1000.0; beatView.zoom=if(settings.studioOptions.physicsV2.manualZoom) settings.manualZoomPercent/100f else .75f+settings.zoom*.01f; beatView.trailLength=settings.trail
         beatView.overlayConfig = OverlayConfig(title = settings.overlayTitle, showProgress=false, showCounter=false)
         beatView.setTheme(ThemeRegistry.find(settings.themeId))
         beatView.setPresetSelection(settings.presetSelection())
-        beatView.setStudioOptions(settings.studioOptions)
+        applySessionOptions()
         val controls=LinearLayout(this).apply { orientation=LinearLayout.VERTICAL; setPadding(dp(16),dp(12),dp(16),dp(14)); background=GradientDrawable().apply { setColor(0xf7191b25.toInt()); cornerRadius=dp(28).toFloat(); setStroke(dp(1),0xff383b4d.toInt()) } }
         val params=FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM).apply { setMargins(dp(6),0,dp(6),dp(10)) }
         root.addView(controls,params)
@@ -575,10 +578,10 @@ class MainActivity : AppCompatActivity() {
                 settings.backgroundPresetId=id
                 beatView.applyBackgroundSelection(BackgroundId.entries.firstOrNull { it.name==settings.backgroundId },settings.presetSelection())
             }
-        if(beatView.supportsRealisticMode) com.pxr.beatball.ui.StudioPanel.attach(this,cameraPage,propsPage,brandingPage,settings) { beatView.setStudioOptions(it) }
+        if(beatView.supportsRealisticMode) com.pxr.beatball.ui.StudioPanel.attach(this,cameraPage,propsPage,brandingPage,settings) { applySessionOptions() }
         if(beatView.supportsRealisticMode) com.pxr.beatball.mechanicsv2.PhysicsPanel.attach(this,pathPage,settings) {
             player.pause()
-            beatView.setStudioOptions(settings.studioOptions)
+            applySessionOptions()
             if(settings.studioOptions.physicsV2.manualZoom) beatView.zoom=settings.manualZoomPercent/100f
             Toast.makeText(this,beatView.physicsV2Status(),Toast.LENGTH_LONG).show()
         }
@@ -764,15 +767,15 @@ class MainActivity : AppCompatActivity() {
         }})
         val musicModes=MusicMode.entries
         val musicModeButton=Button(this)
-        fun refreshMusicMode(){musicModeButton.text="Music First mode: ${settings.studioOptions.physicsV2.musicMode.name}"}
+        fun refreshMusicMode(){musicModeButton.text="Music First mode: ${activeStudioOptions().physicsV2.musicMode.name}"}
         refreshMusicMode();syncPage.addView(musicModeButton)
         musicModeButton.setOnClickListener {
             val labels=arrayOf("Combined","Dominant melody (vocal/instrument proxy)","Rhythm / bass / percussion","Instrumental emphasis (estimated)")
             androidx.appcompat.app.AlertDialog.Builder(this).setTitle("Music emphasis")
-                .setSingleChoiceItems(labels,settings.studioOptions.physicsV2.musicMode.ordinal){dialog,index->
+                .setSingleChoiceItems(labels,activeStudioOptions().physicsV2.musicMode.ordinal){dialog,index->
                     val o=settings.studioOptions
-                    settings.studioOptions=o.copy(physicsV2=o.physicsV2.copy(musicMode=musicModes[index]))
-                    player.pause();beatView.setStudioOptions(settings.studioOptions)
+                    if(sessionPhysics)sessionMusicMode=musicModes[index] else settings.studioOptions=o.copy(physicsV2=o.physicsV2.copy(musicMode=musicModes[index]))
+                    player.pause();applySessionOptions()
                     refreshMusicMode();dialog.dismiss()
                     Toast.makeText(this,beatView.physicsV2Status(),Toast.LENGTH_LONG).show()
                 }.setNegativeButton("Cancel",null).show()
@@ -787,7 +790,7 @@ class MainActivity : AppCompatActivity() {
             override fun onStopTrackingTouch(bar:SeekBar?) {
                 val o=settings.studioOptions
                 settings.studioOptions=o.copy(physicsV2=o.physicsV2.copy(noteSensitivity=noteBar.progress))
-                player.pause();beatView.setStudioOptions(settings.studioOptions)
+                player.pause();applySessionOptions()
                 Toast.makeText(this@MainActivity,beatView.physicsV2Status(),Toast.LENGTH_LONG).show()
             }
         })
@@ -801,7 +804,7 @@ class MainActivity : AppCompatActivity() {
             val o=settings.studioOptions
             if(o.physicsV2.enabled && !o.physicsV2.manualZoom) {
                 settings.studioOptions=o.copy(physicsV2=o.physicsV2.copy(manualZoom=true))
-                beatView.setStudioOptions(settings.studioOptions)
+                applySessionOptions()
             }
             settings.zoom=(pct-75).coerceIn(0,50)
             beatView.zoom=if(o.physicsV2.enabled) pct/100f else .75f+settings.zoom*.01f
@@ -869,8 +872,9 @@ class MainActivity : AppCompatActivity() {
         job?.cancel()
         layoutJob?.cancel()
         player.release()
-        generatedAudio?.delete()
+        ExportController.releaseGeneratedAudio(generatedAudio)
         generatedAudio = null
+        sessionPhysics=false;sessionMusicMode=null;applySessionOptions()
         score = null
         savedRun = null
         analysis = null
@@ -937,15 +941,15 @@ class MainActivity : AppCompatActivity() {
             return EditText(this).apply{setText(value);inputType=InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL;setSingleLine(true);panel.addView(this)}
         }
         val start=field("Start time in seconds","0")
-        val end=field("End time in seconds (max 30-second selection)","15")
+        val end=field("End time in seconds (max 300-second selection)","15")
         panel.addView(TextView(this).apply{text="Experimental CPU neural separation. Six stereo WAV stems will be saved. Requires substantial free RAM; use a short selection first. Keep the app open during separation."})
         val dialog=AlertDialog.Builder(this).setTitle("Demucs • six-stem separation").setView(panel)
             .setNegativeButton("Cancel",null).setPositiveButton("Separate",null).create()
         dialog.show()
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
             val a=start.text.toString().toDoubleOrNull();val b=end.text.toString().toDoubleOrNull()
-            if(a==null || b==null || !a.isFinite() || !b.isFinite() || a<0 || a>86400 || b-a !in .5..DemucsSeparator.MAX_SECONDS.toDouble()){
-                end.error="Choose a valid 0.5–30 second interval";return@setOnClickListener
+            if(a==null || b==null || !a.isFinite() || !b.isFinite() || a<0 || a>86400 || b-a !in .5..com.pxr.beatball.audio.AudioDurationPolicy.MEDIA_SECONDS.toDouble()){
+                end.error="Choose a valid 0.5–300 second interval";return@setOnClickListener
             }
             dialog.dismiss();separateDemucs(uri,a,b)
         }
@@ -1001,8 +1005,9 @@ class MainActivity : AppCompatActivity() {
                     val progress:(Int)->Unit={p->runOnUiThread{if(dialog.isShowing)dialog.setMessage("Separating six sources: "+p+"%")}}
                     if(resumeId!=null)DemucsSeparator.resume(this@MainActivity,resumeId,guard,progress)
                     else{
-                        val audio=AudioDecoder.decode(this@MainActivity,requireNotNull(uri),startSeconds=a,portionSeconds=b-a,stereo=true)
-                        DemucsSeparator.separate(this@MainActivity,audio,guard,progress)
+                        DemucsSeparator.separateRange(this@MainActivity,b-a,{offset,length->
+                            AudioDecoder.decode(this@MainActivity,requireNotNull(uri),startSeconds=a+offset,portionSeconds=length,stereo=true)
+                        },guard,progress)
                     }
                 }
                 dialog.dismiss();showDemucsStems(session)
@@ -1369,7 +1374,7 @@ class MainActivity : AppCompatActivity() {
             return EditText(this).apply{setText(value);inputType=InputType.TYPE_CLASS_NUMBER or InputType.TYPE_NUMBER_FLAG_DECIMAL;setSingleLine(true);panel.addView(this)}
         }
         val start=field("Start time (seconds)","0")
-        val end=field("End time (seconds; maximum 90-second selection)",defaultEnd.toString())
+        val end=field("End time (seconds; maximum 300-second selection)",defaultEnd.toString())
         fun spinner(label:String,items:List<String>):Spinner{
             panel.addView(TextView(this).apply{text=label})
             return Spinner(this).apply{adapter=ArrayAdapter(this@MainActivity,android.R.layout.simple_spinner_dropdown_item,items);panel.addView(this)}
@@ -1387,8 +1392,8 @@ class MainActivity : AppCompatActivity() {
         dialog.show()
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener{
             val a=start.text.toString().toDoubleOrNull();val b=end.text.toString().toDoubleOrNull()
-            if(a==null || b==null || !a.isFinite() || !b.isFinite() || a<0 || b-a !in .5..90.0 || a>86400){
-                end.error="Choose a valid 0.5–90 second interval";return@setOnClickListener
+            if(a==null || b==null || !a.isFinite() || !b.isFinite() || a<0 || b-a !in .5..com.pxr.beatball.audio.AudioDurationPolicy.PIANO_SECONDS.toDouble() || a>86400){
+                end.error="Choose a valid 0.5–300 second interval";return@setOnClickListener
             }
             dialog.dismiss()
             convertPiano(uri,a,b,PianoArrangement.Mode.entries[mode.selectedItemPosition],PianoArrangement.Voice.entries[voice.selectedItemPosition],octave.selectedItemPosition-1,sensitivity.progress,PianoHarmonicFocus.Mode.entries[focus.selectedItemPosition])
@@ -1650,7 +1655,8 @@ class MainActivity : AppCompatActivity() {
         val uri=Uri.fromFile(session.wav)
         player.load(uri)
         // Permanent piano files belong to PianoSessionStore, not temporary generatedAudio.
-        generatedAudio=null;previous?.delete()
+        generatedAudio=null;ExportController.releaseGeneratedAudio(previous)
+        sessionPhysics=false;sessionMusicMode=null;applySessionOptions()
         score=null;savedRun=null;analysis=null;result=null
         musicMap=map;currentAudioUri=uri;currentDurationSec=map.duration;currentTimeline=timeline
         beatView.totalDuration=map.duration
@@ -1658,7 +1664,7 @@ class MainActivity : AppCompatActivity() {
         // Do not mutate the user’s persistent engine settings.
         ready=true;beatView.setTimeline(timeline)
         sync()
-        info.text=if(settings.studioOptions.physicsV2.enabled)beatView.physicsV2Status() else "Piano • ${session.score.notes.size} notes • ${timeline.beats.size} planned anchors (Original engine)"
+        info.text=if(activeStudioOptions().physicsV2.enabled)beatView.physicsV2Status() else "Piano • ${session.score.notes.size} notes • ${timeline.beats.size} planned anchors (Original engine)"
     }
 
     private fun showNativeMusicStudio() {
@@ -1753,14 +1759,12 @@ class MainActivity : AppCompatActivity() {
                     val map=MusicIntelligence.analyze(pcm.samples,pcm.sampleRate){ctx.ensureActive()}
                     Triple(native,BeatDetector.analyze(pcm.samples,pcm.sampleRate),HybridMusicMapBuilder.build(native,map))
                 }
-                player.release();generatedAudio?.delete()
+                player.release();ExportController.releaseGeneratedAudio(generatedAudio)
                 score=null;savedRun=null
                 val uri=Uri.fromFile(target);player.load(uri);generatedAudio=target
                 currentAudioUri=uri;currentDurationSec=hybrid.duration;beatView.totalDuration=currentDurationSec
                 analysis=detected;musicMap=hybrid
-                val o=settings.studioOptions
-                settings.studioOptions=o.copy(physicsV2=o.physicsV2.copy(enabled=true,musicFirst=true,musicSync=true,musicMode=MusicMode.COMBINED,advanced=o.physicsV2.advanced || !o.physicsV2.musicFirst,rotary=o.physicsV2.rotary || !o.physicsV2.musicFirst,machines=o.physicsV2.machines || !o.physicsV2.musicFirst))
-                beatView.setStudioOptions(settings.studioOptions)
+                sessionPhysics=true;sessionMusicMode=null;applySessionOptions()
                 if(!settings.pathSeedLocked && settings.pathMode!=PathMode.PRESET)settings.seed=Random.nextLong()
                 repick()
                 Toast.makeText(this@MainActivity,"${native.style}: ${native.notes.size} exact notes • ${native.bpm} BPM",Toast.LENGTH_LONG).show()
@@ -2204,10 +2208,10 @@ class MainActivity : AppCompatActivity() {
             currentTimeline = timeline
             savedRun = savedRun?.copy(path=path)
             beatView.setTimeline(timeline)
-            ready = timeline.beats.size >= 2 || ((settings.studioOptions.physicsV2.musicFirst || settings.studioOptions.physicsV2.adaptiveMusic) && (timeline.music?.notes?.size ?: 0)>=2)
-            if(piano!=null){info.text=if(settings.studioOptions.physicsV2.enabled)beatView.physicsV2Status() else "Piano • ${timeline.beats.size} feasible anchors"}
+            ready = timeline.beats.size >= 2 || ((activeStudioOptions().physicsV2.musicFirst || activeStudioOptions().physicsV2.adaptiveMusic) && (timeline.music?.notes?.size ?: 0)>=2)
+            if(piano!=null){info.text=if(activeStudioOptions().physicsV2.enabled)beatView.physicsV2Status() else "Piano • ${timeline.beats.size} feasible anchors"}
             else if (r != null || generated != null) {
-                info.text = if (settings.studioOptions.physicsV2.enabled && (settings.studioOptions.physicsV2.musicFirst || settings.studioOptions.physicsV2.adaptiveMusic)) beatView.physicsV2Status()
+                info.text = if (activeStudioOptions().physicsV2.enabled && (activeStudioOptions().physicsV2.musicFirst || activeStudioOptions().physicsV2.adaptiveMusic)) beatView.physicsV2Status()
                 else if (ready) getString(R.string.stats, r?.beats?.size ?: timeline.beats.size, r?.bpm ?: generated?.bpm ?: 0) else getString(R.string.not_enough)
             }
             sync()
@@ -2350,12 +2354,12 @@ class MainActivity : AppCompatActivity() {
             audioUri = currentAudioUri,
             durationSec = dur,
             realisticMode = beatView.realisticMode,
-            mechanicalAudio = (beatView.realisticMode || settings.studioOptions.physicsV2.enabled) && mechanicalAudioExport,
+            mechanicalAudio = (beatView.realisticMode || activeStudioOptions().physicsV2.enabled) && mechanicalAudioExport,
             planarCourse = beatView.planarCourse,
             aiBackgroundPath = beatView.aiBackgroundPath,
             propDirection = beatView.propDirection,
             presetSelection = settings.presetSelection(),
-            studioOptions = settings.studioOptions
+            studioOptions = activeStudioOptions()
         )
         val label = beatView.overlayConfig.title.ifBlank { score?.plan?.title.orEmpty() }
         ExportController.startMp4Export(this, req, targetUri, label)
@@ -2367,7 +2371,7 @@ class MainActivity : AppCompatActivity() {
     override fun onDestroy(){
         ExportController.removeListener(exportListener)
         aiBackgroundJob?.cancel(); aiJob?.cancel(); job?.cancel(); exportJob?.cancel(); layoutJob?.cancel(); player.release()
-        if (!isChangingConfigurations && !ExportController.isRunning) generatedAudio?.delete()
+        if (!isChangingConfigurations) ExportController.releaseGeneratedAudio(generatedAudio)
         super.onDestroy()
     }
 }

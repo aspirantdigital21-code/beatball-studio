@@ -10,6 +10,14 @@ internal object AudioTiming {
             .roundToLong().coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt()
     }
 
+    fun framesToUs(frames:Long, rate:Int):Long {
+        require(rate>0 && frames>=0)
+        return frames*1_000_000L/rate
+    }
+
+    fun audibleOrigin(firstPtsUs:Long, delayFrames:Int, rate:Int):Long =
+        firstPtsUs+framesToUs(delayFrames.coerceAtLeast(0).toLong(),rate)
+
     fun normalizedPts(ptsUs: Long, originUs: Long): Long = ptsUs - originUs
 
     fun sceneTime(time: Double, duration: Double): Double =

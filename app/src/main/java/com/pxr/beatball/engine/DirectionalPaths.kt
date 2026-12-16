@@ -90,7 +90,12 @@ internal object DirectionalPaths {
                 }
                 ring++
             }
-            points.add(checkNotNull(result) { "No collision-free directional placement within bounded search" });add(points.lastIndex,points.last())
+            if(result==null){
+                val (x,y)=OutwardPlacement.choose(points.map{it.x to it.y},prev.x,prev.y,desired,max(MIN_WORLD,NON_ADJ),TILT)
+                result=Point(x,y)
+                check(clear(result,prev))
+            }
+            points.add(checkNotNull(result));add(points.lastIndex,points.last())
             spiral += 0.45/(1+i*.026)
         }
         return Array(points.size) { i ->

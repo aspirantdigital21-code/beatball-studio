@@ -81,7 +81,7 @@ internal object AdvancedMidiImport {
             return ((prefix[i]+(tick-tempo[i].tick).toDouble()*tempo[i].us/division/1e6)*44100).roundToLong()
         }
         val total=sample(endTick)
-        require(total in 1..44100L*90){"Import MIDI up to 90 seconds; trim longer tracks externally"}
+        require(total in 1..44100L*AudioDurationPolicy.PIANO_SECONDS){"Import MIDI up to 300 seconds; trim longer tracks externally"}
         val notes=ArrayList<PocketNote>();val active=HashMap<Key,ArrayDeque<Start>>()
         val programs=HashMap<Pair<Int,Int>,Int>();val sources=HashSet<Pair<Int,Int>>()
         val pedalStarts=HashMap<Pair<Int,Int>,Long>();val pedalSpans=ArrayList<Pair<Pair<Int,Int>,PianoPedal>>()
