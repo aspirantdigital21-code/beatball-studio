@@ -12,7 +12,7 @@ internal data class V2(val x:Double,val y:Double) {
 }
 internal data class BallState(val p:V2,val v:V2)
 internal object PhysicsIntegrator {
-    const val G=16.0
+    const val G=com.pxr.beatball.engine.PhysicsGravity.COURSE
     fun flight(start:BallState,t:Double)=BallState(
         start.p+start.v*t+V2(0.0,-.5*G*t*t),
         start.v+V2(0.0,-G*t))

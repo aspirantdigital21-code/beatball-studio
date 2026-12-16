@@ -5,7 +5,7 @@ import com.pxr.beatball.engine.Motion
 
 /** Opt-in first-stage physics prototype. Times are musical constraints, distances are world units. */
 internal object RealisticMotion {
-    const val GRAVITY = 32f
+    const val GRAVITY = com.pxr.beatball.engine.PhysicsGravity.WALL
     const val INTRO_SECONDS = 0.9f
     private const val SAMPLES = 64
 
@@ -52,7 +52,7 @@ internal object RealisticMotion {
                   extra: MountClearance.Nearby? = null): PadContact.Flight? {
         if (duration < 0.04 || !duration.isFinite()) return null
         val t = duration.toFloat()
-        val h = GRAVITY * t*t / 8f
+        val h = WallBounceTiming.ballisticHeight(duration)
         val vy = (to.y-from.y)/t + GRAVITY*t/2f
         val landingVy = vy - GRAVITY*t
         // A rebound must leave upwards, approach downwards and stay in the existing camera/layout.
@@ -105,7 +105,9 @@ internal object RealisticMotion {
 
     /** Distance-parametrized guide, with a mild acceleration along the cleared contact path. */
     class GuideTravel(private val guide: WallMechanics.Guide, private val radius: Float,
-                      lowerBore: Boolean = true, refineLadder: Boolean = true) {
+                      lowerBore: Boolean = true, refineLadder: Boolean = true,
+                      private val seconds:Float=0.7f,
+                      private val incoming:Velocity?=null, private val outgoing:Velocity?=null) {
         val offset = if (lowerBore) pipeOffset(guide,radius) else 0f
         val refinedLadder = refineLadder && guide.motion==Motion.LADDER
         val refined = offset>0f || refinedLadder
@@ -139,9 +141,36 @@ internal object RealisticMotion {
             }
         }
         val length: Float get() = lengths.last()
+        private fun tangent(end:Boolean):Velocity {
+            val a=point(if(end) .999f else 0f)
+            val b=point(if(end) 1f else .001f)
+            val len=hypot(b.x-a.x,b.y-a.y).coerceAtLeast(1e-6f)
+            return Velocity((b.x-a.x)/len,(b.y-a.y)/len)
+        }
+        private val duration=seconds.coerceAtLeast(.04f)
+        private val startTangent=tangent(false)
+        private val endTangent=tangent(true)
+        private val mean=length/duration
+        // A rolling solid sphere accelerates at 5/7 of the gravity component.
+        private val gravityAlong=-GRAVITY*(5f/7f)*(guide.b.y-guide.a.y)/length.coerceAtLeast(1e-6f)
+        private val halfDelta=(gravityAlong*duration*.5f).coerceIn(-mean*.9f,mean*.9f)
+        private val requestedStart=incoming?.normal(startTangent.x,startTangent.y) ?: (mean-halfDelta)
+        private val requestedEnd=outgoing?.normal(endTangent.x,endTangent.y) ?: (mean+halfDelta)
+        // Sufficient monotonic Hermite bound; never reverse or overshoot the guide.
+        private val rawStart=(requestedStart/mean.coerceAtLeast(1e-6f)).coerceAtLeast(0f)
+        private val rawEnd=(requestedEnd/mean.coerceAtLeast(1e-6f)).coerceAtLeast(0f)
+        private val slopeScale=if(rawStart+rawEnd>3f) 3f/(rawStart+rawEnd) else 1f
+        private val m0=rawStart*slopeScale
+        private val m1=rawEnd*slopeScale
+        val entryVelocity get()=Velocity(startTangent.x*m0*mean,startTangent.y*m0*mean)
+        val exitVelocity get()=Velocity(endTangent.x*m1*mean,endTangent.y*m1*mean)
+        val boundaryMatched get()=(incoming==null || hypot(incoming.x-entryVelocity.x,incoming.y-entryVelocity.y)<.05f) &&
+            (outgoing==null || hypot(outgoing.x-exitVelocity.x,outgoing.y-exitVelocity.y)<.05f)
         fun distance(u: Float): Float {
             val v=u.coerceIn(0f,1f)
-            return length * v * (0.55f+0.45f*v)
+            if(v==0f)return 0f
+            if(v==1f)return length
+            return length*(v*v*(3f-2f*v)+m0*v*(1f-v)*(1f-v)+m1*v*v*(v-1f))
         }
         fun parameter(u: Float): Float {
             val d=distance(u)
@@ -156,7 +185,7 @@ internal object RealisticMotion {
             return (lo+f)/SAMPLES
         }
         fun spin(u: Float): Float = sign*distance(u)/radius*180f/PI.toFloat()
-        fun exitOmega(seconds: Float): Float = spin(1f)*1.45f/seconds
+        fun exitOmega(seconds: Float): Float = spin(1f)*m1/seconds.coerceAtLeast(.04f)
     }
 
     class Spin(val start: Float, private val delta: Float, private val guide: GuideTravel?,

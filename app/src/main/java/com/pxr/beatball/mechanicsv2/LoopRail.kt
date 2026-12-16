@@ -13,13 +13,14 @@ internal class LoopRail private constructor(
     override fun travelled(t:Double):Double {
         val f=((t-start)/(end-start)).coerceIn(0.0,1.0)*s.lastIndex
         val i=f.toInt().coerceAtMost(s.lastIndex-1)
-        return s[i]+(s[i+1]-s[i])*(f-i)
+        return TravelHermite.sample(s[i],s[i+1],speeds[i],speeds[i+1],(end-start)/s.lastIndex,f-i).position
     }
     override fun at(t:Double):BallState {
         val f=((t-start)/(end-start)).coerceIn(0.0,1.0)*s.lastIndex
         val i=f.toInt().coerceAtMost(s.lastIndex-1)
-        val speed=speeds[i]+(speeds[i+1]-speeds[i])*(f-i)
-        val a=theta+travelled(t)/r
+        val sample=TravelHermite.sample(s[i],s[i+1],speeds[i],speeds[i+1],(end-start)/s.lastIndex,f-i)
+        val speed=sample.velocity
+        val a=theta+sample.position/r
         return BallState(entry.p+V2(direction*r*(sin(a)-sin(theta)),r*(cos(theta)-cos(a))),
             V2(direction*cos(a)*speed,sin(a)*speed))
     }

@@ -30,13 +30,51 @@ internal object ContactRebound {
     fun consistent(incoming:Velocity,outgoing:Velocity,pad:PadContact.Pad):Boolean {
         val before=incoming.normal(pad);val after=outgoing.normal(pad)
         if(before>=-.05f || after<=.05f) return false
-        return after/-before in .15f..1.0f &&
-            abs(incoming.tangent(pad)-outgoing.tangent(pad))<=max(.10f,incoming.speed*.08f)
+        return after/-before in .15f.. .98f && outgoing.speed<=incoming.speed+.001f &&
+            abs(incoming.tangent(pad)-outgoing.tangent(pad))<=.002f
+    }
+
+    data class Pass(val candidates:Int,val corrected:Int,val unresolved:Int)
+    /** Production wall-layout pass, shared with pure JVM regression fixtures.
+     * A correction cannot alter musical times, endpoints, or the next arrival. */
+    fun correctCourse(flights:Array<PadContact.Flight>,beats:DoubleArray,
+        isGuide:(Int)->Boolean, pad:(Int)->PadContact.Pad?, obstacles:(Int)->List<PadContact.Pad>,
+        extra:(Int)->MountClearance.Nearby?, priorGuide:(Int)->WallMechanics.Guide?,
+        onCorrected:(Int)->Unit={}):Pass {
+        require(beats.size==flights.size+1)
+        var candidates=0;var corrected=0;var unresolved=0
+        for(i in 1 until flights.size){
+            if(isGuide(i-1)||isGuide(i))continue
+            val p=pad(i)?:continue
+            if(pad(i+1)==null)continue
+            val before=flights[i-1];val after=flights[i]
+            val a=beats[i]-beats[i-1];val b=beats[i+1]-beats[i]
+            if(!eligible(before,after,a,b)){unresolved++;continue}
+            if(consistent(velocity(before,a,true),velocity(after,b,false),p))continue
+            candidates++
+            val f=correct(before,after,a,b,p,obstacles(i),extra(i),priorGuide(i))
+            if(f==null)unresolved++ else {flights[i]=f;corrected++;onCorrected(i)}
+        }
+        return Pass(candidates,corrected,unresolved)
+    }
+
+    /** Match a continuous guide joint without modifying the opposite derivative.
+     * Authored cubic fallback, not a constant-gravity flight. */
+    fun matchBoundary(f:PadContact.Flight,dt:Double,desired:Velocity,atEnd:Boolean,
+        pads:List<PadContact.Pad>,priorGuide:WallMechanics.Guide?,extra:MountClearance.Nearby?):PadContact.Flight? {
+        if(!f.checked || f.depth!=0f || dt<.04 || !dt.isFinite() || desired.speed>20f)return null
+        val a=if(atEnd)velocity(f,dt,false) else desired
+        val b=if(atEnd)desired else velocity(f,dt,true)
+        val k=dt.toFloat()/3f
+        val result=f.copy(c1=PadContact.Point(f.from.x+a.x*k,f.from.y+a.y*k),
+            c2=PadContact.Point(f.to.x-b.x*k,f.to.y-b.y*k))
+        if(WallBounceTiming.peakSpeed(result,dt)>20f || PadContact.minClearance(result,pads,priorGuide,extra)<-.002f)return null
+        return result
     }
 
     fun correct(previous:PadContact.Flight,current:PadContact.Flight,inDt:Double,outDt:Double,
                 source:PadContact.Pad,obstacles:List<PadContact.Pad>,
-                extra:MountClearance.Nearby?):PadContact.Flight? {
+                extra:MountClearance.Nearby?, priorGuide:WallMechanics.Guide?=null):PadContact.Flight? {
         if(!eligible(previous,current,inDt,outDt)) return null
         val incoming=velocity(previous,inDt,true)
         val departure=velocity(current,outDt,false)
@@ -45,7 +83,7 @@ internal object ContactRebound {
         val normal=incoming.normal(source)
         if(normal>=-.05f) return null
         val t=outDt.toFloat()
-        val limit=max(WallBounceTiming.peakSpeed(current,outDt)*1.05f,incoming.speed)
+        val limit=min(20f,max(WallBounceTiming.peakSpeed(current,outDt)*1.05f,incoming.speed))
         var best:PadContact.Flight?=null
         var bestCost=Float.POSITIVE_INFINITY
         val desired=(departure.normal(source)/-normal).coerceIn(.25f,.90f)
@@ -67,7 +105,7 @@ internal object ContactRebound {
             if(cost>=bestCost) continue
             val f=PadContact.Flight(current.from,current.to,current.height,c1=a,c2=b)
             if(WallBounceTiming.peakSpeed(f,outDt)>limit) continue
-            if(PadContact.minClearance(f,obstacles,null,extra)<-.002f) continue
+            if(PadContact.minClearance(f,obstacles,priorGuide,extra)<-.002f) continue
             best=f.copy(checked=true);bestCost=cost
         }
         return best

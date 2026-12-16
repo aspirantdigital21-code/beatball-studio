@@ -11,7 +11,7 @@ internal class CurvedRail private constructor(override val start:Double,override
     override fun travelled(t:Double):Double {
         val f=((t-start)/(end-start)).coerceIn(0.0,1.0)*distances.lastIndex
         val i=f.toInt().coerceAtMost(distances.lastIndex-1)
-        return distances[i]+(distances[i+1]-distances[i])*(f-i)
+        return TravelHermite.sample(distances[i],distances[i+1],speeds[i],speeds[i+1],duration/distances.lastIndex,f-i).position
     }
     private val duration=end-start
     private fun theta(s:Double)=theta0+s/radius
@@ -22,8 +22,8 @@ internal class CurvedRail private constructor(override val start:Double,override
     override fun at(t:Double):BallState {
         val f=((t-start)/duration).coerceIn(0.0,1.0)*distances.lastIndex
         val i=f.toInt().coerceAtMost(distances.lastIndex-1);val u=f-i
-        val s=distances[i]+(distances[i+1]-distances[i])*u
-        val v=speeds[i]+(speeds[i+1]-speeds[i])*u
+        val sample=TravelHermite.sample(distances[i],distances[i+1],speeds[i],speeds[i+1],duration/distances.lastIndex,u)
+        val s=sample.position;val v=sample.velocity
         val a=theta(s)
         return BallState(point(s),V2(direction*cos(a)*v,sin(a)*v))
     }

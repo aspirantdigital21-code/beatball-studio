@@ -10,6 +10,11 @@ internal object WallBounceTiming {
         return ((time-start)/span).coerceIn(0.0,1.0).toFloat()
     }
 
+    fun ballisticHeight(dt:Double):Float {
+        if(!dt.isFinite() || dt<=0.0)return 0f
+        return (RealisticMotion.GRAVITY*dt*dt/8.0).toFloat()
+    }
+
     fun preferredHeight(from:PadContact.Point,to:PadContact.Point,dt:Double,
                         source:PadContact.Pad?,target:PadContact.Pad?):Float {
         val dx=to.x-from.x

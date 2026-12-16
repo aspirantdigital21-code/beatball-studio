@@ -744,36 +744,22 @@ class FilamentStage(
         }
         // Fit the next departure to the actual preceding flight, not its hypothetical ballistic velocity.
         // Keep its arrival derivative unchanged so the correction cannot propagate a new jump downstream.
-        var reboundCandidates=0
-        var reboundCorrected=0
-        var reboundUnresolved=0
-        if (false && realisticMode) for(i in 1 until wallFlights.size) {
-            if(wallGuides[i-1]!=null || wallGuides[i]!=null) continue
-            val source=wallContacts[i] ?: continue
-            if(wallContacts[i+1]==null) continue
-            val previous=wallFlights[i-1]
-            val current=wallFlights[i]
-            val incomingDt=tl.beats[i]-tl.beats[i-1]
-            val outgoingDt=tl.beats[i+1]-tl.beats[i]
-            if(!ContactRebound.eligible(previous,current,incomingDt,outgoingDt)) continue
-            val incoming=ContactRebound.velocity(previous,incomingDt,true)
-            val outgoing=ContactRebound.velocity(current,outgoingDt,false)
-            if(ContactRebound.consistent(incoming,outgoing,source)) continue
-            reboundCandidates++
-            val corrected=ContactRebound.correct(previous,current,incomingDt,outgoingDt,source,
-                collisionIndices(i).mapNotNull{wallContacts[it]},nearby(i))
-            if(corrected!=null) {
-                wallFlights[i]=corrected
-                kinds[i]=CourseDiagnostics.FlightKind.CHECKED_FALLBACK
-                reboundCorrected++
-            } else reboundUnresolved++
-        }
-        android.util.Log.i("BeatBallCourse","reboundCandidates=$reboundCandidates corrected=$reboundCorrected unresolved=$reboundUnresolved")
+        val rebound=if(realisticMode) ContactRebound.correctCourse(wallFlights,tl.beats,
+            {wallGuides[it]!=null},{wallContacts[it]},{i->collisionIndices(i).mapNotNull{wallContacts[it]}},
+            ::nearby,{i->wallGuides.getOrNull(i-1)}){i->kinds[i]=CourseDiagnostics.FlightKind.CHECKED_FALLBACK}
+            else ContactRebound.Pass(0,0,0)
+        android.util.Log.i("BeatBallCourse","reboundCandidates=${rebound.candidates} corrected=${rebound.corrected} unresolved=${rebound.unresolved}")
         var refinedFallback=0
         if (realisticMode) {
             realisticGuides = Array(max(0,n-1)) { i ->
                 wallGuides[i]?.let { guide ->
-                    val travel = RealisticMotion.GuideTravel(guide,radius)
+                    val seconds=(tl.beats[i+1]-tl.beats[i]).toFloat()
+                    val before=if(i>0 && wallGuides[i-1]==null) ContactRebound.velocity(wallFlights[i-1],tl.beats[i]-tl.beats[i-1],true) else null
+                    val after=if(i+1<wallFlights.size && wallGuides[i+1]==null) ContactRebound.velocity(wallFlights[i+1],tl.beats[i+2]-tl.beats[i+1],false) else null
+                    val incoming=before?.let{RealisticMotion.Velocity(it.x,it.y)}
+                    // A pad at exit is a collision, not a continuous rolling joint.
+                    val outgoing=after?.takeIf{wallContacts[i+1]==null}?.let{RealisticMotion.Velocity(it.x,it.y)}
+                    val travel = RealisticMotion.GuideTravel(guide,radius,seconds=seconds,incoming=incoming,outgoing=outgoing)
                     val obstacles = collisionIndices(i).mapNotNull { wallContacts[it] }
                     val previous = wallGuides.getOrNull(i-1)
                     val extra=nearby(i)
@@ -786,10 +772,33 @@ class FilamentStage(
                     }
                     if (safe) travel else {
                         refinedFallback++
-                        RealisticMotion.GuideTravel(guide,radius,lowerBore=false,refineLadder=false)
+                        RealisticMotion.GuideTravel(guide,radius,lowerBore=false,refineLadder=false,seconds=seconds,incoming=incoming,outgoing=outgoing)
                     }
                 }
             }
+            // Validate continuous flight-to-guide entry using the actual tangent.
+            // Preserve the previous launch derivative so a repaired arrival cannot
+            // break an already-corrected pad rebound. Unsolved joints are explicit.
+            var guideMatched=0;var guideUnresolved=0
+            for(i in 1 until realisticGuides.size){
+                val travel=realisticGuides[i]?:continue
+                val wanted=travel.entryVelocity
+                val preceding=realisticGuides[i-1]
+                if(preceding!=null){
+                    val v=preceding.exitVelocity
+                    if(hypot(v.x-wanted.x,v.y-wanted.y)<.05f)guideMatched++ else guideUnresolved++
+                    continue
+                }
+                val dt=tl.beats[i]-tl.beats[i-1]
+                val f=wallFlights[i-1]
+                val v=ContactRebound.velocity(f,dt,true)
+                if(hypot(v.x-wanted.x,v.y-wanted.y)<.05f){guideMatched++;continue}
+                val corrected=ContactRebound.matchBoundary(f,dt,ContactRebound.Velocity(wanted.x,wanted.y),true,
+                    collisionIndices(i-1).mapNotNull{wallContacts[it]},wallGuides.getOrNull(i-2),nearby(i-1))
+                if(corrected!=null){wallFlights[i-1]=corrected;kinds[i-1]=CourseDiagnostics.FlightKind.CHECKED_FALLBACK;guideMatched++}
+                else guideUnresolved++
+            }
+            android.util.Log.i("BeatBallCourse","guideEntryMatched=$guideMatched guideEntryUnresolved=$guideUnresolved")
             var angle = 0f
             var omega: Float? = null
             realisticSpins = Array(max(0,n-1)) { i ->
@@ -1072,8 +1081,22 @@ class FilamentStage(
         if (i >= wallPadsX.lastIndex) {
             val after = (t - timeline.beats[i]).coerceIn(0.0, 2.5).toFloat()
             val dir = if (i > 0 && wallPadsX[i] >= wallPadsX[i - 1]) 1f else -1f
-            out[0] = wallPadsX[i] + dir * 1.35f * after
-            out[1] = wallPadsY[i] + 2.6f * after - 0.5f * 10.5f * after * after
+            if(realisticMode && i>0){
+                val guide=realisticGuides.getOrNull(i-1)
+                val dt=timeline.beats[i]-timeline.beats[i-1]
+                val incoming=guide?.exitVelocity?.let{ContactRebound.Velocity(it.x,it.y)}
+                    ?:ContactRebound.velocity(wallFlights[i-1],dt,true)
+                val pad=wallContacts.getOrNull(i)
+                val normal=pad?.let{incoming.normal(it)}?:incoming.y
+                val impulse=if(normal<0f) -1.55f*normal else 0f
+                val vx=incoming.x+impulse*(pad?.nx?:0f)
+                val vy=incoming.y+impulse*(pad?.ny?:1f)
+                out[0]=wallPadsX[i]+vx*after
+                out[1]=wallPadsY[i]+vy*after-.5f*RealisticMotion.GRAVITY*after*after
+            }else{
+                out[0] = wallPadsX[i] + dir * 1.35f * after
+                out[1] = wallPadsY[i] + 2.6f * after - 0.5f * 10.5f * after * after
+            }
             return
         }
         val guide = wallGuides.getOrNull(i)

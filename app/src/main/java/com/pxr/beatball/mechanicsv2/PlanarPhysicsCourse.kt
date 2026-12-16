@@ -64,9 +64,14 @@ internal class PlanarPhysicsCourse private constructor(
                     val lift=h*min(ease(u/.25),ease((1-u)/.25))
                     Point(a.x+dx*travel,a.y+dy*travel,lift)
                 }
-                Mode.CURVED_ROLL -> curveAt((q+u*(1-u)*(1-u)*entrySpeed*dt/length+u*u*(u-1)*exitSpeed*dt/length).coerceIn(0.0,1.0))
+                Mode.CURVED_ROLL -> {
+                    val m0=(entrySpeed*dt/length).coerceAtLeast(0.0)
+                    val m1=(exitSpeed*dt/length).coerceAtLeast(0.0)
+                    val scale=if(m0+m1>3.0)3.0/(m0+m1) else 1.0
+                    curveAt((q+u*(1-u)*(1-u)*m0*scale+u*u*(u-1)*m1*scale).coerceIn(0.0,1.0))
+                }
                 Mode.CONVEYOR,Mode.ROLL -> Point(a.x+dx*q,a.y+dy*q,0.0)
-                else -> Point(a.x+dx*u,a.y+dy*u,4.9*(u*dt)*(dt-u*dt))
+                else -> Point(a.x+dx*u,a.y+dy*u,(.5*com.pxr.beatball.engine.PhysicsGravity.PLANAR)*(u*dt)*(dt-u*dt))
             }
         }
     }
@@ -93,7 +98,7 @@ internal class PlanarPhysicsCourse private constructor(
             val a=pads.first()
             val remaining=(a.time-t).coerceIn(0.0,.45)
             val elapsed=.45-remaining
-            return Pose(a.x,a.y,4.9*(.45*.45-elapsed*elapsed),0.0,0.0)
+            return Pose(a.x,a.y,(.5*com.pxr.beatball.engine.PhysicsGravity.PLANAR)*(.45*.45-elapsed*elapsed),0.0,0.0)
         }
         if(i>=transfers.size) {
             val a=pads.last()

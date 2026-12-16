@@ -21,12 +21,12 @@ internal class ShapedRail private constructor(
         val f=((t-start)/(end-start)).coerceIn(0.0,1.0)*nodes.lastIndex
         val i=f.toInt().coerceAtMost(nodes.lastIndex-1);val u=f-i
         val a=nodes[i];val b=nodes[i+1]
-        return BallState(a.p+(b.p-a.p)*u,a.v+(b.v-a.v)*u)
+        return TravelHermite.state(a,b,(end-start)/nodes.lastIndex,u)
     }
     override fun travelled(t:Double):Double {
         val f=((t-start)/(end-start)).coerceIn(0.0,1.0)*distances.lastIndex
         val i=f.toInt().coerceAtMost(distances.lastIndex-1)
-        return distances[i]+(distances[i+1]-distances[i])*(f-i)
+        return TravelHermite.sample(distances[i],distances[i+1],nodes[i].v.length,nodes[i+1].v.length,(end-start)/distances.lastIndex,f-i).position
     }
     override fun wire(t:Double,ballRadius:Double,zOffset:Double):V2 {
         val b=at(t);val q=b.v.unit()
