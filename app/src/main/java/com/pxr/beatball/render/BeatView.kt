@@ -139,7 +139,7 @@ class BeatView(
                 // One display interval is a presentation estimate, separate from the user's sync offset.
                 val refresh=display?.refreshRate?.takeIf{it.isFinite() && it>=30f} ?: 60f
                 val lead=if(isPlaying) (1.0/refresh).coerceIn(.008,.025) else 0.0
-                val t=if(hasStarted) time()+offset+lead else intro
+                val t=if(hasStarted) com.pxr.beatball.audio.AudioTiming.sceneTime(time()+offset+lead,totalDuration) else intro
                 val accepted=s.renderFrame(t,hasStarted,frameTimeNanos,isPlaying)
                 if(isPlaying) previewStats.record(frameTimeNanos,System.nanoTime()-began,accepted)?.let {
                     android.util.Log.i("BeatBallPerf",it)
@@ -336,7 +336,7 @@ class BeatView(
             if (fallback2d != null) return
             val timeline = currentTimeline
             if (timeline.beats.size < 2 || width <= 0 || height <= 0) return
-            val t = lastSceneTime ?: if (started()) time()+offset else intro
+            val t = lastSceneTime ?: if (started()) com.pxr.beatball.audio.AudioTiming.sceneTime(time()+offset,totalDuration) else intro
             val score = timeline.score
             val bi = timeline.beatIndex(t)
             val section = if (score != null) score.hits[max(0, bi)].section else BackgroundSequence.section(bi)

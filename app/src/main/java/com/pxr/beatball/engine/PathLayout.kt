@@ -96,7 +96,7 @@ internal object PathLayout {
             var bestX=x;var bestY=y;var bestAngle=angle
             // At the first valid radius, explore nearby headings to keep the composition legible.
             var extra=0.0
-            while(!bestScore.isFinite()) {
+            while(!bestScore.isFinite() && extra<=600.0) {
                 for(j in 0..12) {
                     val delta=if(j==0)0.0 else ((j+1)/2)*.17*(if(j%2==1)1 else -1)
                     val heading=angle+(turn+delta).coerceIn(-TURN,TURN)
@@ -110,6 +110,7 @@ internal object PathLayout {
                 }
                 extra+=24
             }
+            check(bestScore.isFinite()) { "No collision-free path placement within bounded search" }
             pads.add(Timeline.Pad(x,y,bestAngle+PI/2,color))
             x=bestX;y=bestY;angle=bestAngle
         }

@@ -79,7 +79,7 @@ internal object DirectionalPaths {
             var result: Point?=null
             var ring=0
             // Try heading first, then nearby headings. Increase radius only when clearance demands it.
-            while (result==null) {
+            while (result==null && ring<=24) {
                 for (j in 0..16) {
                     val delta=if(j==0) 0.0 else ((j+1)/2)*PI/16*(if(j%2==1) 1 else -1)
                     val a=desired+delta
@@ -90,7 +90,7 @@ internal object DirectionalPaths {
                 }
                 ring++
             }
-            points.add(checkNotNull(result));add(points.lastIndex,points.last())
+            points.add(checkNotNull(result) { "No collision-free directional placement within bounded search" });add(points.lastIndex,points.last())
             spiral += 0.45/(1+i*.026)
         }
         return Array(points.size) { i ->

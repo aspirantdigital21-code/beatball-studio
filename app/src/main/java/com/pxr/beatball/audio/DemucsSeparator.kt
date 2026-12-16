@@ -23,7 +23,7 @@ import kotlin.math.*
 internal object DemucsSeparator {
     const val RATE=44100
     const val SEGMENT=343980
-    const val MAX_SECONDS=30
+    const val MAX_SECONDS=AudioDurationPolicy.DEMUCS_CHUNK_SECONDS
     val SOURCES=listOf("drums","bass","other","vocals","guitar","piano")
     data class Session(val folder:File,val frames:Int){
         fun file(stem:String):File{require(stem in SOURCES);return File(folder,"$stem.wav")}

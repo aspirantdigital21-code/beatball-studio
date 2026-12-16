@@ -12,7 +12,7 @@ internal object PianoArrangement {
     enum class Voice { GRAND, SOFT, FELT, ELECTRIC }
     const val RATE=44100
     fun arrange(raw:List<BasicPitchPiano.Note>,duration:Double,mode:Mode,octave:Int=0,source:AudioDecoder.Pcm?=null):PocketScore{
-        require(duration in .5..90.0)
+        require(duration in .5..AudioDurationPolicy.PIANO_SECONDS.toDouble())
         val samples=(duration*RATE).roundToLong()
         val sorted=raw.filter{it.pitch in 21..108 && it.start>=0 && it.end>it.start && it.start<duration && it.confidence.isFinite()}.sortedBy{it.start}
         val chosen=PianoMelodyCleaner.clean(sorted,mode==Mode.PURE)

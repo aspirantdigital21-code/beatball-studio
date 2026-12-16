@@ -23,11 +23,12 @@ class PlayerController(private val context: Context, private val changed: () -> 
             }
             val stamp=p.timestamp
             val now=System.nanoTime()
-            val observed=if(stamp!=null && stamp.anchorMediaTimeUs>=0 && stamp.mediaClockRate>0f) {
+            val authoritative=stamp!=null && stamp.anchorMediaTimeUs>=0 && stamp.mediaClockRate>0f
+            val observed=if(authoritative && stamp!=null) {
                 val elapsed=(now-stamp.getAnchorSytemNanoTime())/1e9
                 stamp.anchorMediaTimeUs/1e6+elapsed*stamp.mediaClockRate
             } else p.currentPosition/1000.0
-            return clock.sample(now,observed,duration)
+            return clock.sample(now,observed,duration,authoritative)
         }
 
     private var seeking = false

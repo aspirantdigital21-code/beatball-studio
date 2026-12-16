@@ -72,7 +72,8 @@ object ExportController {
         val intent = Intent(context.applicationContext, ExportService::class.java).apply {
             action = ExportService.ACTION_START
         }
-        ContextCompat.startForegroundService(context.applicationContext, intent)
+        try { ContextCompat.startForegroundService(context.applicationContext, intent) }
+        catch(e:Exception) { pending=null; update(State.Failed(e.message ?: "Unable to start export service")) }
     }
 
     fun cancel(context: Context) {
@@ -108,9 +109,13 @@ class ExportService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
             ACTION_CANCEL -> {
-                activeJob?.cancel()
-                ExportController.update(ExportController.State.Cancelled)
-                stopSelfClean()
+                val job=activeJob
+                if(job!=null && job.isActive) job.cancel()
+                else {
+                    ExportController.pending=null
+                    ExportController.update(ExportController.State.Cancelled)
+                    stopSelfClean()
+                }
                 return START_NOT_STICKY
             }
             ACTION_START -> {
@@ -154,6 +159,7 @@ class ExportService : Service() {
                 } else {
                     VideoExporter.export(applicationContext, spec.request, onProg)
                 }
+                currentCoroutineContext().ensureActive()
                 ExportController.update(ExportController.State.Done(uri, spec.targetUri != null))
                 postCompletionNotification(uri, spec.targetUri != null)
             } catch (e: CancellationException) {

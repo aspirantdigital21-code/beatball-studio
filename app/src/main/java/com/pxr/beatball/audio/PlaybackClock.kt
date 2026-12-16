@@ -11,13 +11,15 @@ import kotlin.math.abs
 internal class PlaybackClock {
     private var lastNs: Long?=null
     private var position=0.0
+    private var anchored=false
 
-    fun reset(){lastNs=null;position=0.0}
+    fun reset(){lastNs=null;position=0.0;anchored=false}
 
-    fun sample(nowNs:Long, observed:Double, duration:Double):Double {
+    fun sample(nowNs:Long, observed:Double, duration:Double, authoritative:Boolean=false):Double {
         val target=if(observed.isFinite()) observed.coerceIn(0.0,duration) else position.coerceIn(0.0,duration)
         val previous=lastNs
-        if(previous==null || nowNs<previous) {
+        if(previous==null || nowNs<previous || (authoritative && !anchored)) {
+            anchored=authoritative
             position=target;lastNs=nowNs;return position
         }
         val dt=(nowNs-previous)/1e9

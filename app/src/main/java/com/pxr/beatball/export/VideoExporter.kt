@@ -110,13 +110,13 @@ object VideoExporter {
         req: Request,
         onProgress: (Float) -> Unit
     ): Uri {
-        val safeDuration = if(req.studioOptions.physicsV2.enabled && (req.studioOptions.physicsV2.musicFirst || req.studioOptions.physicsV2.adaptiveMusic) && req.audioUri!=null) req.durationSec.coerceAtLeast(1.0/req.fps)
+        val safeDuration = if(req.audioUri!=null) req.durationSec.coerceAtLeast(1.0/req.fps)
             else max(2.0, req.durationSec)
         val totalFrames = ceil(safeDuration * req.fps).toInt().coerceAtLeast(1)
 
         onProgress(0.01f)
         var preparedAudio: PreparedAudio? = if (req.audioUri != null && !req.mechanicalAudio) {
-            runCatching { prepareAudio(context, req.audioUri, safeDuration) }.getOrNull()
+            try { prepareAudio(context, req.audioUri, safeDuration) } catch(e:kotlinx.coroutines.CancellationException) { throw e } catch(e:Exception) { null }
         } else null
 
         val muxer = handle.muxer
@@ -242,7 +242,7 @@ object VideoExporter {
                 if (events.isEmpty()) {
                     if (uri != null) preparedAudio = requireNotNull(prepareAudio(context,uri,safeDuration)) { "Unable to prepare source audio" }
                 } else {
-                    require(safeDuration <= 185.0) { "Mechanical audio supports exports up to 185 seconds" }
+                    com.pxr.beatball.audio.AudioDurationPolicy.requireMediaDuration(safeDuration)
                     val source = if (uri != null) requireNotNull(decodeAudioForExport(context,uri,safeDuration)) { "Unable to decode source audio" }
                         else AudioDecoder.Pcm(FloatArray(0),48_000)
                     val coroutine = currentCoroutineContext()
@@ -252,7 +252,7 @@ object VideoExporter {
             }
             for (frame in 0 until totalFrames) {
                 currentCoroutineContext().ensureActive()
-                val t = frame.toDouble() / req.fps + req.offset
+                val t = com.pxr.beatball.audio.AudioTiming.sceneTime(frame.toDouble() / req.fps + req.offset,safeDuration)
                 val ptsNs = frame.toLong()*1_000_000_000L/req.fps
                 if (stage3d != null) {
                     stage3d.renderToBitmap(t, started = true, bitmap, ptsNs)
@@ -345,11 +345,15 @@ object VideoExporter {
                     val packets = ArrayList<AudioPacket>()
                     val buf = ByteBuffer.allocate(256 * 1024)
                     val tmp = ByteArray(256 * 1024)
+                    var originUs:Long?=null
                     while (true) {
                         currentCoroutineContext().ensureActive()
                         val size = extractor.readSampleData(buf, 0)
-                        val pts = extractor.sampleTime
-                        if (size < 0 || pts > maxUs) break
+                        val sourcePts = extractor.sampleTime
+                        if (size < 0 || sourcePts < 0) break
+                        if(originUs==null) originUs=sourcePts
+                        val pts=com.pxr.beatball.audio.AudioTiming.normalizedPts(sourcePts,requireNotNull(originUs))
+                        if (pts >= maxUs) break
                         buf.position(0)
                         buf.get(tmp, 0, size)
                         val off = out.size()
@@ -466,8 +470,8 @@ object VideoExporter {
         }
         // Audio analysis is capped at 90 seconds, export decoding is not.
         // The supported decoder bound is explicit rather than silently truncating audio.
-        require(durationSec<=185.0) { "PCM export supports up to 185 seconds" }
-        return AudioDecoder.decode(context,uri,ceil(durationSec).toInt().coerceIn(1,185))
+        com.pxr.beatball.audio.AudioDurationPolicy.requireMediaDuration(durationSec)
+        return AudioDecoder.decode(context,uri,ceil(durationSec).toInt().coerceIn(1,com.pxr.beatball.audio.AudioDurationPolicy.MEDIA_SECONDS))
     }
 
     private fun createMediaStoreMuxer(context: Context, fileName: String): MuxerHandle {

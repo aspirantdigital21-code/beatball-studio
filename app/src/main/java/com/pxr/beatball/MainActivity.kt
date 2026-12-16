@@ -268,7 +268,7 @@ class MainActivity : AppCompatActivity() {
                         sync()
                     } else {
                         val (pcm, a, musical) = withContext(Dispatchers.Default) {
-                            val decoded = AudioDecoder.decode(this@MainActivity, uri,185)
+                            val decoded = AudioDecoder.decode(this@MainActivity, uri,com.pxr.beatball.audio.AudioDurationPolicy.MEDIA_SECONDS,requireComplete=true)
                             val ctx=currentCoroutineContext()
                             Triple(decoded,BeatDetector.analyze(decoded.samples, decoded.sampleRate),
                                 MusicIntelligence.analyze(decoded.samples,decoded.sampleRate){ctx.ensureActive()})
@@ -2334,9 +2334,8 @@ class MainActivity : AppCompatActivity() {
         val bgOverride = BackgroundId.values().firstOrNull { it.name == settings.backgroundId }
         val scoreDur = score?.seconds?.toDouble() ?: 0.0
         val beatDur = (currentTimeline.beats.lastOrNull() ?: 0.0) + 1.5
-        val exact=settings.studioOptions.physicsV2.enabled && (settings.studioOptions.physicsV2.musicFirst || settings.studioOptions.physicsV2.adaptiveMusic)
-        val dur = if(exact && currentAudioUri!=null && currentDurationSec>0.0) currentDurationSec
-            else maxOf(scoreDur, if(score==null) currentDurationSec.coerceAtMost(BeatDetector.MAX_ANALYSIS_SECONDS.toDouble()) else currentDurationSec, beatDur).coerceAtLeast(2.0)
+        val dur = if(currentAudioUri!=null && currentDurationSec>0.0) currentDurationSec
+            else maxOf(scoreDur,currentDurationSec,beatDur).coerceAtLeast(2.0)
         val req = VideoExporter.Request(
             timeline = currentTimeline,
             theme = ThemeRegistry.find(settings.themeId),

@@ -5,7 +5,7 @@ import kotlin.math.*
 object BeatDetector {
     const val FFT_SIZE = 1024
     const val HOP = 512
-    const val MAX_ANALYSIS_SECONDS = 90
+    const val MAX_ANALYSIS_SECONDS = AudioDurationPolicy.MEDIA_SECONDS
     const val DEFAULT_SENSITIVITY = 1.1
     private const val HALF_WINDOW = 43
     enum class HitMode(val gap: Double, val thresholdScale: Double) {
@@ -19,7 +19,7 @@ object BeatDetector {
 
     fun analyze(mono: FloatArray, sampleRate: Int): Analysis {
         require(sampleRate > 0)
-        val n = min(mono.size.toLong(), sampleRate.toLong() * MAX_ANALYSIS_SECONDS).toInt()
+        val n = mono.size
         val count = if (n < FFT_SIZE) 0 else 1 + (n - FFT_SIZE) / HOP
         val flux = DoubleArray(count)
         val window = FloatArray(FFT_SIZE) { (0.5 - 0.5 * cos(2 * PI * it / (FFT_SIZE - 1))).toFloat() }
