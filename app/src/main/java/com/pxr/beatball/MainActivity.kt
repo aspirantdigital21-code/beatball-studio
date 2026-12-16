@@ -874,7 +874,7 @@ class MainActivity : AppCompatActivity() {
         player.release()
         ExportController.releaseGeneratedAudio(generatedAudio)
         generatedAudio = null
-        sessionPhysics=false;sessionMusicMode=null;applySessionOptions()
+        sessionPhysics=false;sessionMusicMode=null
         score = null
         savedRun = null
         analysis = null
@@ -886,6 +886,7 @@ class MainActivity : AppCompatActivity() {
         currentTimeline = Timeline(doubleArrayOf())
         beatView.totalDuration = currentDurationSec
         beatView.setTimeline(currentTimeline)
+        applySessionOptions()
         sync()
     }
 

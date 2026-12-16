@@ -87,7 +87,12 @@ object VideoExporter {
     ): Uri {
         val fileName = "BeatBall_${System.currentTimeMillis()}.mp4"
         val handle = createMediaStoreMuxer(context, fileName)
-        return runExport(context, handle, req, onProgress)
+        try { return runExport(context, handle, req, onProgress) }
+        catch(e:Throwable) {
+            // This destination was created by this export, not selected by the user.
+            runCatching { if(handle.uri.scheme=="file") File(requireNotNull(handle.uri.path)).delete() else context.contentResolver.delete(handle.uri,null,null) }
+            throw e
+        }
     }
 
     /** Saves directly to any user-chosen SAF document Uri (Save assets -> Video MP4). */
@@ -100,7 +105,8 @@ object VideoExporter {
         val pfd = requireNotNull(context.contentResolver.openFileDescriptor(targetUri, "rw")) {
             "Could not open destination file"
         }
-        val muxer = MediaMuxer(pfd.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+        val muxer = try { MediaMuxer(pfd.fileDescriptor, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4) }
+        catch(e:Throwable){pfd.close();throw e}
         return runExport(context, MuxerHandle(targetUri, muxer, pfd), req, onProgress)
     }
 
@@ -110,6 +116,11 @@ object VideoExporter {
         req: Request,
         onProgress: (Float) -> Unit
     ): Uri {
+        val cleanup=java.util.ArrayDeque<()->Unit>()
+        val muxer=handle.muxer
+        var muxerStarted=false
+        val coroutine=currentCoroutineContext()
+        try {
         val safeDuration = if(req.audioUri!=null) req.durationSec.coerceAtLeast(1.0/req.fps)
             else max(2.0, req.durationSec)
         com.pxr.beatball.audio.AudioDurationPolicy.requireMediaDuration(safeDuration)
@@ -120,7 +131,6 @@ object VideoExporter {
             try { prepareAudio(context, req.audioUri, safeDuration) } catch(e:kotlinx.coroutines.CancellationException) { throw e } catch(e:Exception) { null }
         } else null
 
-        val muxer = handle.muxer
         val videoFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, req.width, req.height).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
             setInteger(MediaFormat.KEY_BIT_RATE, req.bitRate)
@@ -132,21 +142,27 @@ object VideoExporter {
         }
 
         val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
+        cleanup.addFirst{runCatching{encoder.stop()};encoder.release()}
         encoder.configure(videoFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
         val inputSurface = encoder.createInputSurface()
+        cleanup.addFirst{inputSurface.release()}
         encoder.start()
 
         // Run EglSurfaceUploader on its own single-thread executor so its EGL context NEVER collides with Filament 3D!
         val eglExec = Executors.newSingleThreadExecutor()
+        cleanup.addFirst{eglExec.shutdownNow()}
         val egl = eglExec.submit<EglSurfaceUploader> {
             EglSurfaceUploader(inputSurface, req.width, req.height)
         }.get()
+        cleanup.addFirst{eglExec.submit{egl.release()}.get()}
         val bitmap = Bitmap.createBitmap(req.width, req.height, Bitmap.Config.ARGB_8888)
+        cleanup.addFirst{bitmap.recycle()}
         val canvas = Canvas(bitmap)
         val hud = OverlayRenderer()
 
         val stage3d = runCatching {
             FilamentStage(context, req.width, req.height).apply {
+                cleanup.addFirst{destroy()}
                 setTheme(req.theme)
                 setPresetSelection(req.presetSelection)
                 setStudioOptions(req.studioOptions)
@@ -154,13 +170,13 @@ object VideoExporter {
                 setRealisticMode(req.realisticMode)
                 setBackground(req.backgroundOverride)
                 propDirection=req.propDirection
-                if(!setAiBackground(req.aiBackgroundPath)) { destroy(); error("AI background unavailable") }
+                if(!setAiBackground(req.aiBackgroundPath)) { error("AI background unavailable") }
                 setShot(req.shot)
                 setFilter(req.filter)
                 setTransition(req.transition)
                 smoothPlayback = false
                 setTimeline(req.timeline)
-                if(!physicsV2Ready()) { val reason=physicsV2Status();destroy();error(reason) }
+                if(!physicsV2Ready()) { val reason=physicsV2Status();error(reason) }
                 zoom = req.zoom
                 trailLength = req.trailLength
                 totalDuration = safeDuration
@@ -187,7 +203,6 @@ object VideoExporter {
 
         var videoTrack = -1
         var audioTrack = -1
-        var muxerStarted = false
         val bufferInfo = MediaCodec.BufferInfo()
         var lastVideoPtsUs = -1L
 
@@ -195,6 +210,7 @@ object VideoExporter {
             if (eos) encoder.signalEndOfInputStream()
             val timeoutUs = if (eos) 10_000L else 0L
             while (true) {
+                coroutine.ensureActive()
                 val idx = encoder.dequeueOutputBuffer(bufferInfo, timeoutUs)
                 when {
                     idx == MediaCodec.INFO_TRY_AGAIN_LATER -> if (!eos) return
@@ -231,7 +247,6 @@ object VideoExporter {
             }
         }
 
-        try {
             check(!(req.realisticMode || req.planarCourse || req.aiBackgroundPath!=null || req.propDirection!=null || req.studioOptions.needs3d) || stage3d != null) {
                 "Selected 3D course could not be initialized; refusing a mismatched 2D export"
             }
@@ -308,19 +323,17 @@ object VideoExporter {
                 }
                 onProgress(1f)
             }
+            coroutine.ensureActive()
+            check(muxerStarted){"Video encoder did not produce an output track"}
+            muxer.stop()
+            muxerStarted=false
+            return handle.uri
         } finally {
-            runCatching { stage3d?.destroy() }
-            runCatching { eglExec.submit { egl.release() }.get() }
-            eglExec.shutdown()
-            bitmap.recycle()
-            runCatching { encoder.stop() }
-            encoder.release()
-            inputSurface.release()
-            if (muxerStarted) runCatching { muxer.stop() }
-            muxer.release()
-            runCatching { handle.pfd?.close() }
+            while(cleanup.isNotEmpty())runCatching{cleanup.removeFirst().invoke()}
+            if(muxerStarted)runCatching{muxer.stop()}
+            runCatching{muxer.release()}
+            runCatching{handle.pfd?.close()}
         }
-        return handle.uri
     }
 
     private suspend fun prepareAudio(context: Context, uri: Uri, durationSec: Double): PreparedAudio? {
@@ -388,8 +401,8 @@ object VideoExporter {
             setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16 * 1024)
         }
         val aac = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
-        aac.configure(aacFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-        aac.start()
+        try { aac.configure(aacFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE); aac.start() }
+        catch(e:Throwable){aac.release();throw e}
 
         val out = ByteArrayOutputStream()
         val packets = ArrayList<AudioPacket>()

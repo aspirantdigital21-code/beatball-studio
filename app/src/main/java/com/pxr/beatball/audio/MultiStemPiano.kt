@@ -83,7 +83,7 @@ internal object MultiStemPiano {
         return result.sortedBy{it.note.start}
     }
     fun arrange(input:List<Detected>,selection:List<Selection>,frames:Int,mode:Mode,octave:Int=0):PocketScore{
-        require(frames in 22050..44100*30)
+        require(frames in 22050..44100*AudioDurationPolicy.PIANO_SECONDS)
         val gains=selection.associate{it.stem to it.gain.coerceIn(0,100)}
         val candidates=input.filter{(gains[it.stem]?:0)>0 && it.stem in PITCHED}
         val perStem=candidates.groupBy{it.stem}.flatMap{(stem,group)->

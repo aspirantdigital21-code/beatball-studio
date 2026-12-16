@@ -1,6 +1,6 @@
 package com.pxr.beatball.theme.styles
 
-import com.pxr.beatball.mechanicsv2.MusicMode
+import com.pxr.beatball.audio.MusicMode
 
 /** Forced music-first defaults are derived, never written to preferences. */
 internal object SessionStudioOptions {
