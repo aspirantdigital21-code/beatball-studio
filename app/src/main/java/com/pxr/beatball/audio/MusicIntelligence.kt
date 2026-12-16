@@ -13,6 +13,22 @@ data class MusicMap(val duration:Double,val notes:List<MusicalNote>,val frames:L
         val k=frames.binarySearchBy(t){it.time}
         return frames[(if(k>=0) k else -k-2).coerceIn(0,frames.lastIndex)]
     }
+    /** Keep the detected source event clock independent of sensitivity and contact selection. */
+    fun visualNotes():List<MusicalNote> = if(pocketScore!=null && PianoContactPlan.isPiano(this))
+        PianoContactPlan.visualNotes(pocketScore) else notes
+
+    fun quietAt(t:Double):Boolean= silence.any{t>=it.start && t<it.end} || frameAt(t)?.quiet==true
+
+    data class Energy(val level:Double,val trend:Double,val tonal:Double,val rhythm:Double)
+    fun energyAround(a:Double,b:Double):Energy {
+        var level=0.0;var trend=0.0;var tonal=0.0;var rhythm=0.0;var total=0.0
+        for(i in 1..7){
+            val u=i/8.0;val w=.5-.5*cos(2*PI*u)
+            val f=frameAt(a+(b-a)*u)?:continue
+            level+=f.energy*w;trend+=f.energyTrend*w;tonal+=f.tonal*w;rhythm+=f.rhythm*w;total+=w
+        }
+        return if(total==0.0) Energy(.45,0.0,0.0,0.0) else Energy(level/total,trend/total,tonal/total,rhythm/total)
+    }
     fun quietBetween(a:Double,b:Double):Boolean=silence.any{it.start<b-.07 && it.end>a+.07}
     fun select(mode:MusicMode,sensitivity:Int):List<MusicalNote> {
         if(frames.isEmpty()) return notes

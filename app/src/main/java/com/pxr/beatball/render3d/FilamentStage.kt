@@ -488,6 +488,8 @@ class FilamentStage(
     private var physicsCourse:PhysicsCourse?=null
     private var floorCourse:PlanarPhysicsCourse?=null
     private var floorHardware:PlanarHardware.Cache?=null
+    private var visualMusic:MusicContactClock.VisualTrack?=null
+    private var visualDirector:AdaptiveMusicDirector?=null
     private val planningExecutor=if(asyncPlanning) java.util.concurrent.Executors.newSingleThreadExecutor() else null
     private val planningHandler=if(asyncPlanning) android.os.Handler(android.os.Looper.getMainLooper()) else null
     private var planningTask:java.util.concurrent.Future<*>?=null
@@ -513,6 +515,7 @@ class FilamentStage(
         clearPersistentHardware()
         physicsCourse=null;floorCourse=null;persistentHardware=null;floorHardware=null
         planningError=null;adaptiveFallback=false
+        visualMusic=null;visualDirector=null
         if(tl.beats.size<2 && (tl.music?.notes?.size?:0)<2)return
         val revision=planningRevision
         fun calculate():PlannedCourse {
@@ -535,6 +538,13 @@ class FilamentStage(
                     while(courseCache.size>4)courseCache.remove(courseCache.keys.first())
                 }
                 physicsCourse=wall;floorCourse=floor;floorHardware=hardware
+                if((options.musicFirst || options.adaptiveMusic || PianoContactPlan.isPiano(tl.music)) && tl.music!=null && (wall!=null || floor!=null)){
+                    val map=tl.music
+                    val pads=floor?.pads?.filter{floor.isImpactPad(floor.index(it.time))}?.map{it.time}?:wall?.pads?.map{it.time}.orEmpty()
+                    val primary=floor?.pads?.map{it.time}?:wall?.musicCues?.filter{it.scored}?.map{it.t}.orEmpty()
+                    visualMusic=MusicContactClock.visualTrack(map,primary.toDoubleArray(),pads.toDoubleArray())
+                    visualDirector=if(options.adaptiveMusic)AdaptiveMusicDirector(map) else null
+                }
                 persistentHardware=if(options.musicFirst || options.adaptiveMusic || PianoContactPlan.isPiano(tl.music))wall?.let{PersistentHardware(it)} else null
             }.onFailure{error->
                 planningError="Course planning failed: "+(error.message?:error.javaClass.simpleName).take(140)
@@ -616,6 +626,7 @@ class FilamentStage(
         cancelPlanning();courseKey=null;planningError=null
         clearPersistentHardware()
         physicsCourse=null;floorCourse=null;persistentHardware=null;floorHardware=null
+        visualMusic=null;visualDirector=null
         val startedNs=System.nanoTime()
         val n=tl.beats.size
         geometricWall=DirectionalPaths.supports(tl.pathStyle) || GenerativePaths.custom(tl.pathStyle,tl.pathDesign)
@@ -1272,6 +1283,9 @@ class FilamentStage(
         } else if(lab?.musicalMap?.frameAt(t)?.quiet==true) 0.0 else if(pianoSync && lab!=null && musicCue==null)0.0 else if(musicCue!=null) musicCue.strength*exp(-(t-musicCue.t).coerceAtLeast(0.0)*12.0) else if(lab?.advanced==true) max(lastPhysical?.let { exp(-(t-it.time).coerceAtLeast(0.0)*7.0)*(if(it.beat>=0) timeline.impactAt(it.beat) else .65) } ?: 0.0,
             capture?.let { .58*exp(-(t-it.start).coerceAtLeast(0.0)*7.0) } ?: 0.0)
             else exp(-since * 7.0) * timeline.impactAt(bi)
+        val secondaryPulse=if(timeline.music?.quietAt(t)==true)0f else visualMusic?.pulse(t)?:0f
+        val visualPulse=max(pulse.toFloat(),secondaryPulse*.65f)
+        val autoZoom=if(studioOptions.physicsV2.manualZoom || studioOptions.camera.active)zoom else zoom/(visualDirector?.cameraScale(t)?:1f)
         val compression = timeline.compressionAt(bi, since)
         if (floorPose==null && lab==null) {
             if (planarCourse) PlanarContact.at(timeline,t,ballPos)
@@ -1351,7 +1365,7 @@ class FilamentStage(
         var decorX=cx;var decorY=cy
         if(floor!=null) {
             // Floor coordinate +Z is height; use a stable oblique view along the direction of travel.
-            val d=7.1/zoom.coerceIn(.5f,3f)
+            val d=7.1/autoZoom.coerceIn(.5f,3f)
             val targetZ=Z_PAD_FRONT.toDouble()
             physicsHardwareDistance=d
             camera.lookAt(cx.toDouble()+.55*d,cy.toDouble()-.52*d,targetZ+.78*d,
@@ -1364,8 +1378,8 @@ class FilamentStage(
             decorX=pose.x.toFloat();decorY=pose.y.toFloat()
         } else if(lab!=null && !studioOptions.camera.active) {
             val aspect=viewportW.toDouble()/viewportH.coerceAtLeast(1)
-            val pose=if(studioOptions.physicsV2.steady) steadyPhysicsCamera.at(lab,t,zoom,framing,aspect,stableGuideRadius(),::wallBallAt,studioOptions.physicsV2.compact)
-                else physicsCamera.at(t,zoom,framing,aspect,stableGuideRadius(),::wallBallAt)
+            val pose=if(studioOptions.physicsV2.steady) steadyPhysicsCamera.at(lab,t,autoZoom,framing,aspect,stableGuideRadius(),::wallBallAt,studioOptions.physicsV2.compact)
+                else physicsCamera.at(t,autoZoom,framing,aspect,stableGuideRadius(),::wallBallAt)
             camera.lookAt(pose.eyeX,pose.eyeY,pose.eyeZ,pose.x,pose.y,pose.z,0.0,1.0,0.0)
             decorX=pose.x.toFloat();decorY=pose.y.toFloat()
         } else if (studioOptions.camera.active) {
@@ -1412,8 +1426,8 @@ class FilamentStage(
             )
         }
 
-        updateBackgroundSurface(decorX,decorY,backgroundStyle,tileA,tileB,wallAccent,pulse.toFloat())
-        updateBranding(decorX,decorY,pulse.toFloat())
+        updateBackgroundSurface(decorX,decorY,backgroundStyle,tileA,tileB,wallAccent,visualPulse)
+        updateBranding(decorX,decorY,visualPulse)
 
         // Update 3D Marble
         val ballRadius = stableGuideRadius()
@@ -1751,7 +1765,8 @@ class FilamentStage(
             val x=p.x.toFloat();val y=p.y.toFloat()
             val color=palette[Math.floorMod(course.index(p.time),palette.size)]
             val age=t-p.time
-            val flash=if((!course.adaptive || course.isScoredImpact(course.index(p.time))) && age in 0.0.. .22 && timeline.music?.frameAt(t)?.quiet!=true && !((studioOptions.physicsV2.adaptiveMusic || course.piano) && timeline.music?.silence?.any{t>=it.start && t<it.end}==true)) exp(-age*12).toFloat() else 0f
+            val physicalFlash=if((!course.adaptive || course.isScoredImpact(course.index(p.time))) && age in 0.0.. .22 && timeline.music?.frameAt(t)?.quiet!=true && !((studioOptions.physicsV2.adaptiveMusic || course.piano) && timeline.music?.silence?.any{t>=it.start && t<it.end}==true)) exp(-age*12).toFloat() else 0f
+            val flash=max(physicalFlash,if(timeline.music?.quietAt(t)==true)0f else (visualMusic?.padGlow(p.time,t)?:0f)*.85f)
             val padRadius=if(course.adaptive) .25f else .34f
             setTransform(slot.padEntity,x,y,Z_PAD_FRONT-PlanarContact.frontHeight(PadShape.DRUM_DISC),0f,0f,0f,padRadius,padRadius,.12f)
             placeMountingPair(slot,x,y,0f,0f,Z_PAD_FRONT-.12f,false)
@@ -1760,10 +1775,10 @@ class FilamentStage(
                 metallic=preset?.metallic?:.45f,roughness=preset?.roughness?:.24f,clearCoat=preset?.clearCoat?:.65f,
                 emissiveColor=color,emissiveStrength=flash*.65f,patternMode=preset?.patternMode?:0f,
                 patternScale=preset?.patternScale?:1f,flash=flash*.20f)
-            if(flash>.5f && hit!=0){
+            if(physicalFlash>.5f && hit!=0){
                 setTransform(hitLightEntity,x,y,Z_PAD_FRONT+.4f,0f,0f,0f,1f,1f,1f)
                 lm.setColor(hit,srgb(Color.red(color)),srgb(Color.green(color)),srgb(Color.blue(color)))
-                lm.setIntensity(hit,9000f*flash)
+                lm.setIntensity(hit,9000f*physicalFlash)
             }
             setSlotInScene(slot,true)
         }
@@ -1813,7 +1828,8 @@ class FilamentStage(
             val x=position.x.toFloat();val y=position.y.toFloat()
             val angle=Math.toDegrees(p.angleAt(t)).toFloat()
             val age=t-p.time
-            val flash=if(age in 0.0.. .22 && (!(studioOptions.physicsV2.adaptiveMusic || PianoContactPlan.isPiano(timeline.music)) || (p.beat>=0 && timeline.music?.frameAt(t)?.quiet!=true && timeline.music?.silence?.none{t>=it.start && t<it.end}!=false))) exp(-age*12).toFloat() else 0f
+            val physicalFlash=if(age in 0.0.. .22 && (!(studioOptions.physicsV2.adaptiveMusic || PianoContactPlan.isPiano(timeline.music)) || (p.beat>=0 && timeline.music?.frameAt(t)?.quiet!=true && timeline.music?.silence?.none{t>=it.start && t<it.end}!=false))) exp(-age*12).toFloat() else 0f
+            val flash=max(physicalFlash,if(timeline.music?.quietAt(t)==true)0f else (visualMusic?.padGlow(p.time,t)?:0f)*.85f)
             val col=palette[Math.floorMod(if(p.beat>=0) p.beat else i,palette.size)]
             setTransform(slot.padEntity,x,y,Z_PAD_FRONT,0f,0f,angle,.60f*p.sizeScale.toFloat(),.82f*p.sizeScale.toFloat(),.92f)
             // Single fixed pivot for hinged paddles; ordinary pads use two fixed rods.
@@ -1825,10 +1841,10 @@ class FilamentStage(
                 metallic=preset?.metallic ?: .38f,roughness=preset?.roughness ?: .20f,clearCoat=preset?.clearCoat ?: .72f,
                 emissiveColor=col,emissiveStrength=flash*.65f,patternMode=preset?.patternMode ?: 0f,
                 patternScale=preset?.patternScale ?: 1f,flash=flash*.20f)
-            if(flash>.5f && hitLight!=0) {
+            if(physicalFlash>.5f && hitLight!=0) {
                 setTransform(hitLightEntity,x,y+.1f,Z_PAD_FRONT+.42f,0f,0f,0f,1f,1f,1f)
                 lm.setColor(hitLight,srgb(Color.red(col)),srgb(Color.green(col)),srgb(Color.blue(col)))
-                lm.setIntensity(hitLight,12000f*flash)
+                lm.setIntensity(hitLight,12000f*physicalFlash)
             }
             setSlotInScene(slot,true)
         }

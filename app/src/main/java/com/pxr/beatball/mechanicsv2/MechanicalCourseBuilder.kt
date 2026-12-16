@@ -135,7 +135,7 @@ internal object MechanicalCourseBuilder {
         if(options.musicFirst && options.enabled && music==null) return null
         if(options.musicFirst && options.enabled && music!=null) {
             val adaptive=if(options.adaptiveMusic)AdaptiveMusicDirector(music) else null
-            val selected=music.select(options.musicMode,options.noteSensitivity).filter{adaptive?.usable(it)!=false}
+            val selected=music.select(options.musicMode,options.noteSensitivity).filter{!music.quietAt(it.time)}
             if(selected.size<2) return null
             val times=selected.map{it.time}.toDoubleArray()
             val energy=selected.map{it.strength}.toDoubleArray()
@@ -178,7 +178,7 @@ internal object MechanicalCourseBuilder {
         } else weights
         val piano=PianoContactPlan.isPiano(music)
         val rawEvents=if(piano)beats.mapIndexed{i,t->Event(t,i)} else if(options.musicSync && options.compact) MusicContactClock.contacts(beats,priorities,radius,fast).map{Event(it.t,it.beat)} else events(beats)
-        val events=if(director!=null) rawEvents.filter{!director.isQuiet(it.t)} else if(strictQuiet && music!=null) rawEvents.filter{e->e.beat>=0 || music.silence.none{e.t in it.start..it.end}} else rawEvents
+        val events=if(music!=null)rawEvents.filter{!music.quietAt(it.t)} else rawEvents
         if(events.size<2) return null
         val travels=ArrayList<Travel>();val pads=ArrayList<ContactPad>();val rails=ArrayList<RollingGuide>()
         val first=events.first().t

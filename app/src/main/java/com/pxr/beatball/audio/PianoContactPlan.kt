@@ -20,6 +20,10 @@ internal object PianoContactPlan {
             Cue(sample,strength,kind,priority,chord.map{it.pitch}.distinct().sorted())
         }
     }
+    /** All exact rendered onset groups, including notes omitted by physical scheduling. */
+    fun visualNotes(score:PocketScore):List<MusicalNote> =
+        cues(score).map{MusicalNote(time(it),it.strength,it.kind)}
+
     fun choose(score:PocketScore,minGap:Double):List<Cue>{
         val all=cues(score)
         if(all.size<2)return all

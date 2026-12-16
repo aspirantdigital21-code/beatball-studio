@@ -134,15 +134,15 @@ internal class PlanarPhysicsCourse private constructor(
             val pianoScore=map?.pocketScore?.takeIf{piano}
             val director=if(!piano && options.adaptiveMusic && map!=null)AdaptiveMusicDirector(map) else null
             if(options.musicFirst && map==null)return null
-            val music=if(pianoScore!=null)PianoContactPlan.choose(pianoScore,PianoContactPlan.gap(radius,true)).map{com.pxr.beatball.audio.MusicalNote(PianoContactPlan.time(it),it.strength,it.kind)} else if(options.musicFirst)map?.let { m -> m.select(options.musicMode,options.noteSensitivity).filter{n->m.silence.none{n.time>it.start+.04 && n.time<it.end-.04}} } else null
+            val music=if(pianoScore!=null)PianoContactPlan.choose(pianoScore,PianoContactPlan.gap(radius,true)).map{com.pxr.beatball.audio.MusicalNote(PianoContactPlan.time(it),it.strength,it.kind)} else if(options.musicFirst)map?.let { m -> m.select(options.musicMode,options.noteSensitivity).filter{n->!m.quietAt(n.time)} } else null
             val selected=music?.filter{director?.usable(it)!=false}
             val times=selected?.map{it.time}?.toDoubleArray()?:tl.beats
             val weights=selected?.map{it.strength}?.toDoubleArray()?:DoubleArray(times.size){tl.impactAt(it)}
             if(times.size<2)return null
             val priorities=if(director!=null && selected!=null)selected.map{director.priority(it)}.toDoubleArray() else weights
-            val raw=if(piano)times.mapIndexed{i,t->MusicContactClock.Note(t,i)} else MusicContactClock.contacts(times,priorities,radius,options.compact||options.musicFirst).filter{it.beat>=0}
+            val raw=if(piano)times.mapIndexed{i,t->MusicContactClock.Note(t,i)} else MusicContactClock.contacts(times,priorities,radius,options.compact||options.musicFirst,fillGaps=false)
             if(raw.size<2)return null
-            fun quiet(a:Double,b:Double)=map?.silence?.any{it.start<b-.18 && it.end>a+.12}==true
+            fun quiet(a:Double,b:Double)=map?.silence?.any{min(b,it.end)-max(a,it.start)>=.10}==true || director?.at(a,b)?.feel==AdaptiveMusicDirector.Feel.SILENCE
             // Reserve occasional longer machine windows on existing note times.
             // Do not skip strong rhythmic accents or any quiet-span boundary.
             val anchors=ArrayList<MusicContactClock.Note>()
@@ -180,7 +180,8 @@ internal class PlanarPhysicsCourse private constructor(
                         val heading=if(decision?.guide==true && points.size>=2){
                             val last=points.last();val before=points[points.lastIndex-1]
                             val old=atan2(last.y-before.y,last.x-before.x)
-                            old+atan2(sin(steer.angle-old),cos(steer.angle-old)).coerceIn(-.45,.45)
+                            val turn=.45*decision.curvature
+                            old+atan2(sin(steer.angle-old),cos(steer.angle-old)).coerceIn(-turn,turn)
                         } else steer.angle
                         val corridor=-PI/2+.42*sin(steer.angle)+.16*cos(i*.47)
                         val delta=atan2(sin(corridor-heading),cos(corridor-heading))
@@ -218,7 +219,14 @@ internal class PlanarPhysicsCourse private constructor(
                     var mode=when{
                         piano -> if(pause || gap>.85) Mode.HOLD_HOP else Mode.HOP
                         decision?.feel==AdaptiveMusicDirector.Feel.SILENCE -> Mode.HOLD_HOP
-                        director!=null -> if(pause || gap>1.0) Mode.HOLD_HOP else Mode.HOP
+                        director!=null -> when{
+                            pause->Mode.HOLD_HOP
+                            // Require measured tonal evidence; preserve existing note-only and piano impact policy.
+                            options.rails && map?.frames?.isNotEmpty()==true && decision?.guide==true && gap in .38..1.35 &&
+                                map.energyAround(prev.time,e.t).tonal>.25 && director.canJoinGuide(prev.time,e.t)->Mode.CURVED_ROLL
+                            gap>.85->Mode.HOLD_HOP
+                            else->Mode.HOP
+                        }
                         pause->Mode.HOLD_HOP
                         feasible.isNotEmpty() && (i%2==0 || gap>.9)->{
                             val all=listOf(Mode.ROTARY,Mode.ELEVATOR,Mode.HINGE,Mode.CONVEYOR,Mode.WHEEL)
@@ -231,14 +239,15 @@ internal class PlanarPhysicsCourse private constructor(
                         else->Mode.HOP
                     }
                     if(mode==Mode.HOP && span>.85)mode=Mode.HOLD_HOP
-                    var tr=Transfer(prev,p,mode,if(mode==Mode.HOLD_HOP)max(prev.time,e.t-.55) else launch,if(mode==Mode.CURVED_ROLL) min(.32,length*.18) else .12)
+                    fun holdLaunch()=if(pause && director!=null)director.holdLaunch(prev.time,e.t) else max(prev.time,e.t-.55)
+                    var tr=Transfer(prev,p,mode,if(mode==Mode.HOLD_HOP)holdLaunch() else launch,if(mode==Mode.CURVED_ROLL) min(.32,length*.18*(decision?.curvature?:1.0)) else .12)
                     // Reject swept powered excursions near other contact pads.
                     if((tr.powered || tr.mode==Mode.CURVED_ROLL) && (1..39).any{k->
                         val h=tr.center(tr.launch+(p.time-tr.launch)*k/40)
                         if(director!=null) route.indices.any{j->j!=i-1 && j!=i && hypot(h.x-route[j].x,h.y-route[j].y)<minClearance} else pads.dropLast(1).any{old->hypot(h.x-old.x,h.y-old.y)<minClearance}
                     }) {
                         mode=if(gap>.85)Mode.HOLD_HOP else Mode.HOP
-                        tr=Transfer(prev,p,mode,if(mode==Mode.HOLD_HOP)max(prev.time,e.t-.55) else launch)
+                        tr=Transfer(prev,p,mode,if(mode==Mode.HOLD_HOP)holdLaunch() else launch)
                     }
                     transfers.add(tr)
                 }

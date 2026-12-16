@@ -8,12 +8,33 @@ import kotlin.math.*
  * Silence and soft sustained audio are deliberately different states. */
 internal class AdaptiveMusicDirector(private val map:MusicMap) {
     enum class Feel { SILENCE, SOFT, MELODY, SUSTAIN, BEAT, DROP }
-    data class Decision(val feel:Feel,val family:PathStyle,val motion:Double) {
+    data class Decision(val feel:Feel,val family:PathStyle,val motion:Double,val trend:Double=0.0,val phrase:Double=0.0,val curvature:Double=1.0) {
         val guide get()=feel==Feel.SOFT || feel==Feel.MELODY || feel==Feel.SUSTAIN
         val impact get()=feel==Feel.BEAT || feel==Feel.DROP
     }
     private val notes=map.notes.sortedBy{it.time}
     private val times=notes.map{it.time}.toDoubleArray()
+    private val phrases=notes.filter{it.kind==MusicKind.PHRASE}.map{it.time}.toDoubleArray()
+    fun phraseWeight(t:Double):Double {
+        val k=phrases.binarySearch(t);if(k>=0)return 1.0
+        val i=-k-1
+        val distance=min(if(i>0)abs(t-phrases[i-1]) else Double.POSITIVE_INFINITY,
+            if(i<phrases.size)abs(t-phrases[i]) else Double.POSITIVE_INFINITY)
+        if(distance>=.65)return 0.0
+        val u=1-distance/.65
+        return u*u*(3-2*u)
+    }
+    /** Auto framing only widens gently; manual zoom remains unchanged. */
+    fun cameraScale(t:Double):Float {
+        val e=map.energyAround(t-.45,t+.45)
+        return (1.0+.045*phraseWeight(t)+.035*e.trend.coerceIn(0.0,1.0)).toFloat()
+    }
+    fun holdLaunch(a:Double,b:Double):Double {
+        val normal=max(a,b-.55)
+        val end=map.silence.filter{it.start<b && it.end>a}.maxOfOrNull{it.end}?:return normal
+        // Hold through the rest when at least a safe minimum launch window remains.
+        return if(b-end>=.26)max(normal,end) else normal
+    }
     fun at(a:Double,b:Double):Decision {
         val end=max(a,b)
         if(map.silence.any{min(end,it.end)-max(a,it.start)>=min(.10,(end-a)*.50) && min(end,it.end)>max(a,it.start)})
@@ -34,7 +55,7 @@ internal class AdaptiveMusicDirector(private val map:MusicMap) {
         val distinctMelody=local.count{it.kind==MusicKind.MELODY && it.strength>=.70}
         val articulated=local.count{it.kind!=MusicKind.PHRASE && it.strength>=.72}
         val midAttacks=local.count{it.time>a+.035 && it.time<end-.035 && it.kind!=MusicKind.PHRASE && it.strength>=.65}
-        return when {
+        val base=when {
             strong.any{it.kind==MusicKind.DROP}->Decision(Feel.DROP,PathStyle.BASS_DROP,1.0)
             strong.isNotEmpty()->Decision(Feel.BEAT,PathStyle.ZIGZAG,.95)
             frames.isNotEmpty() && (rhythm>.35 || energy>.32) && (attackRate>=4.0 || distinctMelody>=2 && energy>.52)->Decision(Feel.BEAT,PathStyle.DOUBLE_STEP,.85)
@@ -44,6 +65,10 @@ internal class AdaptiveMusicDirector(private val map:MusicMap) {
             local.any{it.kind==MusicKind.MELODY} || tonal>.24->Decision(Feel.MELODY,PathStyle.WAVE,.68)
             else->Decision(Feel.BEAT,PathStyle.DOUBLE_STEP,.80)
         }
+        val e=map.energyAround(a,end)
+        val phrase=max(phraseWeight(a),phraseWeight(end))
+        val intensity=(base.motion*(1.0+.30*e.trend.coerceIn(-.65,.65))).coerceIn(.20,1.0)
+        return base.copy(motion=intensity,trend=e.trend,phrase=phrase,curvature=(1.0+.25*phrase+.22*e.trend).coerceIn(.65,1.35))
     }
     // Reserve a continuous guide only across a soft phrase with no protected
     // accent or silence. Musical notes remain in the audio and source map.
@@ -62,6 +87,6 @@ internal class AdaptiveMusicDirector(private val map:MusicMap) {
             (map.frames.isNotEmpty() && it.kind==MusicKind.MELODY && it.strength>=.72 && (map.frameAt(it.time)?.energy?:0.0)>.25) ||
             it.strength>=.62 && it.kind in listOf(MusicKind.BASS,MusicKind.PERCUSSION,MusicKind.ATTACK))}
     }
-    fun isQuiet(t:Double)=map.frameAt(t)?.quiet==true || map.silence.any{t>it.start+.025 && t<it.end-.025}
+    fun isQuiet(t:Double)=map.quietAt(t)
     fun usable(note:MusicalNote)=!isQuiet(note.time)
 }
