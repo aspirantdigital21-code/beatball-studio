@@ -10,7 +10,7 @@ internal object MultiStemPiano {
     enum class Mode { SOLO, SELECTIVE, FULL }
     data class Selection(val stem:String,val gain:Int)
     data class Detected(val stem:String,val note:BasicPitchPiano.Note,val velocity:Int)
-    private const val CACHE_VERSION="bp04-onsetfirst-grid-v2"
+    private const val CACHE_VERSION="bp04-onsetfirst-grid-v3"
     val PITCHED=DemucsSeparator.SOURCES.filter{it!="drums"}
     private fun cache(session:DemucsSeparator.Session,stem:String,sensitivity:Int,hash:String)=
         File(session.folder,"notes-$CACHE_VERSION-$stem-$sensitivity-$hash.bin")
@@ -75,7 +75,8 @@ internal object MultiStemPiano {
             var i=0
             while(i<sorted.size){
                 var j=i+1
-                while(j<sorted.size && sorted[j].note.start-sorted[i].note.start<.045 && sorted[j].note.start<sorted[i].note.end)j++
+                val stems=hashSetOf(sorted[i].stem)
+                while(j<sorted.size && sorted[j].note.start-sorted[i].note.start<.035 && sorted[j].note.start<sorted[i].note.end && stems.add(sorted[j].stem))j++
                 result.add(sorted.subList(i,j).maxByOrNull{priority(it)}!!)
                 i=j
             }
@@ -102,7 +103,7 @@ internal object MultiStemPiano {
             val n=d.note
             val start=(n.start*44100).roundToLong().coerceIn(0,frames-1L)
             val end=(n.end*44100).roundToLong().coerceIn(start+1,frames.toLong())
-            if(end-start<1544)return@mapNotNull null
+            if(end-start<PianoMelodyCleaner.MIN_NOTE_SAMPLES)return@mapNotNull null
             val pitch=(n.pitch+octave*12).coerceIn(21,108)
             val role=when(d.stem){"bass"->PocketRole.BASS;"vocals"->PocketRole.MELODY;else->if(mode==Mode.SOLO)PocketRole.MELODY else PocketRole.HARMONY}
             val ch=when(role){PocketRole.BASS->2;PocketRole.HARMONY->1;else->0}
@@ -116,7 +117,7 @@ internal object MultiStemPiano {
             val ordered=group.groupBy{it.startSample}.values.map{it.maxByOrNull{n->n.velocity}!!}.sortedBy{it.startSample}
             ordered.mapIndexedNotNull{i,n->
                 val end=min(n.endSample,ordered.getOrNull(i+1)?.startSample?:n.endSample)
-                if(end-n.startSample<1544)null else n.copy(endSample=end)
+                if(end-n.startSample<PianoMelodyCleaner.MIN_NOTE_SAMPLES)null else n.copy(endSample=end)
             }
         }.sortedBy{it.startSample}
         require(final.isNotEmpty()){"No usable pitched notes in the selected stems"}

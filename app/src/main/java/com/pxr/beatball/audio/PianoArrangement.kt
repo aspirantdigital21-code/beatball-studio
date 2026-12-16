@@ -20,10 +20,16 @@ internal object PianoArrangement {
         val notes=chosen.mapNotNull{n->
             val a=(n.start*RATE).roundToLong().coerceIn(0,samples-1)
             val b=(n.end*RATE).roundToLong().coerceIn(a+1,samples)
-            if(b-a<RATE/35)return@mapNotNull null
+            if(b-a<PianoMelodyCleaner.MIN_NOTE_SAMPLES)return@mapNotNull null
             val p=(n.pitch+octave*12).coerceIn(21,108)
             val v=(dynamics?.velocity(n.start,n.end) ?: (35+82*n.confidence.coerceIn(0.0,1.0)).roundToInt()).coerceIn(28,120)
             PocketNote(a,b,p,v,"piano",0,PocketRole.MELODY,((p-64)/70.0).coerceIn(-.6,.6),0.0)
+        }.groupBy{it.pitch}.values.flatMap{group->
+            val ordered=group.groupBy{it.startSample}.values.map{it.maxByOrNull{n->n.velocity}!!}.sortedBy{it.startSample}
+            ordered.mapIndexedNotNull{i,n->
+                val end=min(n.endSample,ordered.getOrNull(i+1)?.startSample?:n.endSample)
+                if(end-n.startSample<PianoMelodyCleaner.MIN_NOTE_SAMPLES)null else n.copy(endSample=end)
+            }
         }.sortedBy{it.startSample}
         require(notes.isNotEmpty()){"No confident piano notes found. Try a clearer melody or raise sensitivity."}
         val times=notes.map{it.startSample.toDouble()/RATE}.distinct().toDoubleArray()

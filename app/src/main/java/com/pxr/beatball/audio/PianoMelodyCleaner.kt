@@ -5,15 +5,17 @@ import kotlin.math.*
 /** Preserve observed pitches and onsets; select a globally coherent lead
  * instead of independently taking the highest-confidence note in each chord. */
 internal object PianoMelodyCleaner {
+    const val MIN_NOTE_SECONDS=.020
+    const val MIN_NOTE_SAMPLES=882L
     fun clean(input:List<BasicPitchPiano.Note>,mono:Boolean):List<BasicPitchPiano.Note>{
-        val sorted=input.filter{it.end-it.start>=.055 && it.confidence>=.24}.sortedBy{it.start}
+        val sorted=input.filter{it.end-it.start>=MIN_NOTE_SECONDS-1e-9 && it.confidence>=.24 && (it.end-it.start>=.055 || it.confidence>=.50)}.sortedBy{it.start}
         val groups=ArrayList<List<BasicPitchPiano.Note>>()
         var i=0
         while(i<sorted.size){
             var j=i+1
-            while(j<sorted.size && sorted[j].start-sorted[i].start<.045)j++
+            while(j<sorted.size && sorted[j].start-sorted[i].start<MIN_NOTE_SECONDS-1e-9)j++
             val cluster=sorted.subList(i,j)
-            val filtered=cluster.filter{n->cluster.none{m->m.pitch==n.pitch-12 && m.confidence>n.confidence+.22 && abs(m.end-n.end)<.12}}
+            val filtered=if(mono)cluster.filter{n->cluster.none{m->m.pitch==n.pitch-12 && m.confidence>n.confidence+.22 && abs(m.end-n.end)<.12}} else cluster
             groups.add(filtered.ifEmpty{cluster});i=j
         }
         if(groups.isEmpty())return emptyList()
@@ -50,7 +52,7 @@ internal object PianoMelodyCleaner {
         path.reverse()
         return path.mapIndexedNotNull{k,n->
             val end=min(n.end,path.getOrNull(k+1)?.start?:n.end)
-            if(end-n.start<.035)null else n.copy(end=end)
+            if(end-n.start<MIN_NOTE_SECONDS-1e-9)null else n.copy(end=end)
         }
     }
     class Dynamics(pcm:AudioDecoder.Pcm){
@@ -61,13 +63,15 @@ internal object PianoMelodyCleaner {
             for(k in a until b){val x=pcm.samples[k].toDouble();sum+=x*x}
             sqrt(sum/(b-a).coerceAtLeast(1))
         }
-        private val reference=energy.sortedArray().let{if(it.isEmpty())1.0 else it[(it.lastIndex*.90).toInt()].coerceAtLeast(.0001)}
+        private val reference=energy.filter{it>.0001}.sorted().let{if(it.isEmpty())1.0 else it[(it.lastIndex*.90).toInt()].coerceAtLeast(.0001)}
         fun velocity(start:Double,end:Double):Int{
             if(energy.isEmpty())return 75
             val a=(start*100).toInt().coerceIn(0,energy.lastIndex)
-            val b=(min(end,start+.10)*100).toInt().coerceIn(a,energy.lastIndex)
-            val rms=(a..b).maxOf{energy[it]}/reference
-            return (38+73*sqrt(rms.coerceIn(0.0,1.25))).roundToInt().coerceIn(28,120)
+            val b=(ceil(min(end,start+.08)*100).toInt()-1).coerceIn(a,energy.lastIndex)
+            var total=0.0;var peak=0.0
+            for(i in a..b){total+=energy[i]*energy[i];peak=max(peak,energy[i])}
+            val rms=(.7*sqrt(total/(b-a+1))+.3*peak)/reference
+            return (28+85*sqrt(rms.coerceIn(0.0,1.20))).roundToInt().coerceIn(28,120)
         }
     }
 }

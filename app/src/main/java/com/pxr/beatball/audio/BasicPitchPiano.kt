@@ -2,8 +2,8 @@ package com.pxr.beatball.audio
 
 import android.content.Context
 import org.tensorflow.lite.Interpreter
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
+import java.io.FileInputStream
+import java.nio.channels.FileChannel
 import kotlin.math.*
 
 /** Spotify Basic Pitch ICASSP 2022 inference, with local note decoding.
@@ -16,34 +16,47 @@ internal object BasicPitchPiano {
     const val FRAMES=172
     const val PITCHES=88
     data class Note(val start:Double,val end:Double,val pitch:Int,val confidence:Double)
-    fun resample(pcm:FloatArray,rate:Int):FloatArray {
-        require(rate>0)
-        if(rate==RATE)return pcm
-        val ratio=rate.toDouble()/RATE
-        return FloatArray((pcm.size/ratio).toInt()){i->
+    /** Read model-rate samples directly from the source clock, without a full
+     * resampled copy. The same sampler backs the public resample helper. */
+    internal class ModelAudio(private val pcm:FloatArray,rate:Int) {
+        init {require(rate>0)}
+        private val ratio=rate.toDouble()/RATE
+        val size=(pcm.size/ratio).toInt()
+        fun at(i:Int):Float {
+            if(i !in 0 until size)return 0f
+            if(ratio==1.0)return pcm[i]
             val p=i*ratio
             if(ratio>=1.0){
                 val a=p.toInt();val b=ceil(p+ratio).toInt().coerceAtMost(pcm.size)
                 var sum=0.0;var weight=0.0
                 for(j in a until b){val w=(min(p+ratio,j+1.0)-max(p,j.toDouble())).coerceAtLeast(0.0);sum+=pcm[j]*w;weight+=w}
-                (sum/weight.coerceAtLeast(1e-9)).toFloat()
-            }else{
-                val a=p.toInt().coerceAtMost(pcm.lastIndex);val b=min(a+1,pcm.lastIndex)
-                (pcm[a]+(pcm[b]-pcm[a])*(p-a)).toFloat()
+                return (sum/weight.coerceAtLeast(1e-9)).toFloat()
             }
+            val a=p.toInt().coerceAtMost(pcm.lastIndex);val b=min(a+1,pcm.lastIndex)
+            return (pcm[a]+(pcm[b]-pcm[a])*(p-a)).toFloat()
         }
+    }
+    fun resample(pcm:FloatArray,rate:Int):FloatArray {
+        require(rate>0)
+        if(rate==RATE)return pcm
+        val audio=ModelAudio(pcm,rate)
+        return FloatArray(audio.size){audio.at(it)}
     }
     fun transcribe(context:Context,pcm:FloatArray,rate:Int,sensitivity:Int,check:()->Unit={},progress:(Int)->Unit={}):List<Note> = infer(context,pcm,rate,sensitivity,false,check,progress)
     fun transcribeAdvanced(context:Context,pcm:FloatArray,rate:Int,sensitivity:Int,check:()->Unit={},progress:(Int)->Unit={}):List<Note> = infer(context,pcm,rate,sensitivity,true,check,progress)
     private fun infer(context:Context,pcm:FloatArray,rate:Int,sensitivity:Int,advanced:Boolean,check:()->Unit,progress:(Int)->Unit):List<Note>{
-        val audio=resample(pcm,rate)
-        require(audio.isNotEmpty())
-        val bytes=context.assets.open("piano/nmp.tflite").use{it.readBytes()}
-        val buffer=ByteBuffer.allocateDirect(bytes.size).order(ByteOrder.nativeOrder()).apply{put(bytes);rewind()}
+        val audio=ModelAudio(pcm,rate)
+        require(audio.size>0)
+        val buffer=context.assets.openFd("piano/nmp.tflite").use{asset->
+            FileInputStream(asset.fileDescriptor).channel.use{channel->
+                channel.map(FileChannel.MapMode.READ_ONLY,asset.startOffset,asset.declaredLength)
+            }
+        }
         val count=ceil(audio.size.toDouble()/HOP).toInt()
         val activation=Array(count){FloatArray(PITCHES)}
         val onsets=Array(count){FloatArray(PITCHES)}
-        val used=FloatArray(count)
+        val used=BooleanArray(count)
+        val contourEvidence=if(advanced)Array(count){ByteArray(PITCHES)} else null
         // 30-frame overlap; use central frames and an absolute sample clock.
         val stride=(FRAMES-30)*HOP
         Interpreter(buffer,Interpreter.Options().setNumThreads(2)).use{model->
@@ -58,22 +71,29 @@ internal object BasicPitchPiano {
             var origin=-15*HOP
             while(origin<audio.size){
                 check()
-                for(i in 0 until WINDOW)input[0][i][0]=audio.getOrElse(origin+i){0f}
+                for(i in 0 until WINDOW)input[0][i][0]=audio.at(origin+i)
                 model.runSignature(mapOf<String,Any>(inputName to input), mutableMapOf<String,Any>("note" to note,"onset" to onset,"contour" to contour),key)
                 for(f in 15 until FRAMES-15){
                     val index=((origin+f*HOP).toDouble()/HOP).roundToInt()
                     if(index !in 0 until count)continue
-                    val weight=1f
-                    for(p in 0 until PITCHES){activation[index][p]+=note[0][f][p]*weight;onsets[index][p]+=onset[0][f][p]*weight}
-                    used[index]+=weight
+                    check(!used[index]){"Basic Pitch duplicate frame"}
+                    note[0][f].copyInto(activation[index])
+                    onset[0][f].copyInto(onsets[index])
+                    contourEvidence?.get(index)?.let{e->
+                        for(p in 0 until PITCHES){
+                            val k=3*p
+                            e[p]=(255f*max(contour[0][f][k],max(contour[0][f][k+1],contour[0][f][k+2])).coerceIn(0f,1f)).roundToInt().toByte()
+                        }
+                    }
+                    used[index]=true
                 }
                 origin+=stride
                 progress((100L*origin.coerceAtLeast(0)/audio.size).toInt().coerceIn(0,100))
             }
         }
-        require(used.all{it>0f}){"Basic Pitch frame coverage gap"}
-        for(i in 0 until count)if(used[i]>1f)for(p in 0 until PITCHES){activation[i][p]/=used[i];onsets[i][p]/=used[i]}
-        return if(advanced)PianoPosteriorDecoder.decode(activation,onsets,audio.size.toDouble()/RATE,sensitivity) else decode(activation,onsets,audio.size.toDouble()/RATE,sensitivity)
+        require(used.all{it}){"Basic Pitch frame coverage gap"}
+        val duration=pcm.size.toDouble()/rate
+        return if(advanced)PianoPosteriorDecoder.decode(activation,onsets,duration,sensitivity,contourEvidence,check) else decode(activation,onsets,duration,sensitivity)
     }
     fun decode(note:Array<FloatArray>,onset:Array<FloatArray>,duration:Double,sensitivity:Int):List<Note>{
         require(note.size==onset.size)

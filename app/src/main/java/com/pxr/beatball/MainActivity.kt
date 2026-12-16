@@ -1411,7 +1411,7 @@ class MainActivity : AppCompatActivity() {
                     val ctx=currentCoroutineContext()
                     val pcm=AudioDecoder.decode(this@MainActivity,uri,startSeconds=a,portionSeconds=b-a)
                     val focused=PianoHarmonicFocus.filter(pcm,focus){ctx.ensureActive()}
-                    val raw=BasicPitchPiano.transcribe(this@MainActivity,focused.samples,focused.sampleRate,sensitivity,{ctx.ensureActive()}){percent->
+                    val raw=BasicPitchPiano.transcribeAdvanced(this@MainActivity,focused.samples,focused.sampleRate,sensitivity,{ctx.ensureActive()}){percent->
                         runOnUiThread{if(progress.isShowing)progress.setMessage("Extracting musical notes: "+percent+"%")}
                     }
                     pcm to PianoArrangement.arrange(raw,pcm.samples.size.toDouble()/pcm.sampleRate,mode,octave,focused)

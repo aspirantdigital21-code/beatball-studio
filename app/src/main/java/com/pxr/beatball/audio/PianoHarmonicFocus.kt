@@ -13,26 +13,33 @@ internal object PianoHarmonicFocus {
         val count=(audio.size+hop-1)/hop+1
         val half=n/2+1
         val win=FloatArray(n){(.5-.5*cos(2*PI*it/n)).toFloat()}
-        val magnitudes=Array(count){FloatArray(half)}
+        // Nine-frame rolling complex spectrum cache: exactly one forward
+        // FFT per frame, bounded scratch regardless of track duration.
+        val slots=9
+        val cacheRe=Array(slots){FloatArray(n)}
+        val cacheIm=Array(slots){FloatArray(n)}
+        val magnitudes=Array(slots){FloatArray(half)}
+        val tags=IntArray(slots){-1}
         val re=FloatArray(n);val im=FloatArray(n)
         fun spectrum(i:Int){
+            val slot=i%slots
+            if(tags[slot]==i)return
+            val r=cacheRe[slot];val m=cacheIm[slot]
             val start=i*hop-n/2
-            for(k in 0 until n){re[k]=audio.getOrElse(start+k){0f}*win[k];im[k]=0f}
-            Fft.transform(re,im)
-        }
-        for(i in 0 until count){
-            if(i%16==0)check()
-            spectrum(i)
-            for(k in 0 until half)magnitudes[i][k]=hypot(re[k],im[k])
+            for(k in 0 until n){r[k]=audio.getOrElse(start+k){0f}*win[k];m[k]=0f}
+            Fft.transform(r,m)
+            for(k in 0 until half)magnitudes[slot][k]=hypot(r[k],m[k])
+            tags[slot]=i
         }
         val out=FloatArray(audio.size);val weight=FloatArray(audio.size)
         val timeValues=FloatArray(9);val freqValues=FloatArray(13)
         for(i in 0 until count){
             if(i%8==0)check()
-            spectrum(i)
+            for(j in max(0,i-4)..min(count-1,i+4))spectrum(j)
+            cacheRe[i%slots].copyInto(re);cacheIm[i%slots].copyInto(im)
             for(k in 0 until half){
-                for(j in timeValues.indices)timeValues[j]=magnitudes[(i+j-4).coerceIn(0,count-1)][k]
-                for(j in freqValues.indices)freqValues[j]=magnitudes[i][(k+j-6).coerceIn(0,half-1)]
+                for(j in timeValues.indices)timeValues[j]=magnitudes[(i+j-4).coerceIn(0,count-1)%slots][k]
+                for(j in freqValues.indices)freqValues[j]=magnitudes[i%slots][(k+j-6).coerceIn(0,half-1)]
                 timeValues.sort();freqValues.sort()
                 val harmonic=timeValues[4].toDouble()
                 val percussion=freqValues[6].toDouble()
