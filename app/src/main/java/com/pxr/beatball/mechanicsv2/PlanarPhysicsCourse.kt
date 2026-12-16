@@ -17,7 +17,10 @@ internal class PlanarPhysicsCourse private constructor(
     data class Transfer(val a:Pad,val b:Pad,val mode:Mode,val launch:Double,val bend:Double=.12,val entryAngle:Double?=null,val exitAngle:Double?=null,val entrySpeed:Double=0.0,val exitSpeed:Double=0.0) {
         val length get()=hypot(b.x-a.x,b.y-a.y)
         val powered get()=mode in setOf(Mode.HINGE,Mode.ROTARY,Mode.ELEVATOR,Mode.CONVEYOR,Mode.WHEEL)
-        fun progress(t:Double)=((t-launch)/(b.time-launch)).coerceIn(0.0,1.0)
+        // A long musical interval is a hold plus a finite ballistic flight, not a
+        // many-metre leap. The score contact time remains exactly b.time.
+        val flightLaunch get()=if(mode==Mode.HOP || mode==Mode.HOLD_HOP)max(launch,b.time-.85) else launch
+        fun progress(t:Double)=((t-flightLaunch)/(b.time-flightLaunch)).coerceIn(0.0,1.0)
         fun curveAt(q:Double):Point {
             val dx=b.x-a.x;val dy=b.y-a.y
             val side=bend*sin(PI*q).pow(2)
@@ -35,7 +38,7 @@ internal class PlanarPhysicsCourse private constructor(
             val dx=b.x-a.x;val dy=b.y-a.y
             val midX=(a.x+b.x)*.5;val midY=(a.y+b.y)*.5
             val half=length*.5
-            val dt=b.time-launch
+            val dt=b.time-flightLaunch
             return when(mode){
                 Mode.HINGE -> {
                     // Horizontal hinged swing arm about a fixed floor pivot.
@@ -227,13 +230,14 @@ internal class PlanarPhysicsCourse private constructor(
                         gap>1.0->Mode.HOLD_HOP
                         else->Mode.HOP
                     }
+                    if(mode==Mode.HOP && span>.85)mode=Mode.HOLD_HOP
                     var tr=Transfer(prev,p,mode,if(mode==Mode.HOLD_HOP)max(prev.time,e.t-.55) else launch,if(mode==Mode.CURVED_ROLL) min(.32,length*.18) else .12)
                     // Reject swept powered excursions near other contact pads.
                     if((tr.powered || tr.mode==Mode.CURVED_ROLL) && (1..39).any{k->
                         val h=tr.center(tr.launch+(p.time-tr.launch)*k/40)
                         if(director!=null) route.indices.any{j->j!=i-1 && j!=i && hypot(h.x-route[j].x,h.y-route[j].y)<minClearance} else pads.dropLast(1).any{old->hypot(h.x-old.x,h.y-old.y)<minClearance}
                     }) {
-                        mode=if(gap>1.0)Mode.HOLD_HOP else Mode.HOP
+                        mode=if(gap>.85)Mode.HOLD_HOP else Mode.HOP
                         tr=Transfer(prev,p,mode,if(mode==Mode.HOLD_HOP)max(prev.time,e.t-.55) else launch)
                     }
                     transfers.add(tr)

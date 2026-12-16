@@ -763,7 +763,7 @@ class FilamentStage(
                     val obstacles = collisionIndices(i).mapNotNull { wallContacts[it] }
                     val previous = wallGuides.getOrNull(i-1)
                     val extra=nearby(i)
-                    val safe = !travel.refined || (0..128).all { k ->
+                    val safe = (0..128).all { k ->
                         val p = travel.point(k/128f)
                         val q=PadContact.Point(p.x,p.y)
                         obstacles.all { it.clearance(q) >= -0.002f } &&
@@ -780,25 +780,47 @@ class FilamentStage(
             // Preserve the previous launch derivative so a repaired arrival cannot
             // break an already-corrected pad rebound. Unsolved joints are explicit.
             var guideMatched=0;var guideUnresolved=0
+            fun unresolved(i:Int,type:String,position:Float,velocity:Float){
+                guideUnresolved++
+                if(guideUnresolved<=16)android.util.Log.w("BeatBallCourse","unresolvedJoint index=$i time=${tl.beats[i]} type=$type positionError=$position velocityError=$velocity; exact anchors retained")
+            }
             for(i in 1 until realisticGuides.size){
                 val travel=realisticGuides[i]?:continue
                 val wanted=travel.entryVelocity
                 val preceding=realisticGuides[i-1]
                 if(preceding!=null){
-                    val v=preceding.exitVelocity
-                    if(hypot(v.x-wanted.x,v.y-wanted.y)<.05f)guideMatched++ else guideUnresolved++
+                    val result=ContactRebound.joinGuides(preceding,travel)
+                    if(result!=null){
+                        realisticGuides[i-1]=result.first;realisticGuides[i]=result.second;guideMatched++
+                    }else{
+                        val j=ContactRebound.joint(preceding,travel)
+                        unresolved(i,"guide-to-guide",j.positionError,j.velocityError)
+                    }
                     continue
                 }
                 val dt=tl.beats[i]-tl.beats[i-1]
                 val f=wallFlights[i-1]
                 val v=ContactRebound.velocity(f,dt,true)
-                if(hypot(v.x-wanted.x,v.y-wanted.y)<.05f){guideMatched++;continue}
+                val end=f.at(1f);val start=travel.at(0f)
+                val positionError=hypot(hypot(end.x-start.x,end.y-start.y),end.z)
+                val velocityError=hypot(v.x-wanted.x,v.y-wanted.y)
+                if(positionError>.002f){unresolved(i,"flight-to-guide-position",positionError,velocityError);continue}
+                if(velocityError<.05f && f.checked && f.depth==0f){guideMatched++;continue}
                 val corrected=ContactRebound.matchBoundary(f,dt,ContactRebound.Velocity(wanted.x,wanted.y),true,
                     collisionIndices(i-1).mapNotNull{wallContacts[it]},wallGuides.getOrNull(i-2),nearby(i-1))
                 if(corrected!=null){wallFlights[i-1]=corrected;kinds[i-1]=CourseDiagnostics.FlightKind.CHECKED_FALLBACK;guideMatched++}
-                else guideUnresolved++
+                else unresolved(i,"flight-to-guide",positionError,velocityError)
             }
-            android.util.Log.i("BeatBallCourse","guideEntryMatched=$guideMatched guideEntryUnresolved=$guideUnresolved")
+            // Every adjacent interval shares the exact musical anchor. Recheck
+            // after reprofiling so a changed neighbour cannot hide a discontinuity.
+            var positionFailures=0
+            for(i in 1 until wallFlights.size){
+                val a=realisticGuides[i-1]?.at(1f)?.let{PadContact.Point(it.x,it.y)}?:wallFlights[i-1].at(1f)
+                val b=realisticGuides[i]?.at(0f)?.let{PadContact.Point(it.x,it.y)}?:wallFlights[i].at(0f)
+                if(hypot(hypot(a.x-b.x,a.y-b.y),a.z-b.z)>.002f)positionFailures++
+            }
+            if(positionFailures>0)android.util.Log.e("BeatBallCourse","unresolvedPositionJoints=$positionFailures")
+            android.util.Log.i("BeatBallCourse","guideEntryMatched=$guideMatched guideEntryUnresolved=$guideUnresolved positionFailures=$positionFailures")
             var angle = 0f
             var omega: Float? = null
             realisticSpins = Array(max(0,n-1)) { i ->

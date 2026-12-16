@@ -106,7 +106,7 @@ internal object RealisticMotion {
     /** Distance-parametrized guide, with a mild acceleration along the cleared contact path. */
     class GuideTravel(private val guide: WallMechanics.Guide, private val radius: Float,
                       lowerBore: Boolean = true, refineLadder: Boolean = true,
-                      private val seconds:Float=0.7f,
+                      val seconds:Float=0.7f,
                       private val incoming:Velocity?=null, private val outgoing:Velocity?=null) {
         val offset = if (lowerBore) pipeOffset(guide,radius) else 0f
         val refinedLadder = refineLadder && guide.motion==Motion.LADDER
@@ -166,6 +166,21 @@ internal object RealisticMotion {
         val exitVelocity get()=Velocity(endTangent.x*m1*mean,endTangent.y*m1*mean)
         val boundaryMatched get()=(incoming==null || hypot(incoming.x-entryVelocity.x,incoming.y-entryVelocity.y)<.05f) &&
             (outgoing==null || hypot(outgoing.x-exitVelocity.x,outgoing.y-exitVelocity.y)<.05f)
+        fun withBoundary(entry:Velocity,exit:Velocity):GuideTravel =
+            GuideTravel(guide,radius,lowerBore=offset>0f,refineLadder=refinedLadder,seconds=seconds,incoming=entry,outgoing=exit)
+
+        fun measuredVelocity(end:Boolean):Velocity {
+            val du=.001f
+            val a=at(if(end)1f-du else 0f)
+            val b=at(if(end)1f else du)
+            return Velocity((b.x-a.x)/(du*duration),(b.y-a.y)/(du*duration))
+        }
+        fun peakSpeed():Float {
+            var peak=max(hypot(entryVelocity.x,entryVelocity.y),hypot(exitVelocity.x,exitVelocity.y))
+            var prev=at(0f)
+            for(i in 1..128){val next=at(i/128f);peak=max(peak,next.distance(prev)*128f/duration);prev=next}
+            return peak
+        }
         fun distance(u: Float): Float {
             val v=u.coerceIn(0f,1f)
             if(v==0f)return 0f

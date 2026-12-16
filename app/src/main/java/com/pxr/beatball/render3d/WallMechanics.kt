@@ -12,7 +12,9 @@ internal object WallMechanics {
     const val RAIL_OFFSET = 0.105f
     const val LADDER_OFFSET = 0.22f
 
-    data class Point(val x: Float, val y: Float)
+    data class Point(val x: Float, val y: Float) {
+        fun distance(other:Point)=hypot(x-other.x,y-other.y)
+    }
 
     class Guide(
         val motion: Motion, val index: Int, val a: Point, val b: Point,

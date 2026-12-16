@@ -58,6 +58,32 @@ internal object ContactRebound {
         return Pass(candidates,corrected,unresolved)
     }
 
+    data class Joint(val positionError:Float,val velocityError:Float) {
+        val continuous get()=positionError<=.002f && velocityError<=.05f
+    }
+    fun joint(left:RealisticMotion.GuideTravel,right:RealisticMotion.GuideTravel):Joint {
+        val a=left.exitVelocity;val b=right.entryVelocity
+        return Joint(left.at(1f).distance(right.at(0f)),hypot(a.x-b.x,a.y-b.y))
+    }
+    /** Reprofile only the shared derivative, retaining the outer derivatives.
+     * A sharp bend is not a continuous unpowered joint; never pretend it is. */
+    fun joinGuides(left:RealisticMotion.GuideTravel,right:RealisticMotion.GuideTravel):Pair<RealisticMotion.GuideTravel,RealisticMotion.GuideTravel>? {
+        val before=joint(left,right)
+        if(before.continuous)return left to right
+        if(before.positionError>.002f)return null
+        val a=left.exitVelocity;val b=right.entryVelocity
+        val sa=hypot(a.x,a.y);val sb=hypot(b.x,b.y)
+        if(sa<.05f || sb<.05f)return null
+        val speed=min(sa,sb)
+        val av=RealisticMotion.Velocity(a.x/sa*speed,a.y/sa*speed)
+        val bv=RealisticMotion.Velocity(b.x/sb*speed,b.y/sb*speed)
+        if(hypot(av.x-bv.x,av.y-bv.y)>.035f)return null
+        val l=left.withBoundary(left.entryVelocity,av)
+        val r=right.withBoundary(bv,right.exitVelocity)
+        if(!l.boundaryMatched || !r.boundaryMatched || !joint(l,r).continuous || l.peakSpeed()>20f || r.peakSpeed()>20f)return null
+        return l to r
+    }
+
     /** Match a continuous guide joint without modifying the opposite derivative.
      * Authored cubic fallback, not a constant-gravity flight. */
     fun matchBoundary(f:PadContact.Flight,dt:Double,desired:Velocity,atEnd:Boolean,
