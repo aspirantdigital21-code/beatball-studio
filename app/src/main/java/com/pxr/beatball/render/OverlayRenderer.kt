@@ -10,10 +10,13 @@ data class OverlayConfig(
     val title: String = "",
     val subtitle: String = "",
     val showProgress: Boolean = false,
-    val showCounter: Boolean = false
+    val showCounter: Boolean = false,
+    val guessSong: Boolean = false,
+    val creator: String = ""
 )
 
 class OverlayRenderer {
+    private val challenge = GuessSongOverlay()
     private val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
     private val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -37,9 +40,14 @@ class OverlayRenderer {
         c: Canvas, w: Int, h: Int, t: Double, duration: Double,
         beatIndex: Int, pulse: Double, accent: Int, config: OverlayConfig,
         section: Int = 0, sectionCount: Int = 1,
-        instrument: Instrument? = null, sectionAge: Double = 9.0
+        instrument: Instrument? = null, sectionAge: Double = 9.0,
+        presentationTime: Double = t
     ) {
         if (!config.enabled || w <= 0 || h <= 0) return
+        if (config.guessSong) {
+            challenge.draw(c, w, h, presentationTime, duration, pulse, config.title, config.creator)
+            return
+        }
         val unit = w / 1080f
 
         val cleanTitle=config.title.trim()
