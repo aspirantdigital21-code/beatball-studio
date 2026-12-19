@@ -280,7 +280,7 @@ class BeatView(
         val captureTime=lastSceneTime ?: if(active)com.pxr.beatball.audio.AudioTiming.sceneTime(time()+offset,totalDuration) else intro
         val fb = fallback2d
         if (fb != null) {
-            fb.renderer.draw(Canvas(bitmap),width,height,captureTime,active, if(active) time() else 0.0)
+            fb.renderer.draw(Canvas(bitmap),width,height,captureTime,active)
             return bitmap
         }
         var owned:FilamentStage?=null
@@ -308,7 +308,7 @@ class BeatView(
         if (headless != null) {
             try {
                 headless.renderToBitmap(captureTime,active,bitmap,System.nanoTime())
-                hudView.drawAt(Canvas(bitmap),captureTime, if(active) time() else 0.0)
+                hudView.drawAt(Canvas(bitmap),captureTime)
                 return bitmap
             } catch(e:Exception){bitmap.recycle();android.util.Log.e("BeatBallCapture","Capture failed",e);return null}
             finally {headless.destroy()}
@@ -339,9 +339,9 @@ class BeatView(
         override fun onDraw(canvas: Canvas) {
             if(fallback2d!=null)return
             val t=lastSceneTime ?: if(started())com.pxr.beatball.audio.AudioTiming.sceneTime(time()+offset,totalDuration) else intro
-            drawAt(canvas,t, if(started()) time() else 0.0)
+            drawAt(canvas,t)
         }
-        fun drawAt(canvas:Canvas,t:Double,presentationTime:Double){
+        fun drawAt(canvas:Canvas,t:Double){
             val timeline=currentTimeline
             if(timeline.beats.size<2 || width<=0 || height<=0)return
             val score = timeline.score
@@ -364,7 +364,7 @@ class BeatView(
                 canvas, width, height, t, dur, bi, pulse, activeAccent,
                 overlayConfig.copy(title = effectiveTitle),
                 section = section, sectionCount = sectionCount,
-                instrument = inst, sectionAge = sectionAge, presentationTime = presentationTime
+                instrument = inst, sectionAge = sectionAge
             )
         }
     }
@@ -373,9 +373,7 @@ class BeatView(
         val renderer = Renderer()
         override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) { renderer.resize(w, h) }
         override fun onDraw(canvas: Canvas) {
-            val active = started()
-            val mediaTime = if (active) time() else 0.0
-            renderer.draw(canvas, width, height, if (active) mediaTime + offset else intro, active, mediaTime)
+            renderer.draw(canvas, width, height, if (started()) time() + offset else intro, started())
             if (playing()) postInvalidateOnAnimation()
         }
     }

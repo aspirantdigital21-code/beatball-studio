@@ -112,12 +112,6 @@ class SettingsStore(context: Context) {
     var zoom: Int
         get() = prefs.getInt("zoom", 25).coerceIn(0,50)
         set(value) { prefs.edit().putInt("zoom", value).apply() }
-    var guessSongOverlay: Boolean
-        get() = prefs.getBoolean("guessSongOverlay", false)
-        set(value) { prefs.edit().putBoolean("guessSongOverlay", value).apply() }
-    var overlayCreator: String
-        get() = prefs.getString("overlayCreator", "") ?: ""
-        set(value) { prefs.edit().putString("overlayCreator", value).apply() }
     var overlayTitle: String
         get() = prefs.getString("overlayTitle", "") ?: ""
         set(value) { prefs.edit().putString("overlayTitle", value).apply() }

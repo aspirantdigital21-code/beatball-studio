@@ -319,11 +319,10 @@ object VideoExporter {
                     hud.draw(
                         canvas, req.width, req.height, t, safeDuration, bi, pulse, activeAccent,
                         req.overlayConfig.copy(title = effectiveTitle),
-                        section = sec, sectionCount = secCount, instrument = inst, sectionAge = secAge,
-                        presentationTime = frame.toDouble() / req.fps
+                        section = sec, sectionCount = secCount, instrument = inst, sectionAge = secAge
                     )
                 } else {
-                    fallback2d?.draw(canvas, req.width, req.height, t, started = true, presentationTime = frame.toDouble() / req.fps)
+                    fallback2d?.draw(canvas, req.width, req.height, t, started = true)
                 }
                 // Upload on isolated EGL thread with exact 60fps presentation timestamp
                 val upload=eglExec.submit { egl.drawBitmap(bitmap,ptsNs) }

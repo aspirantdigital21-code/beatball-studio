@@ -100,17 +100,17 @@ class Renderer {
         plannedLooks = timeline.score?.plan?.scenes?.map { PlannedLook(it, theme) }.orEmpty()
     }
 
-    fun draw(c: Canvas, w: Int, h: Int, t: Double, started: Boolean, presentationTime: Double = t) {
+    fun draw(c: Canvas, w: Int, h: Int, t: Double, started: Boolean) {
         val layer = if (filterPaint.colorFilter != null) {
             c.saveLayer(0f, 0f, w.toFloat(), h.toFloat(), filterPaint)
         } else {
             c.save()
         }
-        drawScene(c, w, h, t, started, presentationTime)
+        drawScene(c, w, h, t, started)
         c.restoreToCount(layer)
     }
 
-    private fun drawScene(c: Canvas, w: Int, h: Int, t: Double, started: Boolean, presentationTime: Double) {
+    private fun drawScene(c: Canvas, w: Int, h: Int, t: Double, started: Boolean) {
         if(w<=0 || h<=0) return
         if(timeline.beats.size<2) {
             val id=backgroundOverride ?: theme.background
@@ -293,7 +293,7 @@ class Renderer {
             c, w, h, t, dur, bi, pulse, activeAccent,
             overlayConfig.copy(title = effectiveTitle),
             section = section, sectionCount = sectionCount,
-            instrument = inst, sectionAge = sectionAge, presentationTime = presentationTime
+            instrument = inst, sectionAge = sectionAge
         )
     }
 }

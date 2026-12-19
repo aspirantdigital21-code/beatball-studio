@@ -304,7 +304,7 @@ class MainActivity : AppCompatActivity() {
             sync()
         }
         beatView.offset=settings.syncOffsetMs/1000.0; beatView.zoom=if(settings.studioOptions.physicsV2.manualZoom) settings.manualZoomPercent/100f else .75f+settings.zoom*.01f; beatView.trailLength=settings.trail
-        beatView.overlayConfig = OverlayConfig(title = settings.overlayTitle, guessSong = settings.guessSongOverlay, creator = settings.overlayCreator)
+        beatView.overlayConfig = OverlayConfig(title = settings.overlayTitle, showProgress=false, showCounter=false)
         beatView.setTheme(ThemeRegistry.find(settings.themeId))
         beatView.setPresetSelection(settings.presetSelection())
         applySessionOptions()
@@ -659,36 +659,12 @@ class MainActivity : AppCompatActivity() {
                 override fun afterTextChanged(s: Editable?) {
                     val txt = s?.toString().orEmpty()
                     settings.overlayTitle = txt
-                    beatView.overlayConfig = beatView.overlayConfig.copy(title = txt)
+                    beatView.overlayConfig = OverlayConfig(title = txt, showProgress=false, showCounter=false)
                 }
             })
         }
         brandingPage.addView(TextView(this).apply { text="Video header name (blank hides header)" })
         brandingPage.addView(titleInput, LinearLayout.LayoutParams(-1, -2))
-        brandingPage.addView(Switch(this).apply {
-            text = "Guess the Song • cinematic challenge"
-            isChecked = settings.guessSongOverlay
-            setOnCheckedChangeListener { _, checked ->
-                settings.guessSongOverlay = checked
-                beatView.overlayConfig = beatView.overlayConfig.copy(guessSong = checked)
-            }
-        })
-        brandingPage.addView(TextView(this).apply {
-            text = "Use the header above as the secret answer. Reveal at 9 seconds (earlier for short clips). Leave creator blank to hide branding."
-        })
-        brandingPage.addView(EditText(this).apply {
-            hint = "Creator / @handle (optional)"
-            isSingleLine = true
-            setText(settings.overlayCreator)
-            addTextChangedListener(object : TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
-                override fun afterTextChanged(s: Editable?) {
-                    settings.overlayCreator = s?.toString().orEmpty()
-                    beatView.overlayConfig = beatView.overlayConfig.copy(creator = settings.overlayCreator)
-                }
-            })
-        }, LinearLayout.LayoutParams(-1, -2))
         pathRow.addView(TextView(this).apply { setText(R.string.path_style) },LinearLayout.LayoutParams(dp(105),-2))
         val spinner=com.pxr.beatball.ui.SelectedSpinner(this).apply {
             pickerTitle="Path style"
@@ -2519,10 +2495,6 @@ class MainActivity : AppCompatActivity() {
 
     private fun startMp4Export(targetUri: Uri? = null) {
         if (!ready || ExportController.isRunning) return
-        if (beatView.overlayConfig.guessSong && beatView.overlayConfig.title.isBlank()) {
-            Toast.makeText(this, "Enter the secret song title in Branding before rendering", Toast.LENGTH_LONG).show()
-            return
-        }
         if(!beatView.physicsV2Ready()) { Toast.makeText(this,beatView.physicsV2Status(),Toast.LENGTH_LONG).show();return }
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
