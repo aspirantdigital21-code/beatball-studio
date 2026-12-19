@@ -23,10 +23,12 @@ internal object StudioCodec {
                 w.enum("finish",WallFinish.GOLD),w.optInt("color",0xffffdf9a.toInt()),w.optInt("size",100),w.optInt("opacity",85),
                 w.optInt("rotation"),w.optInt("tracking"),w.optInt("spacing",100),w.optInt("glow",40),w.optBoolean("reactive",true)),
             PhysicsOptions(v.optBoolean("enabled",false),v.optBoolean("rails",true),v.optBoolean("hinges",true),v.optBoolean("advanced",false),v.optBoolean("rotary",false),v.optBoolean("machines",false),v.optBoolean("steady",false),v.optBoolean("musicSync",false),v.optBoolean("compact",false),v.optBoolean("musicFirst",false),v.enum("musicMode",MusicMode.COMBINED),v.optInt("noteSensitivity",75).coerceIn(0,100),v.optBoolean("manualZoom",false),v.optBoolean("adaptiveMusic",false)),
-            LightingCatalog.normalize(j.optString("lightingPreset",LightingCatalog.AUTO)))
+            LightingCatalog.normalize(j.optString("lightingPreset",LightingCatalog.AUTO)),
+            LightFxCatalog.normalize(j.optString("lightFx",LightFxCatalog.OFF)),j.optInt("lightFxStrength",70).coerceIn(0,100))
     }.getOrDefault(StudioOptions())
     fun encode(o:StudioOptions):String = JSONObject().apply {
         put("lightingPreset",LightingCatalog.normalize(o.lightingPreset))
+        put("lightFx",LightFxCatalog.normalize(o.lightFx));put("lightFxStrength",o.lightFxStrength.coerceIn(0,100))
         put("physicsV2",JSONObject().apply { put("enabled",o.physicsV2.enabled);put("rails",o.physicsV2.rails);put("hinges",o.physicsV2.hinges);put("advanced",o.physicsV2.advanced);put("rotary",o.physicsV2.rotary);put("machines",o.physicsV2.machines);put("steady",o.physicsV2.steady);put("musicSync",o.physicsV2.musicSync);put("compact",o.physicsV2.compact);put("musicFirst",o.physicsV2.musicFirst);put("musicMode",o.physicsV2.musicMode.name);put("noteSensitivity",o.physicsV2.noteSensitivity);put("manualZoom",o.physicsV2.manualZoom);put("adaptiveMusic",o.physicsV2.adaptiveMusic) })
         put("camera",JSONObject().apply { with(o.camera) {
             put("angle",angle.name);put("yaw",yaw);put("pitch",pitch);put("roll",roll);put("frame",autoFrame)

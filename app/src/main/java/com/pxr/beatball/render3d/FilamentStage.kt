@@ -193,6 +193,11 @@ class FilamentStage(
     private var clearPipeLook = false
     private val headlessLighting = headlessWidth > 0 && headlessHeight > 0
     private var lightingProfile: StudioLighting.Profile? = null
+    private var lightFxMaterial: Material? = null
+    private var lightFxInstance: MaterialInstance? = null
+    private var lightFxEntity = 0
+    private var lightFxPoint = 0
+    private var lightFxVisible = false
     private var realisticGuides = emptyArray<RealisticMotion.GuideTravel?>()
     private var realisticSpins = emptyArray<RealisticMotion.Spin>()
     private val wallBall = FloatArray(3)
@@ -589,9 +594,13 @@ class FilamentStage(
     fun setStudioOptions(value:StudioOptions) {
         if(value==studioOptions) return
         val rebuildPhysics=studioOptions.physicsV2.copy(manualZoom=false)!=value.physicsV2.copy(manualZoom=false)
-        val lightingOnly=value.copy(lightingPreset=studioOptions.lightingPreset)==studioOptions
+        val lightingOnly=value.copy(lightingPreset=studioOptions.lightingPreset,
+            lightFx=studioOptions.lightFx,lightFxStrength=studioOptions.lightFxStrength)==studioOptions
         studioOptions=value
-        if(lightingOnly) return // no physics or decor rebuild for lighting changes
+        if(lightingOnly) {
+            if(com.pxr.beatball.theme.styles.LightFxCatalog.find(value.lightFx)==null || value.lightFxStrength<=0) hideLightFx()
+            return // effects never rebuild physics or decor
+        }
         decorDirty=true
         if(rebuildPhysics) buildWallLayout(timeline)
         customPropChoices=when(value.props.mode) {
@@ -1206,6 +1215,68 @@ class FilamentStage(
         return profile
     }
 
+    private fun hideLightFx() {
+        if(lightFxVisible) {
+            scene.removeEntity(lightFxEntity)
+            scene.removeEntity(lightFxPoint)
+            lightFxVisible=false
+        }
+    }
+    private fun updateLightFx(t:Double,pulse:Float,centerX:Float,centerY:Float,
+        bx:Float,by:Float,bz:Float,radius:Float,hasBall:Boolean) {
+        val fx=com.pxr.beatball.theme.styles.LightFxCatalog.find(studioOptions.lightFx)
+        val strength=studioOptions.lightFxStrength.coerceIn(0,100)/100f
+        if(fx==null || strength<=0f || (fx.ballLocal && !hasBall)) {hideLightFx();return}
+        if(lightFxEntity==0) {
+            val mat=loadMaterial("materials/light_fx.filamat")
+            lightFxMaterial=mat
+            val mi=mat.createInstance()
+            lightFxInstance=mi
+            lightFxEntity=createRenderable(meshWall,mi,false,false)
+            lightFxPoint=EntityManager.get().create()
+            engine.transformManager.create(lightFxPoint)
+            LightManager.Builder(LightManager.Type.POINT)
+                .color(1f,1f,1f).intensity(0f).falloff(3.5f).castShadows(false)
+                .build(engine,lightFxPoint)
+        }
+        val time=if(t.isFinite()) t.coerceAtLeast(0.0)*fx.speed else 0.0
+        val beat=if(pulse.isFinite()) pulse.coerceIn(0f,1f) else 0f
+        val mi=requireNotNull(lightFxInstance)
+        val col=fx.primary
+        val alt=fx.secondary
+        mi.setParameter("fx",fx.mode.toFloat(),(time%600.0).toFloat(),beat,strength*0.92f)
+        mi.setParameter("primary",srgb(Color.red(col)),srgb(Color.green(col)),srgb(Color.blue(col)))
+        mi.setParameter("secondary",srgb(Color.red(alt)),srgb(Color.green(alt)),srgb(Color.blue(alt)))
+        if(fx.ballLocal) {
+            val half=(radius*4.3f).coerceIn(.80f,2.4f)
+            // Behind the marble center: opaque geometry depth-occludes the light pattern.
+            setTransform(lightFxEntity,bx,by,bz-radius*.65f,0f,0f,0f,half/36f,half/36f,1f)
+        } else {
+            // World-space emissive projection in front of the wall and behind hardware.
+            setTransform(lightFxEntity,centerX,centerY,.025f,0f,0f,0f,4.8f/36f,6.8f/36f,1f)
+        }
+        val phase=(time%600.0).toFloat()
+        val lx=if(fx.ballLocal) bx+cos(phase)*radius*2.1f else centerX+sin(phase*.8f)*2.1f
+        val ly=if(fx.ballLocal) by+sin(phase)*radius*2.1f else centerY+cos(phase*.6f)*2.8f
+        setTransform(lightFxPoint,lx,ly,if(fx.ballLocal) bz+.55f else Z_PAD_FRONT+.8f,0f,0f,0f,1f,1f,1f)
+        val lm=engine.lightManager
+        val inst=lm.getInstance(lightFxPoint)
+        if(inst!=0) {
+            val mix=(sin(phase*.65f)*.5f+.5f)
+            lm.setColor(inst,
+                srgb(Color.red(col))*(1f-mix)+srgb(Color.red(alt))*mix,
+                srgb(Color.green(col))*(1f-mix)+srgb(Color.green(alt))*mix,
+                srgb(Color.blue(col))*(1f-mix)+srgb(Color.blue(alt))*mix)
+            val reactiveOnly=fx.mode in 11..15 || fx.mode in 21..25
+            lm.setIntensity(inst,5200f*fx.light*strength*(if(reactiveOnly) beat else .34f+.66f*beat))
+        }
+        if(!lightFxVisible) {
+            scene.addEntity(lightFxEntity)
+            scene.addEntity(lightFxPoint)
+            lightFxVisible=true
+        }
+    }
+
     private fun updateBackgroundSurface(cx: Float,cy: Float,style: BackgroundAppearance.Style,
                                         a: Int,b: Int,accent: Int,pulse: Float) {
         val wallX=BackgroundAppearance.wallCenter(cx)
@@ -1276,6 +1347,7 @@ class FilamentStage(
             camera.lookAt(pose.eyeX,pose.eyeY,pose.eyeZ,pose.x,pose.y,pose.z,0.0,1.0,0.0)
             if(studioOptions.camera.active) applyStudioCamera(0.0,0.0,11.4,1.25,1.8,.65)
             updateBackgroundSurface(0f,0f,backgroundStyle,tileA,tileB,wallAccent,0f)
+            updateLightFx(t,0f,0f,0f,0f,0f,Z_PAD_FRONT,.25f,false)
             updateBranding(0f,0f,0f)
             if(studioOptions.props.mode!=PropMode.AUTO) updateStudioProps(0f,0f,0.0)
             return
@@ -1495,6 +1567,9 @@ class FilamentStage(
                 ballRadius * stretch, ballRadius * stretch, ballRadius * squash
             )
         }
+
+        updateLightFx(t,if(started) visualPulse else 0f,decorX,decorY,bx,by,
+            if(wallBounce) bz else bz+ballRadius,ballRadius,true)
 
         if (customBall != null) {
             if (chosenBall == ballGlassEntity || chosenBall == ballCrystalEntity) {
@@ -2539,6 +2614,7 @@ class FilamentStage(
         destroyed=true
         cancelPlanning();planningExecutor?.shutdownNow();onCourseStateChanged=null;courseCache.clear()
         clearPersistentHardware()
+        hideLightFx()
         detachSurface()
         val em = EntityManager.get()
         fun kill(e: Int) {
@@ -2546,6 +2622,11 @@ class FilamentStage(
             engine.destroyEntity(e)
             em.destroy(e)
         }
+        if(lightFxEntity!=0) kill(lightFxEntity)
+        if(lightFxPoint!=0) kill(lightFxPoint)
+        lightFxInstance?.let{engine.destroyMaterialInstance(it)}
+        lightFxMaterial?.let{engine.destroyMaterial(it)}
+        lightFxInstance=null;lightFxMaterial=null;lightFxEntity=0;lightFxPoint=0
         releaseBranding();brandMaterial?.let {engine.destroyMaterial(it)};brandMaterial=null
         for(part in studioParts) {kill(part.entity);engine.destroyMaterialInstance(part.material)}
         studioParts.clear()

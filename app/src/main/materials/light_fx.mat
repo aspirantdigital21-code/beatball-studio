@@ -1,0 +1,104 @@
+material {
+    name : BeatBallLightFX,
+    shadingModel : unlit,
+    blending : add,
+    doubleSided : true,
+    depthWrite : false,
+    parameters : [
+        { type : float4, precision : high, name : fx },
+        { type : float3, name : primary },
+        { type : float3, name : secondary }
+    ],
+    requires : [ uv0 ],
+    variables : [ fxUv ]
+}
+vertex {
+    void materialVertex(inout MaterialVertexInputs material) {
+        material.fxUv = vec4(material.uv0,0.0,0.0);
+    }
+}
+fragment {
+    highp float band(highp float d,highp float lo,highp float hi) {
+        return 1.0-smoothstep(lo,hi,abs(d));
+    }
+    highp vec2 rot(highp vec2 p, highp float a) {
+        return mat2(cos(a),-sin(a),sin(a),cos(a))*p;
+    }
+    highp float dotGlow(highp vec2 p,highp float radius) {
+        return exp(-dot(p,p)/max(radius*radius,0.00001));
+    }
+    highp float beam(highp vec2 q,highp float angle,highp float width) {
+        highp vec2 d=vec2(sin(angle),cos(angle));
+        highp float along=dot(q,d);
+        highp float across=dot(q,vec2(d.y,-d.x));
+        return band(across,0.018+max(along,0.0)*width*0.35,0.06+max(along,0.0)*width)
+            *smoothstep(0.0,0.16,along)*exp(-max(along,0.0)*0.28);
+    }
+    void material(inout MaterialInputs material) {
+        prepareMaterial(material);
+        highp vec2 p=(variable_fxUv.xy-0.5)*2.0;
+        highp float mode=materialParams.fx.x;
+        highp float t=materialParams.fx.y;
+        highp float b=clamp(materialParams.fx.z,0.0,1.0);
+        highp float power=materialParams.fx.w;
+        highp float r=length(p);
+        highp float a=atan(p.y,p.x+0.00001);
+        highp float f=0.0;
+        highp float hue=clamp(0.5+0.5*p.x,0.0,1.0);
+        highp float pulseGate=b;
+        if (mode < 1.5) { vec2 q=p-vec2(0.0,0.95); a=atan(q.x,-q.y); f=band(sin(a*13.0+0.35*sin(t)),0.12,0.34)*smoothstep(0.0,0.3,-q.y)*exp(-length(q)*0.38); }
+        else if (mode < 2.5) { vec2 q=rot(p,0.42); f=band(sin(q.x*12.0),0.18,0.48)*smoothstep(-0.95,0.6,q.y)*exp(-abs(q.x)*0.45); }
+        else if (mode < 3.5) { vec2 q=p-vec2(-0.8,-0.75); vec2 v=p-vec2(0.8,-0.75); f=max(beam(q,0.65+0.32*sin(t),0.12),beam(v,-0.65+0.32*cos(t),0.12)); }
+        else if (mode < 4.5) { f=beam(p-vec2(0.0,-0.65),t*0.75,0.09)+0.22*beam(p-vec2(0.0,-0.65),t*0.75+3.14159,0.16); }
+        else if (mode < 5.5) { vec2 q=p-vec2(0.0,0.85); a=atan(q.x,-q.y); f=band(sin(a*22.0+0.6*sin(t)),0.1,0.38)*smoothstep(0.0,0.4,-q.y); hue=fract(a*1.6+0.5); }
+        else if (mode < 6.5) { vec2 q=p-vec2(0.0,-0.9); a=atan(q.x,q.y); f=band(sin(a*26.0+t*0.35),0.025,0.09)*smoothstep(0.0,0.18,q.y); }
+        else if (mode < 7.5) { vec2 q=rot(p,0.18*sin(t)); f=max(band(sin(q.x*16.0+t*2.0),0.025,0.10),band(sin(q.y*19.0-t*1.2),0.025,0.1))*0.8; }
+        else if (mode < 8.5) { vec2 q=rot(p,0.3*sin(t)); f=max(band(q.x-q.y,0.014,0.045),band(q.x+q.y,0.014,0.045)); }
+        else if (mode < 9.5) { vec2 q=rot(p,t*0.15); r=max(abs(q.x),abs(q.y)); f=band(sin(r*23.0-t*2.3),0.035,0.13)*(0.45+0.55*smoothstep(0.0,0.5,r)); }
+        else if (mode < 10.5) { vec2 q=rot(p,0.2*sin(t)); float v=q.y-0.55*sin(q.x*5.0+t*1.3); float v2=q.x-0.4*sin(q.y*4.0-t); f=max(band(v,0.013,0.055),band(v2,0.013,0.05)); }
+        else if (mode < 11.5) { float z=0.12*sin(p.y*19.0+floor(t*5.0)*2.0)+0.065*sin(p.y*43.0+1.0); f=band(p.x-z,0.025,0.12)*(1.0-smoothstep(0.35,0.95,abs(p.y)))*pulseGate; }
+        else if (mode < 12.5) { float q=0.08*sin(p.y*32.0+t*8.0); float v=abs(p.x)-max(0.0,p.y)*0.65; f=max(band(p.x-q,0.025,0.10),band(v-q,0.02,0.09)*smoothstep(0.0,0.2,p.y))*pulseGate; }
+        else if (mode < 13.5) { f=band(r-(0.63+0.08*sin(a*17.0+t*7.0)+0.04*sin(a*31.0)),0.025,0.095)*(0.25+0.75*pow(abs(sin(a*4.0-t)),3.0))*pulseGate; }
+        else if (mode < 14.5) { float v=sin(p.x*13.0+sin(p.y*10.0+t)*1.4); float w=sin(p.y*11.0+sin(p.x*14.0-t)*1.8); f=max(band(v,0.035,0.12),band(w,0.035,0.12))*exp(-r*1.7)*pulseGate; }
+        else if (mode < 15.5) { float w=sin(a*9.0+sin(r*22.0-t*4.0)*0.7); f=band(w,0.035,0.13)*smoothstep(0.22,0.38,r)*(1.0-smoothstep(0.72,1.0,r))*pulseGate; }
+        else if (mode < 16.5) { vec2 q=rot(p,t*0.65); f=band(length(q*vec2(1.0,1.8))-0.68,0.027,0.095); }
+        else if (mode < 17.5) { vec2 q=rot(p,t*0.7); vec2 v=rot(p,-t*0.5+1.0); f=max(band(length(q*vec2(1.0,2.0))-0.72,0.024,0.085),band(length(v*vec2(1.0,2.0))-0.64,0.024,0.08)); }
+        else if (mode < 18.5) { f=band(r-(0.60+0.08*cos(a*7.0+t)),0.027,0.09)*(0.6+0.4*abs(cos(a*7.0+t))); }
+        else if (mode < 19.5) { float q=p.x-0.53*sin(p.y*7.0+t*2.0); float v=p.x+0.53*sin(p.y*7.0+t*2.0); f=max(band(q,0.027,0.09),band(v,0.027,0.09)*0.65)*(1.0-smoothstep(0.65,1.0,abs(p.y))); }
+        else if (mode < 20.5) { float z=0.0; for(int i=0;i<5;i++){float u=float(i)*1.256637+t*1.15; z=max(z,dotGlow(p-0.69*vec2(cos(u),sin(u)),0.075));} f=z+0.15*band(r-0.69,0.01,0.045); }
+        else if (mode < 21.5) { float e=0.38+0.56*(1.0-b); f=band(r-e,0.027,0.105)*b; }
+        else if (mode < 22.5) { float q=r-(1.0-b)*0.48; f=band(sin(q*17.0),0.07,0.3)*smoothstep(0.23,0.38,r)*b; }
+        else if (mode < 23.5) { float q=abs(p.x)+abs(p.y); f=band(q-(0.45+0.9*(1.0-b)),0.04,0.14)*b; }
+        else if (mode < 24.5) { f=pow(abs(cos(a*8.0)),13.0)*smoothstep(0.22,0.35,r)*(1.0-smoothstep(0.52+0.25*(1.0-b),1.0,r))*b; }
+        else if (mode < 25.5) { float q=0.48+0.30*(1.0-b)+0.11*cos(a*6.0); f=band(r-q,0.028,0.10)*b; }
+        else if (mode < 26.5) { vec2 q=vec2(0.65*sin(t*0.8),0.46*cos(t*0.7)); vec2 v=vec2(-q.x,-q.y); f=0.8*dotGlow(p-q,0.34)+0.65*dotGlow(p-v,0.26); }
+        else if (mode < 27.5) { vec2 q=rot(p,t*0.35); float g=band(sin(q.x*12.0)*sin(q.y*12.0),0.08,0.24); f=g*exp(-r*r*1.4); }
+        else if (mode < 28.5) { vec2 q=rot(p,t*0.25); vec2 cell=floor(q*7.0); vec2 v=fract(q*7.0)-0.5; f=dotGlow(v,0.20)*(0.35+0.65*abs(sin(dot(cell,vec2(1.7,2.3))+t))); hue=fract(dot(cell,vec2(.17,.31))); }
+        else if (mode < 29.5) { vec2 q=rot(p,0.65+0.12*sin(t)); f=smoothstep(0.2,0.6,sin(q.y*19.0+t*0.5))*exp(-r*r*1.0)*0.6; }
+        else if (mode < 30.5) { vec2 q=rot(p,-0.22); float g=band(fract(q.x*4.0)-0.5,0.43,0.49)*band(fract(q.y*5.0)-0.5,0.42,0.49); f=g*0.65; hue=fract(floor(q.x*4.0)*0.23+floor(q.y*5.0)*0.11+t*0.05); }
+        else if (mode < 31.5) { vec2 q=p*9.0; float v=sin(q.x+sin(q.y*1.3+t))+sin(q.y+sin(q.x*1.1-t)); f=band(v,0.035,0.16)*0.7; }
+        else if (mode < 32.5) { vec2 q=p*6.0; float u=sin(q.x+t)+cos(q.y*1.2-t*0.7); float v=sin(q.y-t)+cos(q.x*1.4+t*0.6); f=max(band(u,0.035,0.15),band(v,0.035,0.15))*0.65; }
+        else if (mode < 33.5) { float v=p.y+0.12*sin(p.x*8.0+t)+0.05*sin(p.x*18.0-t*2.0); f=band(sin(v*24.0-t),0.06,0.27)*0.85; }
+        else if (mode < 34.5) { vec2 q=rot(p,0.4); float v=abs(q.x)+0.55*abs(q.y); f=band(sin(v*18.0-t*0.6),0.035,0.17); hue=fract(v*0.9+t*0.07); }
+        else if (mode < 35.5) { vec2 q=p*vec2(7.0,4.0); q.y+=t*1.3; vec2 cell=floor(q); vec2 v=fract(q)-0.5; f=dotGlow(v*vec2(2.4,0.65),0.14)*(0.5+0.5*sin(cell.x*3.7+cell.y*2.5)); }
+        else if (mode < 36.5) { float v=p.y-0.35*sin(p.x*4.0+t*0.6)-0.11*sin(p.x*10.0-t); f=band(v,0.045,0.30)*(0.6+0.4*abs(sin(p.x*14.0+t))); }
+        else if (mode < 37.5) { float v=sin(p.x*5.0+sin(p.y*4.0+t))+cos(p.y*5.0-t*0.6); f=pow(smoothstep(0.25,1.8,v),2.0)*0.65; }
+        else if (mode < 38.5) { vec2 q=p*4.0; q.y-=t*0.3; vec2 cell=floor(q); vec2 v=fract(q)-0.5; float z=fract(sin(dot(cell,vec2(17.3,31.7)))*43758.5); f=dotGlow(v-vec2(z-0.5,0.0),0.13+z*0.15)*(0.25+z*0.6); }
+        else if (mode < 39.5) { vec2 q=p*9.0; vec2 cell=floor(q); vec2 v=fract(q)-0.5; float z=fract(sin(dot(cell,vec2(11.7,29.1)))*43758.5); f=(dotGlow(v,0.045)+0.30*band(v.x,0.006,0.035)*band(v.y,0.12,0.30)+0.30*band(v.y,0.006,0.035)*band(v.x,0.12,0.30))*smoothstep(0.62,0.93,z)*(0.55+0.45*sin(t+z*8.0)); }
+        else if (mode < 40.5) { vec2 q=rot(p,0.35); float shaft=band(q.x,0.18,0.5); vec2 v=fract(p*15.0+vec2(t*0.17,-t*0.08))-0.5; f=shaft*(0.22+0.68*dotGlow(v,0.055)); }
+        else if (mode < 41.5) { f=band(abs(p.x)-0.73,0.02,0.08)*(0.40+0.60*pow(abs(sin(p.y*4.5-t)),3.0)); }
+        else if (mode < 42.5) { float x=floor((p.x+1.0)*11.0); float h=0.12+0.55*abs(sin(x*1.7+t*1.1))*max(0.18,b); float bar=band(fract((p.x+1.0)*11.0)-0.5,0.32,0.43); f=bar*(1.0-smoothstep(h,h+0.055,p.y+0.84))*smoothstep(-0.88,-0.82,p.y); }
+        else if (mode < 43.5) { float q=p.y+abs(p.x)*0.75; f=band(sin(q*14.0-t*2.0),0.04,0.18); }
+        else if (mode < 44.5) { vec2 q=p*7.0; vec2 s=vec2(1.0,1.73205); vec2 v=mod(q,s)-s*0.5; vec2 w=mod(q-s*0.5,s)-s*0.5; vec2 u=dot(v,v)<dot(w,w)?v:w; float d=max(abs(u.x),dot(abs(u),vec2(0.5,0.866025))); f=band(d-0.48,0.018,0.075)*(0.55+0.45*sin(t+length(p)*4.0)); }
+        else if (mode < 45.5) { vec2 q=p*8.0; vec2 v=fract(q)-0.5; float d=band(v.x,0.025,0.12)*smoothstep(-0.15,0.1,v.y); float w=band(v.y,0.025,0.12)*smoothstep(-0.15,0.1,v.x); f=max(d,w)*(0.35+0.65*abs(sin(floor(q.x)*0.7+floor(q.y)*0.9-t*2.0))); }
+        else if (mode < 46.5) { f=band(sin(a*3.0-r*15.0+t*2.0),0.055,0.22)*smoothstep(0.24,0.36,r); }
+        else if (mode < 47.5) { vec2 q=rot(p,t*0.22); float d=1.0; for(int i=0;i<6;i++){float u=float(i)*1.047198; d=min(d,abs(length(q-0.34*vec2(cos(u),sin(u)))-0.34));} f=band(d,0.018,0.07); }
+        else if (mode < 48.5) { vec2 q=rot(p,t*0.55); f=max(band(q.x,0.025,0.10)*band(q.y,0.60,0.82),band(q.y,0.025,0.10)*band(q.x,0.60,0.82))*smoothstep(0.20,0.36,r); }
+        else if (mode < 49.5) { float v=band(sin(a*18.0-t*0.8),0.075,0.25); f=max(v*smoothstep(0.63,0.7,r)*(1.0-smoothstep(0.85,0.94,r)),0.55*band(r-0.60,0.018,0.055)); }
+        else if (mode < 50.5) { float v=0.47+0.19*cos(a*5.0+t)+0.08*cos(a*10.0-t); f=band(r-v,0.035,0.12)+0.45*band(r-v*1.32,0.02,0.075); hue=fract(a/6.283185+0.5+t*0.04); }
+        highp float edge=1.0-smoothstep(0.78,1.0,max(abs(p.x),abs(p.y)));
+        highp float strength=clamp(f,0.0,1.35)*edge*power;
+        vec3 tint=mix(materialParams.primary,materialParams.secondary,hue);
+        material.baseColor=vec4(tint*strength*(0.8+0.2*b),1.0);
+    }
+}

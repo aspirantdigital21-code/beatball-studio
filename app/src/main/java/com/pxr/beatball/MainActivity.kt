@@ -482,6 +482,45 @@ class MainActivity : AppCompatActivity() {
             }
         }
         lookPage.addView(lightingButton,LinearLayout.LayoutParams(-1,-2))
+        val lightFxButton=Button(this).apply{isAllCaps=false}
+        fun refreshLightFx() {
+            val o=settings.studioOptions
+            val fx=com.pxr.beatball.theme.styles.LightFxCatalog.find(o.lightFx)
+            lightFxButton.text="Animated Light FX • "+(fx?.name ?: "Off")
+        }
+        refreshLightFx()
+        lightFxButton.setOnClickListener {
+            if(!beatView.supportsRealisticMode) {
+                Toast.makeText(this,"Animated effects require the 3D renderer",Toast.LENGTH_LONG).show()
+                return@setOnClickListener
+            }
+            if(ExportController.isRunning) return@setOnClickListener
+            com.pxr.beatball.ui.LightFxPicker.show(this,settings.studioOptions.lightFx){id->
+                settings.studioOptions=settings.studioOptions.copy(lightFx=id)
+                applySessionOptions();refreshLightFx()
+            }
+        }
+        lookPage.addView(lightFxButton,LinearLayout.LayoutParams(-1,-2))
+        val lightFxLabel=TextView(this).apply{text="Light FX intensity: ${settings.studioOptions.lightFxStrength}%"}
+        lookPage.addView(lightFxLabel)
+        lookPage.addView(SeekBar(this).apply {
+            max=100;progress=settings.studioOptions.lightFxStrength
+            setOnSeekBarChangeListener(object:SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar:SeekBar?,value:Int,user:Boolean) {
+                    lightFxLabel.text="Light FX intensity: $value%"
+                    if(user && !ExportController.isRunning) {
+                        settings.studioOptions=settings.studioOptions.copy(lightFxStrength=value)
+                        applySessionOptions()
+                    }
+                }
+                override fun onStartTrackingTouch(bar:SeekBar?)=Unit
+                override fun onStopTrackingTouch(bar:SeekBar?)=Unit
+            })
+        },LinearLayout.LayoutParams(-1,-2))
+        lookPage.addView(TextView(this).apply {
+            text="50 animated spatial patterns. Effects use scene time and existing music/collision pulses. Off restores the original scene."
+            textSize=12f
+        })
         lookPage.addView(TextView(this).apply {
             text="Lighting affects real 3D materials. Pause for a full look; Smooth playback may reduce bloom and shadows. Export uses full selected lighting."
             textSize=12f
