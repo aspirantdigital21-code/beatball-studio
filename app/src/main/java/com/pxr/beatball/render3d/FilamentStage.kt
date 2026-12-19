@@ -589,7 +589,9 @@ class FilamentStage(
     fun setStudioOptions(value:StudioOptions) {
         if(value==studioOptions) return
         val rebuildPhysics=studioOptions.physicsV2.copy(manualZoom=false)!=value.physicsV2.copy(manualZoom=false)
+        val lightingOnly=value.copy(lightingPreset=studioOptions.lightingPreset)==studioOptions
         studioOptions=value
+        if(lightingOnly) return // no physics or decor rebuild for lighting changes
         decorDirty=true
         if(rebuildPhysics) buildWallLayout(timeline)
         customPropChoices=when(value.props.mode) {
@@ -1167,7 +1169,7 @@ class FilamentStage(
                 this.quality=View.QualityLevel.MEDIUM
             })
         }
-        val profile = StudioLighting.profile(realistic,headlessLighting,fastPreview)
+        val profile = StudioLighting.resolve(realistic,headlessLighting,fastPreview,studioOptions.lightingPreset)
         if (lightingProfile == profile) return profile
         lightingProfile = profile
         val lm = engine.lightManager
@@ -1176,8 +1178,15 @@ class FilamentStage(
         if (key != 0) {
             lm.setIntensity(key,profile.key)
             lm.setDirection(key,profile.keyX,profile.keyY,profile.keyZ)
+            lm.setColor(key,profile.keyColor.r,profile.keyColor.g,profile.keyColor.b)
         }
-        if (rim != 0) lm.setIntensity(rim,profile.fill)
+        if (rim != 0) {
+            lm.setIntensity(rim,profile.fill)
+            lm.setColor(rim,profile.fillColor.r,profile.fillColor.g,profile.fillColor.b)
+            val d=profile.fillDirection
+            lm.setDirection(rim,d.x,d.y,d.z)
+        }
+        camera.setExposure(16f,1f/125f,100f*Math.pow(2.0,profile.exposureEv.toDouble()).toFloat())
         iblBundle.indirectLight.setIntensity(profile.indirect)
         val ao = view.ambientOcclusionOptions
         ao.enabled = profile.ao
@@ -1191,8 +1200,8 @@ class FilamentStage(
         view.bloomOptions = bloom
         view.setShadowType(if (profile.softShadows) View.ShadowType.DPCF else View.ShadowType.PCF)
         view.setSoftShadowOptions(View.SoftShadowOptions().apply {
-            penumbraScale = if (profile.softShadows) 0.85f else 1f
-            penumbraRatioScale = if (profile.softShadows) 1.35f else 1f
+            penumbraScale = if(profile.softShadows) profile.penumbra else 1f
+            penumbraRatioScale = if(profile.softShadows) profile.penumbraRatio else 1f
         })
         return profile
     }
@@ -1787,7 +1796,7 @@ class FilamentStage(
             if(physicalFlash>.5f && hit!=0){
                 setTransform(hitLightEntity,x,y,Z_PAD_FRONT+.4f,0f,0f,0f,1f,1f,1f)
                 lm.setColor(hit,srgb(Color.red(color)),srgb(Color.green(color)),srgb(Color.blue(color)))
-                lm.setIntensity(hit,9000f*physicalFlash)
+                lm.setIntensity(hit,9000f*physicalFlash*(lightingProfile?.impactScale ?: 1f))
             }
             setSlotInScene(slot,true)
         }
@@ -1862,7 +1871,7 @@ class FilamentStage(
             if(physicalFlash>.5f && hitLight!=0) {
                 setTransform(hitLightEntity,x,y+.1f,Z_PAD_FRONT+.42f,0f,0f,0f,1f,1f,1f)
                 lm.setColor(hitLight,srgb(Color.red(col)),srgb(Color.green(col)),srgb(Color.blue(col)))
-                lm.setIntensity(hitLight,12000f*physicalFlash)
+                lm.setIntensity(hitLight,12000f*physicalFlash*(lightingProfile?.impactScale ?: 1f))
             }
             setSlotInScene(slot,true)
         }

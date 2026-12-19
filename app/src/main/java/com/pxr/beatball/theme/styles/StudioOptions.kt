@@ -32,6 +32,7 @@ data class WallOptions(val enabled:Boolean=false,val text:String="",val font:Int
     val active get()=enabled && text.isNotBlank()
 }
 data class StudioOptions(val camera:CameraOptions=CameraOptions(),val props:PropOptions=PropOptions(),
-    val wall:WallOptions=WallOptions(),val physicsV2:PhysicsOptions=PhysicsOptions()) {
-    val needs3d get()=camera.active || props.mode!=PropMode.AUTO || wall.active || physicsV2.enabled
+    val wall:WallOptions=WallOptions(),val physicsV2:PhysicsOptions=PhysicsOptions(),
+    val lightingPreset:String=LightingCatalog.AUTO) {
+    val needs3d get()=camera.active || props.mode!=PropMode.AUTO || wall.active || physicsV2.enabled || LightingCatalog.find(lightingPreset)!=null
 }

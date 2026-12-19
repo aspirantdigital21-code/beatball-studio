@@ -463,6 +463,29 @@ class MainActivity : AppCompatActivity() {
         info.maxLines=3
         info.ellipsize=android.text.TextUtils.TruncateAt.END
         lookPage.addView(ThemeChipsAdapter(this,settings.themeId){theme -> settings.themeId=theme.id;beatView.setTheme(theme);accent(theme.accent)})
+        val lightingButton=Button(this).apply { isAllCaps=false }
+        fun refreshLightingLabel() {
+            val preset=com.pxr.beatball.theme.styles.LightingCatalog.find(settings.studioOptions.lightingPreset)
+            lightingButton.text="Lighting Studio • "+(preset?.name ?: "Auto / Original")+" • 50 presets"
+        }
+        refreshLightingLabel()
+        lightingButton.setOnClickListener {
+            if(!beatView.supportsRealisticMode) {
+                Toast.makeText(this,"Lighting presets require the Filament 3D renderer",Toast.LENGTH_LONG).show()
+                return@setOnClickListener
+            }
+            if(ExportController.isRunning) return@setOnClickListener
+            com.pxr.beatball.ui.LightingPicker.show(this,settings.studioOptions.lightingPreset) { id ->
+                settings.studioOptions=settings.studioOptions.copy(lightingPreset=id)
+                applySessionOptions()
+                refreshLightingLabel()
+            }
+        }
+        lookPage.addView(lightingButton,LinearLayout.LayoutParams(-1,-2))
+        lookPage.addView(TextView(this).apply {
+            text="Lighting affects real 3D materials. Pause for a full look; Smooth playback may reduce bloom and shadows. Export uses full selected lighting."
+            textSize=12f
+        })
         fun <T> option(page: LinearLayout, label: Int, values: List<T>, labels: List<Int>, selected: T, change: (T) -> Unit): Spinner {
             val optionRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
             page.addView(optionRow)
